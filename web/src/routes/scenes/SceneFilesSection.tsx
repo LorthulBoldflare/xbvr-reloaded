@@ -3,7 +3,7 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { formatDate, humanizeSeconds, prettyBytes } from '../../lib/format'
 import { useUIStore } from '../../store/ui'
-import { GogglesIcon, PlayIcon, PulseIcon, SubtitlesIcon, TrashIcon } from '../../components/icons'
+import { ExternalLinkIcon, GogglesIcon, PlayIcon, PulseIcon, SubtitlesIcon, TrashIcon } from '../../components/icons'
 
 // Files section of the scene page: video/script/subtitle/hsp rows with
 // metadata; play and select-script always available; unmatch/delete only in
@@ -74,6 +74,16 @@ export function SceneFilesSection({
               Play
             </button>
           )}
+          <a
+            href={`/api/dms/file/${f.id}/${encodeURIComponent(f.filename)}`}
+            target="_blank"
+            rel="noreferrer"
+            title="Open raw file (for external players)"
+            className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+          >
+            <ExternalLinkIcon />
+            raw
+          </a>
           {f.type === 'script' && (
             <button
               onClick={() => selectScript.mutate(f.id)}
