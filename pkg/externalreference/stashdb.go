@@ -1,7 +1,9 @@
 package externalreference
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"net/url"
 	"regexp"
@@ -10,10 +12,10 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func UpdateAllPerformerData() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Starting Updating Actor Details ")
-	db, _ := models.GetDB()
+func UpdateAllPerformerData(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Starting Updating Actor Details")
+	db, _ := models.GetDB(ctx)
 
 	var performers []models.ExternalReference
 
@@ -32,45 +34,45 @@ func UpdateAllPerformerData() {
 				var actor models.Actor
 				db.Where(models.Actor{ID: actorLink.InternalDbId}).Find(&actor)
 				if actor.ImageUrl == "" || actor.ImageArr == "" {
-					UpdateXbvrActor(data, actor.ID)
+					UpdateXbvrActor(ctx, data, actor.ID)
 
 				}
 
 			}
 		}
 	}
-	tlog.Infof("Updating Actor Images Completed")
+	tlog.InfoContext(ctx, "Updating Actor Images Completed")
 }
 
 // this applies rules for matching xbvr scenes to stashdb, it then check if any matched scenes can be used to match actors
-func ApplySceneRules() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Starting Scene Rule Matching")
+func ApplySceneRules(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Starting Scene Rule Matching")
 
-	matchOnSceneUrl()
-	config := models.BuildActorScraperRules()
+	matchOnSceneUrl(ctx)
+	config := models.BuildActorScraperRules(ctx)
 
 	for sitename, configSite := range config.StashSceneMatching {
 		for _, stashRules := range configSite {
 			if len(stashRules.Rules) > 0 {
 				if stashRules.StashId == "" {
 					var ext models.ExternalReference
-					ext.FindExternalId("stashdb studio", sitename)
+					ext.FindExternalId(ctx, "stashdb studio", sitename)
 					stashRules.StashId = ext.ExternalId
 				}
-				matchSceneOnRules(sitename, stashRules)
+				matchSceneOnRules(ctx, sitename, stashRules)
 			}
 		}
 	}
 
-	checkMatchedScenes()
-	tlog.Infof("Scene Rule Matching Completed")
+	checkMatchedScenes(ctx)
+	tlog.InfoContext(ctx, "Scene Rule Matching Completed")
 }
 
 // if an unmatched scene has a trailing number try to match on the  xbvr scene_id for that studio
-func matchOnSceneUrl() {
+func matchOnSceneUrl(ctx context.Context) {
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var stashScenes []models.ExternalReference
 	var unmatchedXbvrScenes []models.Scene
@@ -95,7 +97,7 @@ func matchOnSceneUrl() {
 				// xbvrLink := models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
 				// 	ExternalReferenceID: stashScene.ID, ExternalSource: stashScene.ExternalSource, ExternalId: stashScene.ExternalId, MatchType: 20}
 				//stashScene.XbvrLinks = append(stashScene.XbvrLinks, xbvrLink)
-				//stashScene.Save()
+				//stashScene.Save(ctx)
 				//var externalData models.StashScene
 				//json.Unmarshal([]byte(stashScene.ExternalData), &externalData)
 				//matchPerformerName(externalData, scene, 20)
@@ -110,10 +112,10 @@ func matchOnSceneUrl() {
 				if url.Type == "STUDIO" {
 					var xbvrScene models.Scene
 					for _, scene := range unmatchedXbvrScenes {
-						sceneurl := removeQueryFromURL(scene.SceneURL)
-						tmpurl := removeQueryFromURL(url.URL)
-						sceneurl = simplifyUrl(sceneurl)
-						tmpurl = simplifyUrl(tmpurl)
+						sceneurl := removeQueryFromURL(ctx, scene.SceneURL)
+						tmpurl := removeQueryFromURL(ctx, url.URL)
+						sceneurl = simplifyUrl(ctx, sceneurl)
+						tmpurl = simplifyUrl(ctx, tmpurl)
 						if strings.EqualFold(sceneurl, tmpurl) {
 							xbvrScene = scene
 						}
@@ -129,11 +131,11 @@ func matchOnSceneUrl() {
 			var xbrLink []models.ExternalReferenceLink
 			xbrLink = append(xbrLink, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: xbvrId, InternalNameId: xbvrSceneId, ExternalSource: "stashdb scene", ExternalId: scene.ID, MatchType: 10})
 			stashScene.XbvrLinks = xbrLink
-			stashScene.AddUpdateWithId()
+			stashScene.AddUpdateWithId(ctx)
 		}
 	}
 }
-func removeQueryFromURL(rawURL string) string {
+func removeQueryFromURL(ctx context.Context, rawURL string) string {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
 		return rawURL
@@ -148,24 +150,24 @@ func removeQueryFromURL(rawURL string) string {
 	cleanedURL := parsedURL.String()
 	return cleanedURL
 }
-func simplifyUrl(url string) string {
+func simplifyUrl(ctx context.Context, url string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(url, "http://", ""), "https://", ""), "www.", ""), "/", ""), "-", ""), "_", "")
 }
 
 // if an unmatched scene has a trailing number try to match on the  xbvr scene_id for that studio
-func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
+func matchSceneOnRules(ctx context.Context, sitename string, config models.StashSiteConfig) {
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	if config.StashId == "" {
 		var ext models.ExternalReference
-		ext.FindExternalId("stashdb studios", sitename)
+		ext.FindExternalId(ctx, "stashdb studios", sitename)
 		site := config
 		site.StashId = ext.ExternalId
 		config = site
 	}
 
-	log.Infof("Matching on rules for %s Stashdb Id: %s", sitename, config.StashId)
+	slog.InfoContext(ctx, "Matching on rules", "site", sitename, "stashdb_id", config.StashId)
 	var stashScenes []models.ExternalReference
 	stashId := config.StashId
 	if stashId == "" {
@@ -211,7 +213,7 @@ func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
 										}
 									}
 								default:
-									log.Errorf("Unkown xbvr field %s", rule.XbvrField)
+									slog.ErrorContext(ctx, "Unkown xbvr field", "field", rule.XbvrField)
 								}
 							}
 						}
@@ -219,12 +221,12 @@ func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
 				}
 			case "title/date":
 				for _, scene := range xbrScenes {
-					if simplystring(data.Title) == simplystring(scene.Title) && data.Date == scene.ReleaseDateText {
+					if simplystring(ctx, data.Title) == simplystring(ctx, scene.Title) && data.Date == scene.ReleaseDateText {
 						xbvrLink := models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
 							ExternalReferenceID: stashScene.ID, ExternalSource: stashScene.ExternalSource, ExternalId: stashScene.ExternalId, MatchType: 20}
 						stashScene.XbvrLinks = append(stashScene.XbvrLinks, xbvrLink)
-						stashScene.Save()
-						matchPerformerName(data, scene, 20)
+						stashScene.Save(ctx)
+						matchPerformerName(ctx, data, scene, 20)
 						break urlLoop
 					}
 				}
@@ -232,7 +234,7 @@ func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
 				var match models.Scene
 				matchCnt := 0
 				for _, scene := range xbrScenes {
-					if simplystring(data.Title) == simplystring(scene.Title) {
+					if simplystring(ctx, data.Title) == simplystring(ctx, scene.Title) {
 						match = scene
 						matchCnt += 1
 					}
@@ -256,8 +258,8 @@ func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
 				xbvrLink := models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: xbvrScene.ID, InternalNameId: xbvrScene.SceneID,
 					ExternalReferenceID: stashScene.ID, ExternalSource: stashScene.ExternalSource, ExternalId: stashScene.ExternalId, MatchType: 20}
 				stashScene.XbvrLinks = append(stashScene.XbvrLinks, xbvrLink)
-				stashScene.Save()
-				matchPerformerName(data, xbvrScene, 20)
+				stashScene.Save(ctx)
+				matchPerformerName(ctx, data, xbvrScene, 20)
 				break urlLoop
 			}
 
@@ -265,7 +267,7 @@ func matchSceneOnRules(sitename string, config models.StashSiteConfig) {
 	}
 }
 
-func simplystring(str string) string {
+func simplystring(ctx context.Context, str string) string {
 	str = strings.TrimSpace(str)
 	str = strings.ReplaceAll(str, " ", "")
 	str = strings.ReplaceAll(str, ".", "")
@@ -298,8 +300,8 @@ func simplystring(str string) string {
 }
 
 // checks if scenes that have a match, can match the scenes performers
-func checkMatchedScenes() {
-	db, _ := models.GetDB()
+func checkMatchedScenes(ctx context.Context) {
+	db, _ := models.GetDB(ctx)
 	var stashScenes []models.ExternalReference
 	db.Joins("JOIN external_reference_links erl on erl.external_reference_id = external_references.id").
 		Preload("XbvrLinks").
@@ -310,7 +312,7 @@ func checkMatchedScenes() {
 		var scene models.StashScene
 		err := json.Unmarshal([]byte(extref.ExternalData), &scene)
 		if err != nil {
-			log.Infof("checkMatchedScenes %s %s %s", err, scene.ID, scene.Title)
+			slog.InfoContext(ctx, "checkMatchedScenes", "error", err, "scene_id", scene.ID, "title", scene.Title)
 		}
 		var xbvrScene models.Scene
 
@@ -327,13 +329,13 @@ func checkMatchedScenes() {
 					var fullPerformer models.StashPerformer
 					err := json.Unmarshal([]byte(ref.ExternalData), &fullPerformer)
 					if err != nil {
-						log.Infof("checkMatchedScenes %s %s %s", err, fullPerformer.ID, fullPerformer.Name)
+						slog.InfoContext(ctx, "checkMatchedScenes", "error", err, "performer_id", fullPerformer.ID, "name", fullPerformer.Name)
 					}
 
 					// if len(ref.XbvrLinks) == 0 {
 					for _, xbvrActor := range xbvrScene.Cast {
-						if strings.EqualFold(strings.TrimSpace(simplifyName(xbvrActor.Name)), strings.TrimSpace(simplifyName(performer.Performer.Name))) ||
-							strings.EqualFold(strings.TrimSpace(simplifyName(xbvrActor.Name)), strings.TrimSpace(simplifyName(performer.As))) {
+						if strings.EqualFold(strings.TrimSpace(simplifyName(ctx, xbvrActor.Name)), strings.TrimSpace(simplifyName(ctx, performer.Performer.Name))) ||
+							strings.EqualFold(strings.TrimSpace(simplifyName(ctx, xbvrActor.Name)), strings.TrimSpace(simplifyName(ctx, performer.As))) {
 							// check if actor already matched
 							exists := false
 							for _, link := range ref.XbvrLinks {
@@ -345,8 +347,8 @@ func checkMatchedScenes() {
 								xbrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: xbvrActor.ID, InternalNameId: xbvrActor.Name,
 									ExternalReferenceID: ref.ID, ExternalSource: ref.ExternalSource, ExternalId: ref.ExternalId, MatchType: link.MatchType}
 								ref.XbvrLinks = append(ref.XbvrLinks, xbrLink)
-								ref.AddUpdateWithId()
-								UpdateXbvrActor(fullPerformer, xbvrActor.ID)
+								ref.AddUpdateWithId(ctx)
+								UpdateXbvrActor(ctx, fullPerformer, xbvrActor.ID)
 							}
 						}
 					}
@@ -357,8 +359,8 @@ func checkMatchedScenes() {
 }
 
 // updates an xbvr actor with data from a match stashdb actor
-func UpdateXbvrActor(performer models.StashPerformer, xbvrActorID uint) {
-	db, _ := models.GetDB()
+func UpdateXbvrActor(ctx context.Context, performer models.StashPerformer, xbvrActorID uint) {
+	db, _ := models.GetDB(ctx)
 
 	changed := false
 	actor := models.Actor{ID: xbvrActorID}
@@ -368,61 +370,61 @@ func UpdateXbvrActor(performer models.StashPerformer, xbvrActorID uint) {
 	}
 
 	if len(performer.Images) > 0 {
-		if actor.ImageUrl != performer.Images[0].URL && !actor.CheckForSetImage() {
+		if actor.ImageUrl != performer.Images[0].URL && !actor.CheckForSetImage(ctx) {
 			changed = true
 			actor.ImageUrl = performer.Images[0].URL
 		}
 	}
 	for _, alias := range performer.Aliases {
-		changed = actor.AddToAliases(alias) || changed
+		changed = actor.AddToAliases(ctx, alias) || changed
 	}
 	if !strings.EqualFold(actor.Name, performer.Name) {
-		changed = actor.AddToAliases(performer.Name) || changed
+		changed = actor.AddToAliases(ctx, performer.Name) || changed
 	}
 
-	changed = CheckAndSetStringActorField(&actor.Gender, "gender", performer.Gender, actor.ID) || changed
-	changed = CheckAndSetDateActorField(&actor.BirthDate, "birth_date", performer.BirthDate, actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.Nationality, "nationality", performer.Country, actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.Ethnicity, "ethnicity", performer.Ethnicity, actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.Height, "height", performer.Height, actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.EyeColor, "eye_color", performer.EyeColor, actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.HairColor, "eye_color", performer.HairColor, actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.CupSize, "cup_size", performer.CupSize, actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.BandSize, "band_size", int(math.Round(float64(performer.BandSize)*2.54)), actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.HipSize, "hip_size", int(math.Round(float64(performer.HipSize)*2.54)), actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.WaistSize, "waist_size", int(math.Round(float64(performer.WaistSize)*2.54)), actor.ID) || changed
-	changed = CheckAndSetStringActorField(&actor.BreastType, "breast_type", performer.BreastType, actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.StartYear, "start_year", performer.CareerStartYear, actor.ID) || changed
-	changed = CheckAndSetIntActorField(&actor.EndYear, "end_year", performer.CareerEndYear, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.Gender, "gender", performer.Gender, actor.ID) || changed
+	changed = CheckAndSetDateActorField(ctx, &actor.BirthDate, "birth_date", performer.BirthDate, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.Nationality, "nationality", performer.Country, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.Ethnicity, "ethnicity", performer.Ethnicity, actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.Height, "height", performer.Height, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.EyeColor, "eye_color", performer.EyeColor, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.HairColor, "eye_color", performer.HairColor, actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.CupSize, "cup_size", performer.CupSize, actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.BandSize, "band_size", int(math.Round(float64(performer.BandSize)*2.54)), actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.HipSize, "hip_size", int(math.Round(float64(performer.HipSize)*2.54)), actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.WaistSize, "waist_size", int(math.Round(float64(performer.WaistSize)*2.54)), actor.ID) || changed
+	changed = CheckAndSetStringActorField(ctx, &actor.BreastType, "breast_type", performer.BreastType, actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.StartYear, "start_year", performer.CareerStartYear, actor.ID) || changed
+	changed = CheckAndSetIntActorField(ctx, &actor.EndYear, "end_year", performer.CareerEndYear, actor.ID) || changed
 
 	for _, tattoo := range performer.Tattoos {
-		tattooString := convertBodyModToString(tattoo)
-		if !actor.CheckForUserDeletes("tattoos", tattooString) {
-			changed = actor.AddToTattoos(tattooString) || changed
+		tattooString := convertBodyModToString(ctx, tattoo)
+		if !actor.CheckForUserDeletes(ctx, "tattoos", tattooString) {
+			changed = actor.AddToTattoos(ctx, tattooString) || changed
 		}
 	}
 	for _, piercing := range performer.Piercings {
-		piercingString := convertBodyModToString(piercing)
-		if !actor.CheckForUserDeletes("piercings", piercingString) {
-			changed = actor.AddToPiercings(piercingString) || changed
+		piercingString := convertBodyModToString(ctx, piercing)
+		if !actor.CheckForUserDeletes(ctx, "piercings", piercingString) {
+			changed = actor.AddToPiercings(ctx, piercingString) || changed
 		}
 	}
 	for _, img := range performer.Images {
-		if !actor.CheckForUserDeletes("image_arr", img.URL) {
-			changed = actor.AddToImageArray(img.URL) || changed
+		if !actor.CheckForUserDeletes(ctx, "image_arr", img.URL) {
+			changed = actor.AddToImageArray(ctx, img.URL) || changed
 		}
 	}
 	for _, url := range performer.URLs {
-		if !actor.CheckForUserDeletes("urls", url.URL) {
-			changed = actor.AddToActorUrlArray(models.ActorLink{Url: url.URL, Type: ""}) || changed
+		if !actor.CheckForUserDeletes(ctx, "urls", url.URL) {
+			changed = actor.AddToActorUrlArray(ctx, models.ActorLink{Url: url.URL, Type: ""}) || changed
 		}
 	}
 	if changed {
-		actor.Save()
+		actor.Save(ctx)
 	}
 }
 
-func convertBodyModToString(bodyMod models.StashBodyModification) string {
+func convertBodyModToString(ctx context.Context, bodyMod models.StashBodyModification) string {
 
 	newMod := ""
 	if bodyMod.Location != "" {
@@ -437,8 +439,8 @@ func convertBodyModToString(bodyMod models.StashBodyModification) string {
 	return newMod
 }
 
-func matchPerformerName(scene models.StashScene, xbvrScene models.Scene, matchLevl int) {
-	db, _ := models.GetDB()
+func matchPerformerName(ctx context.Context, scene models.StashScene, xbvrScene models.Scene, matchLevl int) {
+	db, _ := models.GetDB(ctx)
 
 	for _, performer := range scene.Performers {
 		var ref models.ExternalReference
@@ -446,14 +448,14 @@ func matchPerformerName(scene models.StashScene, xbvrScene models.Scene, matchLe
 
 		if ref.ID != 0 && len(ref.XbvrLinks) == 0 {
 			for _, xbvrActor := range xbvrScene.Cast {
-				if strings.EqualFold(strings.TrimSpace(simplifyName(xbvrActor.Name)), strings.TrimSpace(simplifyName(performer.Performer.Name))) {
+				if strings.EqualFold(strings.TrimSpace(simplifyName(ctx, xbvrActor.Name)), strings.TrimSpace(simplifyName(ctx, performer.Performer.Name))) {
 					xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: xbvrActor.ID, InternalNameId: xbvrActor.Name, MatchType: matchLevl,
 						ExternalReferenceID: ref.ID, ExternalSource: ref.ExternalSource, ExternalId: ref.ExternalId}
 					ref.XbvrLinks = append(ref.XbvrLinks, xbvrLink)
-					ref.AddUpdateWithId()
+					ref.AddUpdateWithId(ctx)
 					var data models.StashPerformer
 					json.Unmarshal([]byte(ref.ExternalData), &data)
-					UpdateXbvrActor(data, xbvrActor.ID)
+					UpdateXbvrActor(ctx, data, xbvrActor.ID)
 
 					actor := models.Actor{ID: xbvrActor.ID}
 					db.Where(&actor).First(&actor)
@@ -462,7 +464,7 @@ func matchPerformerName(scene models.StashScene, xbvrScene models.Scene, matchLe
 						json.Unmarshal([]byte(ref.ExternalData), &data)
 						if len(data.Images) > 0 {
 							actor.ImageUrl = data.Images[0].URL
-							actor.Save()
+							actor.Save(ctx)
 						}
 					}
 				}
@@ -472,7 +474,7 @@ func matchPerformerName(scene models.StashScene, xbvrScene models.Scene, matchLe
 
 }
 
-func simplifyName(name string) string {
+func simplifyName(ctx context.Context, name string) string {
 	name = strings.TrimSpace(name)
 	name = strings.ReplaceAll(name, " ", "")
 	name = strings.ReplaceAll(name, ".", "")
@@ -480,10 +482,10 @@ func simplifyName(name string) string {
 }
 
 // tries to match from stash to xbvr using the aka or aliases from stash
-func MatchAkaPerformers() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Info("Starting Match on Actor Aka/Aliases")
-	db, _ := models.GetDB()
+func MatchAkaPerformers(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Starting Match on Actor Aka/Aliases")
+	db, _ := models.GetDB(ctx)
 
 	type AkaList struct {
 		ActorId           string
@@ -527,32 +529,32 @@ func MatchAkaPerformers() {
 
 		for _, actor := range scene.Cast {
 			var extref models.ExternalReference
-			if strings.EqualFold(strings.TrimSpace(simplifyName(actor.Name)), strings.TrimSpace(simplifyName(aka.AkaName))) {
-				extref.FindExternalId("stashdb performer", aka.ActorId)
+			if strings.EqualFold(strings.TrimSpace(simplifyName(ctx, actor.Name)), strings.TrimSpace(simplifyName(ctx, aka.AkaName))) {
+				extref.FindExternalId(ctx, "stashdb performer", aka.ActorId)
 				if extref.ID != 0 && len(extref.XbvrLinks) == 0 {
 					xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 30,
 						ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId}
 					extref.XbvrLinks = append(extref.XbvrLinks, xbvrLink)
-					extref.Save()
+					extref.Save(ctx)
 					var data models.StashPerformer
 					json.Unmarshal([]byte(extref.ExternalData), &data)
-					UpdateXbvrActor(data, actor.ID)
+					UpdateXbvrActor(ctx, data, actor.ID)
 				}
 			}
 			if len(extref.XbvrLinks) == 0 {
 				var aliases []string
 				json.Unmarshal([]byte(aka.Aliases), &aliases)
 				for _, alias := range aliases {
-					if len(extref.XbvrLinks) == 0 && strings.EqualFold(strings.TrimSpace(simplifyName(actor.Name)), strings.TrimSpace(simplifyName(alias))) {
-						extref.FindExternalId("stashdb performer", aka.ActorId)
+					if len(extref.XbvrLinks) == 0 && strings.EqualFold(strings.TrimSpace(simplifyName(ctx, actor.Name)), strings.TrimSpace(simplifyName(ctx, alias))) {
+						extref.FindExternalId(ctx, "stashdb performer", aka.ActorId)
 						if extref.ID != 0 && len(extref.XbvrLinks) == 0 {
 							xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 30,
 								ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId}
 							extref.XbvrLinks = append(extref.XbvrLinks, xbvrLink)
-							extref.Save()
+							extref.Save(ctx)
 							var data models.StashPerformer
 							json.Unmarshal([]byte(extref.ExternalData), &data)
-							UpdateXbvrActor(data, actor.ID)
+							UpdateXbvrActor(ctx, data, actor.ID)
 
 						}
 					}
@@ -560,18 +562,18 @@ func MatchAkaPerformers() {
 			}
 		}
 	}
-	ReverseMatch()
-	LinkOnXbvrAkaGroups()
+	ReverseMatch(ctx)
+	LinkOnXbvrAkaGroups(ctx)
 	// reapply edits in case manual change if match_cycle
-	tlog.Info("Match on Actor Aka/Aliases completed")
+	tlog.InfoContext(ctx, "Match on Actor Aka/Aliases completed")
 }
 
 // we match from an xbvr back to stash for cases where the Stash actor name or aka used is different to the xbvr actor name
 // if the scene was matched, then we can check the stash actors aliases for a match
-func ReverseMatch() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Starting actor match from XBVR to Stashdb ")
-	db, _ := models.GetDB()
+func ReverseMatch(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Starting actor match from XBVR to Stashdb")
+	db, _ := models.GetDB(ctx)
 	var unmatchedActors []models.Actor
 	var externalScenes []models.ExternalReference
 
@@ -591,39 +593,39 @@ func ReverseMatch() {
 			var stashSceneData models.StashScene
 			json.Unmarshal([]byte(stashScene.ExternalData), &stashSceneData)
 			for _, performance := range stashSceneData.Performers {
-				if strings.EqualFold(strings.TrimSpace(simplifyName(actor.Name)), strings.TrimSpace(simplifyName(performance.As))) {
+				if strings.EqualFold(strings.TrimSpace(simplifyName(ctx, actor.Name)), strings.TrimSpace(simplifyName(ctx, performance.As))) {
 					var extref models.ExternalReference
-					extref.FindExternalId("stashdb performer", performance.Performer.ID)
+					extref.FindExternalId(ctx, "stashdb performer", performance.Performer.ID)
 					if extref.ID != 0 {
 						xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 40,
 							ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId}
 						extref.XbvrLinks = append(extref.XbvrLinks, xbvrLink)
-						extref.Save()
+						extref.Save(ctx)
 						var data models.StashPerformer
 						json.Unmarshal([]byte(extref.ExternalData), &data)
-						UpdateXbvrActor(data, actor.ID)
+						UpdateXbvrActor(ctx, data, actor.ID)
 
 					} else {
-						log.Info("match no actor")
+						slog.InfoContext(ctx, "match no actor")
 					}
 					break sceneLoop
 				}
 				for _, alias := range performance.Performer.Aliases {
-					if strings.EqualFold(strings.TrimSpace(simplifyName(actor.Name)), strings.TrimSpace(simplifyName(alias))) {
+					if strings.EqualFold(strings.TrimSpace(simplifyName(ctx, actor.Name)), strings.TrimSpace(simplifyName(ctx, alias))) {
 						var extref models.ExternalReference
-						extref.FindExternalId("stashdb performer", performance.Performer.ID)
+						extref.FindExternalId(ctx, "stashdb performer", performance.Performer.ID)
 						if extref.ID != 0 {
 							xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 40,
 								ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId}
 							extref.XbvrLinks = append(extref.XbvrLinks, xbvrLink)
-							extref.Save()
+							extref.Save(ctx)
 							var data models.StashPerformer
 							json.Unmarshal([]byte(extref.ExternalData), &data)
-							UpdateXbvrActor(data, actor.ID)
+							UpdateXbvrActor(ctx, data, actor.ID)
 						} else {
 							var data models.StashPerformer
 							json.Unmarshal([]byte(extref.ExternalData), &data)
-							UpdateXbvrActor(data, actor.ID)
+							UpdateXbvrActor(ctx, data, actor.ID)
 						}
 						break sceneLoop
 					}
@@ -632,14 +634,14 @@ func ReverseMatch() {
 
 		}
 	}
-	tlog.Info("Reverse actor match from XBVR to Stashdb completed")
+	tlog.InfoContext(ctx, "Reverse actor match from XBVR to Stashdb completed")
 }
 
 // links an aka group Actor in xbvr to stashdb, based on any links to stashdb by actors in the group
 // it then adds links for other actors in the group that don't have links
-func LinkOnXbvrAkaGroups() {
-	log.Infof("LinkActors based on XBR Aka Groups")
-	db, _ := models.GetDB()
+func LinkOnXbvrAkaGroups(ctx context.Context) {
+	slog.InfoContext(ctx, "LinkActors based on XBR Aka Groups")
+	db, _ := models.GetDB(ctx)
 
 	// Link Aka group actors
 	var unlinkedAkaActors []models.Actor
@@ -665,8 +667,8 @@ func LinkOnXbvrAkaGroups() {
 				xbrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: akaActor.ID, InternalNameId: akaActor.Name,
 					ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId, MatchType: 60}
 				extref.XbvrLinks = append(extref.XbvrLinks, xbrLink)
-				extref.Save()
-				UpdateXbvrActor(data, akaActor.ID)
+				extref.Save(ctx)
+				UpdateXbvrActor(ctx, data, akaActor.ID)
 				break
 			}
 		}
@@ -699,8 +701,8 @@ func LinkOnXbvrAkaGroups() {
 				xbrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name,
 					ExternalReferenceID: akaActorRef.ID, ExternalSource: akaActorRef.ExternalSource, ExternalId: akaActorRef.ExternalId, MatchType: 70}
 				akaActorRef.XbvrLinks = append(akaActorRef.XbvrLinks, xbrLink)
-				akaActorRef.Save()
-				UpdateXbvrActor(akaActorStashPerformer, actor.ID)
+				akaActorRef.Save(ctx)
+				UpdateXbvrActor(ctx, akaActorStashPerformer, actor.ID)
 			}
 
 		}

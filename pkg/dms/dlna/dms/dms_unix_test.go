@@ -2,7 +2,10 @@
 
 package dms
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestIsHiddenPath(t *testing.T) {
 	var data = map[string]bool{
@@ -13,7 +16,7 @@ func TestIsHiddenPath(t *testing.T) {
 		"/.hidden/path":      true,
 	}
 	for path, expected := range data {
-		if actual, err := isHiddenPath(path); err != nil {
+		if actual, err := isHiddenPath(context.Background(), path); err != nil {
 			t.Errorf("isHiddenPath(%v) returned unexpected error: %s", path, err)
 		} else if expected != actual {
 			t.Errorf("isHiddenPath(%v), expected %v, got %v", path, expected, actual)

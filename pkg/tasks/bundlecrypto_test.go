@@ -1,16 +1,15 @@
 package tasks
 
 import (
+	"context"
 	"strings"
 	"testing"
-
-	"github.com/sirupsen/logrus"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
 func TestBundleSecretRoundTrip(t *testing.T) {
-	enc, err := EncryptBundleSecret("hunter2", `{"apiKey":"supersecret"}`)
+	enc, err := EncryptBundleSecret(context.Background(), "hunter2", `{"apiKey":"supersecret"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +20,7 @@ func TestBundleSecretRoundTrip(t *testing.T) {
 		t.Fatal("ciphertext contains plaintext")
 	}
 
-	dec, err := DecryptBundleSecret("hunter2", enc)
+	dec, err := DecryptBundleSecret(context.Background(), "hunter2", enc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,20 +30,20 @@ func TestBundleSecretRoundTrip(t *testing.T) {
 }
 
 func TestDecryptBundleSecretWrongPassword(t *testing.T) {
-	enc, err := EncryptBundleSecret("correct", "value")
+	enc, err := EncryptBundleSecret(context.Background(), "correct", "value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecryptBundleSecret("wrong", enc); err == nil {
+	if _, err := DecryptBundleSecret(context.Background(), "wrong", enc); err == nil {
 		t.Fatal("expected decryption with wrong password to fail")
 	}
-	if _, err := DecryptBundleSecret("correct", "not-encrypted"); err == nil {
+	if _, err := DecryptBundleSecret(context.Background(), "correct", "not-encrypted"); err == nil {
 		t.Fatal("expected decryption of untagged value to fail")
 	}
 }
 
 func TestEncryptBundleSecretRequiresPassword(t *testing.T) {
-	if _, err := EncryptBundleSecret("", "value"); err == nil {
+	if _, err := EncryptBundleSecret(context.Background(), "", "value"); err == nil {
 		t.Fatal("expected empty password to be rejected")
 	}
 }
@@ -53,48 +52,48 @@ func TestIsCredentialKVKey(t *testing.T) {
 	cred := []string{"config", "example.com-trailers", "site-cookie", "auth-header", "example.com-scraper"}
 	notCred := []string{"state", "countries", "scraper_rate_limits", "lock-scrape"}
 	for _, k := range cred {
-		if !IsCredentialKVKey(k) {
+		if !IsCredentialKVKey(context.Background(), k) {
 			t.Errorf("expected %q to be a credential key", k)
 		}
 	}
 	for _, k := range notCred {
-		if IsCredentialKVKey(k) {
+		if IsCredentialKVKey(context.Background(), k) {
 			t.Errorf("expected %q to not be a credential key", k)
 		}
 	}
 }
 
 func TestIsEncryptedBundleValue(t *testing.T) {
-	enc, err := EncryptBundleSecret("pw", "secret")
+	enc, err := EncryptBundleSecret(context.Background(), "pw", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !IsEncryptedBundleValue(enc) {
+	if !IsEncryptedBundleValue(context.Background(), enc) {
 		t.Fatal("expected encrypted value to be detected")
 	}
-	if IsEncryptedBundleValue("xbvrenc:v1:AAAA") {
+	if IsEncryptedBundleValue(context.Background(), "xbvrenc:v1:AAAA") {
 		t.Fatal("never-published v1 value misdetected as encrypted")
 	}
-	if IsEncryptedBundleValue(`{"apiKey":"plaintext"}`) {
+	if IsEncryptedBundleValue(context.Background(), `{"apiKey":"plaintext"}`) {
 		t.Fatal("unencrypted value misdetected as encrypted")
 	}
 }
 
 func TestBundleSecretPasswordRoundTrip(t *testing.T) {
-	enc, err := EncryptBundleSecret("hunter2", "value")
+	enc, err := EncryptBundleSecret(context.Background(), "hunter2", "value")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(enc, EncryptedValuePrefix) {
 		t.Fatalf("missing password prefix: %q", enc)
 	}
-	if _, err := DecryptBundleSecret("", enc); err == nil {
+	if _, err := DecryptBundleSecret(context.Background(), "", enc); err == nil {
 		t.Fatal("expected password-encrypted value to require the password")
 	}
-	if _, err := DecryptBundleSecret("wrong", enc); err == nil {
+	if _, err := DecryptBundleSecret(context.Background(), "wrong", enc); err == nil {
 		t.Fatal("expected wrong password to fail")
 	}
-	dec, err := DecryptBundleSecret("hunter2", enc)
+	dec, err := DecryptBundleSecret(context.Background(), "hunter2", enc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +103,11 @@ func TestBundleSecretPasswordRoundTrip(t *testing.T) {
 }
 
 func TestVerifyBundlePassword(t *testing.T) {
-	enc, err := EncryptBundleSecret("hunter2", `{"apiKey":"supersecret"}`)
+	enc, err := EncryptBundleSecret(context.Background(), "hunter2", `{"apiKey":"supersecret"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc2, err := EncryptBundleSecret("hunter2", "another-secret")
+	enc2, err := EncryptBundleSecret(context.Background(), "hunter2", "another-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +128,7 @@ func TestVerifyBundlePassword(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := VerifyBundlePassword(tc.kvs, tc.password)
+			err := VerifyBundlePassword(context.Background(), tc.kvs, tc.password)
 			if tc.wantErr && err == nil {
 				t.Fatal("expected an error")
 			}
@@ -141,20 +140,18 @@ func TestVerifyBundlePassword(t *testing.T) {
 }
 
 func TestProtectCredentialKVsRequiresPassword(t *testing.T) {
-	tlog := logrus.WithField("task", "test")
-
 	kvs := []models.KV{
 		{Key: "config", Value: `{"apiKey":"supersecret"}`},
 		{Key: "state", Value: `{"some":"state"}`},
 	}
 
 	// without a password the export must fail rather than drop the secrets
-	if _, err := protectCredentialKVs(kvs, "", tlog); err == nil {
+	if _, err := protectCredentialKVs(context.Background(), kvs, ""); err == nil {
 		t.Fatal("expected an error when exporting credentials without a password")
 	}
 
 	// with a password the credential entry is encrypted, nothing is dropped
-	out, err := protectCredentialKVs(kvs, "hunter2", tlog)
+	out, err := protectCredentialKVs(context.Background(), kvs, "hunter2")
 	if err != nil {
 		t.Fatal(err)
 	}

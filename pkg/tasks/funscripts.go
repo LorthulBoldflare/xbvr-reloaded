@@ -2,15 +2,17 @@ package tasks
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func ExportFunscripts(w http.ResponseWriter, updatedOnly bool) {
+func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bool) {
 
 	w.Header().Set("Content-Type", "application/zip")
 	if updatedOnly {
@@ -22,46 +24,46 @@ func ExportFunscripts(w http.ResponseWriter, updatedOnly bool) {
 	zipWriter := zip.NewWriter(w)
 	defer zipWriter.Close()
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
 	db.Model(&models.Scene{}).Where("is_scripted = ?", true).Order("scene_id").Find(&scenes)
 
 	for _, scene := range scenes {
-		scriptFiles, err := scene.GetScriptFiles()
+		scriptFiles, err := scene.GetScriptFiles(ctx)
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Error getting script files", "error", err)
 			return
 		}
 
 		for i, file := range scriptFiles {
 			if i == 0 {
-				if file.Exists() {
+				if file.Exists(ctx) {
 					if !file.IsExported || !updatedOnly {
-						funscriptName := fmt.Sprintf("%s.funscript", scene.GetFunscriptTitle())
+						funscriptName := fmt.Sprintf("%s.funscript", scene.GetFunscriptTitle(ctx))
 
-						if err = AddFileToZip(zipWriter, file.GetPath(), funscriptName); err != nil {
-							log.Infof("Error when adding file to zip: %v (%s)", err, funscriptName)
+						if err = AddFileToZip(ctx, zipWriter, file.GetPath(ctx), funscriptName); err != nil {
+							slog.ErrorContext(ctx, "Error when adding file to zip", "error", err, "file", funscriptName)
 							continue
 						}
 					}
 
 					if !file.IsExported {
 						file.IsExported = true
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 			} else {
 				if file.IsExported {
 					file.IsExported = false
-					file.Save()
+					file.Save(ctx)
 				}
 			}
 		}
 	}
 }
 
-func AddFileToZip(zipWriter *zip.Writer, srcfilename, zipfilename string) error {
+func AddFileToZip(ctx context.Context, zipWriter *zip.Writer, srcfilename, zipfilename string) error {
 
 	fileToZip, err := os.Open(srcfilename)
 	if err != nil {

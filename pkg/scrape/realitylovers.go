@@ -1,6 +1,8 @@
 package scrape
 
 import (
+	"context"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -11,12 +13,12 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func RealityLoversSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, domain string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func RealityLoversSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, domain string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector(domain)
-	siteCollector := createCollector(domain)
+	sceneCollector := createCollector(ctx, domain)
+	siteCollector := createCollector(ctx, domain)
 
 	// These cookies are needed for age verification.
 	siteCollector.OnRequest(func(r *colly.Request) {
@@ -119,7 +121,7 @@ func RealityLoversSite(wg *models.ScrapeWG, updateSite bool, knownScenes []strin
 			if len(r) > 0 {
 				coverURL = strings.TrimSpace(r[0])
 			} else {
-				log.Warnln("Couldn't Find Cover Img in srcset:", tmp)
+				slog.WarnContext(ctx, "Couldn't find cover img in srcset", "srcset", tmp)
 			}
 
 			title := e.ChildText("p.card-title")
@@ -146,18 +148,18 @@ func RealityLoversSite(wg *models.ScrapeWG, updateSite bool, knownScenes []strin
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
-func RealityLovers(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-	return RealityLoversSite(wg, updateSite, knownScenes, out, singleSceneURL, "realitylovers", "RealityLovers", "realitylovers.com", singeScrapeAdditionalInfo, limitScraping)
+func RealityLovers(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	return RealityLoversSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "realitylovers", "RealityLovers", "realitylovers.com", singeScrapeAdditionalInfo, limitScraping)
 }
 
-func TSVirtualLovers(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-	return RealityLoversSite(wg, updateSite, knownScenes, out, singleSceneURL, "tsvirtuallovers", "TSVirtualLovers", "tsvirtuallovers.com", singeScrapeAdditionalInfo, limitScraping)
+func TSVirtualLovers(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	return RealityLoversSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "tsvirtuallovers", "TSVirtualLovers", "tsvirtuallovers.com", singeScrapeAdditionalInfo, limitScraping)
 }
 
 func init() {

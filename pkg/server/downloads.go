@@ -10,5 +10,5 @@ type DownloadHandler struct {
 }
 
 func (h DownloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveFileFromDir(w, r, common.DownloadDir, true)
+	serveFileFromDir(r.Context(), w, r, common.DownloadDir, true)
 }

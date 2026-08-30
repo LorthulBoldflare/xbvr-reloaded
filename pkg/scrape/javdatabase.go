@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"github.com/PuerkitoBio/goquery"
 	"github.com/gocolly/colly/v2"
 	"github.com/nleeper/goment"
@@ -9,8 +10,8 @@ import (
 	"strings"
 )
 
-func ScrapeJavDB(out *[]models.ScrapedScene, queryString string) {
-	sceneCollector := createCollector("www.javdatabase.com")
+func ScrapeJavDB(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	sceneCollector := createCollector(ctx, "www.javdatabase.com")
 
 	sceneCollector.OnHTML(`html`, func(html *colly.HTMLElement) {
 		sc := models.ScrapedScene{}
@@ -72,7 +73,7 @@ func ScrapeJavDB(out *[]models.ScrapedScene, queryString string) {
 					href := anchor.Attr("href")
 					if strings.Contains(href, "javdatabase.com/genres/") {
 						// Tags
-						tag := ProcessJavrTag(anchor.Text)
+						tag := ProcessJavrTag(ctx, anchor.Text)
 
 						if tag != "" {
 							sc.Tags = append(sc.Tags, tag)
@@ -132,7 +133,7 @@ func ScrapeJavDB(out *[]models.ScrapedScene, queryString string) {
 					href := anchor.Attr("href")
 					if strings.Contains(href, "javdatabase.com/genres/") {
 						// Tags
-						tag := ProcessJavrTag(anchor.Text)
+						tag := ProcessJavrTag(ctx, anchor.Text)
 
 						if tag != "" {
 							sc.Tags = append(sc.Tags, tag)
@@ -167,7 +168,7 @@ func ScrapeJavDB(out *[]models.ScrapedScene, queryString string) {
 		})
 
 		// Apply post-processing for error-correcting code
-		PostProcessJavScene(&sc, contentId)
+		PostProcessJavScene(ctx, &sc, contentId)
 
 		if sc.SceneID != "" {
 			*out = append(*out, sc)

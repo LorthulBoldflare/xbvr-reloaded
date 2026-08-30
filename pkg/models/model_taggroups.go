@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -17,8 +20,8 @@ type TagGroup struct {
 	Tags        []Tag `gorm:"many2many:tag_group_tags;" json:"tags"  xbvrbackup:"tags"`
 }
 
-func (i *TagGroup) Save() error {
-	db, _ := GetDB()
+func (i *TagGroup) Save(ctx context.Context) error {
+	db, _ := GetDB(ctx)
 
 	err := retry.Do(
 		func() error {
@@ -31,30 +34,31 @@ func (i *TagGroup) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (o *TagGroup) GetIfExistByPK(id uint) error {
-	db, _ := GetDB()
+func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
+	db, _ := GetDB(ctx)
 
 	return db.
 		Preload("Tags").
 		Where(&TagGroup{ID: id}).First(o).Error
 }
 
-func (o *TagGroup) GetIfExistByName(name string) error {
-	db, _ := GetDB()
+func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
+	db, _ := GetDB(ctx)
 
 	return db.
 		Preload("Tags").
 		Where(&TagGroup{Name: name}).First(o).Error
 }
 
-func (o *TagGroup) UpdateSceneTagRecords() {
-	db, _ := GetDB()
+func (o *TagGroup) UpdateSceneTagRecords(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	// Queries to update the scene_tags table for the tag group are complex but fast.
 	//  Significating faster than iterating through the results of multiple simpler queries.
@@ -94,5 +98,5 @@ func (o *TagGroup) UpdateSceneTagRecords() {
 	`)
 
 	var tag Tag
-	tag.CountTags()
+	tag.CountTags(ctx)
 }

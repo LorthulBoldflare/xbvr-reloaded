@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -17,14 +20,14 @@ type History struct {
 	Duration  float64   `json:"duration" xbvrbackup:"duration"`
 }
 
-func (o *History) GetIfExist(id uint) error {
-	db, _ := GetDB()
+func (o *History) GetIfExist(ctx context.Context, id uint) error {
+	db, _ := GetDB(ctx)
 
 	return db.Where(&History{ID: id}).First(o).Error
 }
 
-func (o *History) Save() {
-	db, _ := GetDB()
+func (o *History) Save(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -37,11 +40,12 @@ func (o *History) Save() {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 }
 
-func (o *History) Delete() {
-	db, _ := GetDB()
+func (o *History) Delete(ctx context.Context) {
+	db, _ := GetDB(ctx)
 	db.Delete(&o)
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,7 +18,7 @@ const PlayerSessionCookieName = "xbvr_player_session"
 // PlayerAuthEnabled reports whether the DeoVR/HereSphere player endpoints
 // require authentication. Both players share the Interfaces.DeoVR credential
 // pair; this mirrors the check the player API filters perform.
-func PlayerAuthEnabled() bool {
+func PlayerAuthEnabled(ctx context.Context) bool {
 	return Config.Interfaces.DeoVR.AuthEnabled &&
 		Config.Interfaces.DeoVR.Username != "" &&
 		Config.Interfaces.DeoVR.Password != ""
@@ -30,8 +31,8 @@ func PlayerAuthEnabled() bool {
 // neither the password nor (beyond the config file itself) the hash. Returns
 // "" when player auth is disabled. There is deliberately no expiry or
 // revocation: rotating the player password is the revocation mechanism.
-func PlayerSessionToken() string {
-	if !PlayerAuthEnabled() {
+func PlayerSessionToken(ctx context.Context) string {
+	if !PlayerAuthEnabled(ctx) {
 		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(Config.Interfaces.DeoVR.Password))
@@ -50,8 +51,8 @@ func PlayerSessionToken() string {
 // replayable against another scene nor usable as the full-UI session token.
 // Returns "" when player auth is disabled; revocation = changing the player
 // password.
-func DeoVRDeeplinkToken(sceneID uint) string {
-	if !PlayerAuthEnabled() {
+func DeoVRDeeplinkToken(ctx context.Context, sceneID uint) string {
+	if !PlayerAuthEnabled(ctx) {
 		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(Config.Interfaces.DeoVR.Password))
@@ -65,8 +66,8 @@ func DeoVRDeeplinkToken(sceneID uint) string {
 // HttpOnly is deliberate: no client-side code reads the cookie, and the
 // stable non-expiring token must not be exfiltratable via XSS. No Secure
 // attribute — XBVR serves plain HTTP.
-func PlayerSessionCookie() *http.Cookie {
-	token := PlayerSessionToken()
+func PlayerSessionCookie(ctx context.Context) *http.Cookie {
+	token := PlayerSessionToken(ctx)
 	if token == "" {
 		return nil
 	}

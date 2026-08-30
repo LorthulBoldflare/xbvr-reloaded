@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,7 +34,7 @@ func dispatchDeoVRDeeplink(t *testing.T, req *http.Request) *httptest.ResponseRe
 func TestAPIAuthFilterDeoVRDeeplinkToken(t *testing.T) {
 	setupPlayerSessionTest(t)
 
-	token123 := config.DeoVRDeeplinkToken(123)
+	token123 := config.DeoVRDeeplinkToken(context.Background(), 123)
 	if token123 == "" {
 		t.Fatal("expected deeplink token while player auth enabled")
 	}
@@ -95,7 +96,7 @@ func TestAPIAuthFilterDeoVRDeeplinkToken(t *testing.T) {
 	})
 
 	t.Run("owner session cookie still works alongside token", func(t *testing.T) {
-		req := withPlayerCookie(deeplinkReq("/api/deovr/123.json"), config.PlayerSessionToken())
+		req := withPlayerCookie(deeplinkReq("/api/deovr/123.json"), config.PlayerSessionToken(context.Background()))
 		rec := dispatchDeoVRDeeplink(t, req)
 		if rec.Code == http.StatusUnauthorized {
 			t.Fatal("player session cookie was rejected with 401")
@@ -105,21 +106,21 @@ func TestAPIAuthFilterDeoVRDeeplinkToken(t *testing.T) {
 
 func TestDeoVRDeeplinkSceneIDParsing(t *testing.T) {
 	tests := []struct {
-		path    string
-		wantID  uint
-		wantOK  bool
+		path   string
+		wantID uint
+		wantOK bool
 	}{
 		{"/api/deovr/123.json", 123, true},
 		{"/api/deovr/1.json", 1, true},
-		{"/api/deovr/123", 0, false},          // missing .json suffix
-		{"/api/deovr/abc.json", 0, false},     // non-numeric id
-		{"/api/deovr/123.json.json", 0, false},// non-numeric after suffix strip
+		{"/api/deovr/123", 0, false},           // missing .json suffix
+		{"/api/deovr/abc.json", 0, false},      // non-numeric id
+		{"/api/deovr/123.json.json", 0, false}, // non-numeric after suffix strip
 		{"/api/deovr/", 0, false},
-		{"/api/scene/123.json", 0, false},     // wrong prefix
-		{"/deovr/123.json", 0, false},         // player endpoint, not deeplink
+		{"/api/scene/123.json", 0, false}, // wrong prefix
+		{"/deovr/123.json", 0, false},     // player endpoint, not deeplink
 	}
 	for _, tt := range tests {
-		gotID, gotOK := deoVRDeeplinkSceneID(tt.path)
+		gotID, gotOK := deoVRDeeplinkSceneID(context.Background(), tt.path)
 		if gotID != tt.wantID || gotOK != tt.wantOK {
 			t.Errorf("deoVRDeeplinkSceneID(%q) = (%d, %v), want (%d, %v)", tt.path, gotID, gotOK, tt.wantID, tt.wantOK)
 		}

@@ -1,16 +1,17 @@
 package dms
 
 import (
+	"context"
 	"os/exec"
 	"runtime"
 	"syscall"
 )
 
-func suppressFFmpegProbeDataErrors(_err error) (err error) {
-	if _err == nil {
+func suppressFFmpegProbeDataErrors(ctx context.Context, probeErr error) (err error) {
+	if probeErr == nil {
 		return
 	}
-	err = _err
+	err = probeErr
 	exitErr, ok := err.(*exec.ExitError)
 	if !ok {
 		return

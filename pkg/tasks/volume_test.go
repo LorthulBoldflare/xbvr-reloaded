@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -69,8 +70,8 @@ func TestCreationTime(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := creationTime(tt.times); !got.Equal(tt.want) {
-				t.Errorf("creationTime() = %v, want %v", got, tt.want)
+			if got := creationTime(context.Background(), tt.times); !got.Equal(tt.want) {
+				t.Errorf("creationTime(context.Background(), ) = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -103,8 +104,8 @@ func TestNeedsCreationTimeRefresh(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := needsCreationTimeRefresh(tt.timestamp); got != tt.want {
-				t.Errorf("needsCreationTimeRefresh() = %v, want %v", got, tt.want)
+			if got := needsCreationTimeRefresh(context.Background(), tt.timestamp); got != tt.want {
+				t.Errorf("needsCreationTimeRefresh(context.Background(), ) = %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"regexp"
@@ -29,7 +30,7 @@ var playerRequestedWith = []string{
 
 // isPlayerClient reports whether the request looks like it comes from a
 // known VR player, by User-Agent regex or X-Requested-With match.
-func isPlayerClient(r *http.Request) bool {
+func isPlayerClient(ctx context.Context, r *http.Request) bool {
 	ua := r.UserAgent()
 	for _, p := range playerUAPatterns {
 		if p.MatchString(ua) {
@@ -111,7 +112,7 @@ const loginPage = `<!DOCTYPE html>
 </html>
 `
 
-func serveLoginPage(w http.ResponseWriter, status int) {
+func serveLoginPage(ctx context.Context, w http.ResponseWriter, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	io.WriteString(w, loginPage)
@@ -121,12 +122,13 @@ func serveLoginPage(w http.ResponseWriter, status int) {
 // credentials (POST). It is open to all clients. A successful login sets
 // the xbvr_player_session cookie and redirects to /web/.
 func loginHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
-		e := authlog.Start("login", r, nil)
+		e := authlog.Start(ctx, "login", r, nil)
 		defer e.Done()
-		e.PlayerClient = isPlayerClient(r)
-		if hasValidPlayerSession(r) {
+		e.PlayerClient = isPlayerClient(ctx, r)
+		if hasValidPlayerSession(ctx, r) {
 			e.AuthMethod = "cookie"
 			e.AuthResult = "accepted"
 			e.RedirectTo = "/web/"
@@ -134,7 +136,7 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		e.Note("served login form")
-		serveLoginPage(w, http.StatusOK)
+		serveLoginPage(ctx, w, http.StatusOK)
 
 	case http.MethodPost:
 		// Buffer the form body for the auth log, then restore for ParseForm.
@@ -143,23 +145,23 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 			rawBody, _ = io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(rawBody))
 		}
-		e := authlog.Start("login", r, rawBody)
+		e := authlog.Start(ctx, "login", r, rawBody)
 		defer e.Done()
-		e.PlayerClient = isPlayerClient(r)
+		e.PlayerClient = isPlayerClient(ctx, r)
 
 		username := r.PostFormValue("username")
 		password := r.PostFormValue("password")
 		e.AuthMethod = "form"
 		e.AuthUser = username
-		if checkPlayerBasicAuth(username, password) {
+		if checkPlayerBasicAuth(ctx, username, password) {
 			e.AuthResult = "success"
 			e.RedirectTo = "/web/"
-			setPlayerSessionCookie(e, w)
+			setPlayerSessionCookie(ctx, e, w)
 			http.Redirect(w, r, "/web/", http.StatusSeeOther)
 			return
 		}
 		e.AuthResult = "failed"
-		serveLoginPage(w, http.StatusUnauthorized)
+		serveLoginPage(ctx, w, http.StatusUnauthorized)
 
 	default:
 		http.Error(w, "405 Method Not Allowed", http.StatusMethodNotAllowed)

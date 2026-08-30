@@ -1,8 +1,10 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,8 +35,8 @@ type SceneCuepoint struct {
 	Rating    float64 `json:"rating" xbvrbackup:"rating"`
 }
 
-func (o *SceneCuepoint) Save() error {
-	commonDb, _ := GetCommonDB()
+func (o *SceneCuepoint) Save(ctx context.Context) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -47,7 +49,8 @@ func (o *SceneCuepoint) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
@@ -145,8 +148,8 @@ type Config struct {
 	} `json:"advanced"`
 }
 
-func (i *Scene) Save() error {
-	commonDb, _ := GetCommonDB()
+func (i *Scene) Save(ctx context.Context) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -159,22 +162,23 @@ func (i *Scene) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (i *Scene) ToJSON() ([]byte, error) {
+func (i *Scene) ToJSON(ctx context.Context) ([]byte, error) {
 	return json.Marshal(i)
 }
 
-func (i *Scene) FromJSON(data []byte) error {
+func (i *Scene) FromJSON(ctx context.Context, data []byte) error {
 	return json.Unmarshal(data, &i)
 }
 
-func (o *Scene) GetIfExist(id string) error {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetIfExist(ctx context.Context, id string) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Tags").
@@ -188,12 +192,12 @@ func (o *Scene) GetIfExist(id string) error {
 // GetIfExistBySceneIDs batch-loads scenes by their string scene IDs with full
 // preloads, replacing per-hit GetIfExist calls in search-result loops.
 // Missing IDs are skipped.
-func GetIfExistBySceneIDs(ids []string) ([]Scene, error) {
+func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
 	var scenes []Scene
 	if len(ids) == 0 {
 		return scenes, nil
 	}
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 
 	err := commonDb.
 		Preload("Tags").
@@ -205,8 +209,8 @@ func GetIfExistBySceneIDs(ids []string) ([]Scene, error) {
 	return scenes, err
 }
 
-func (o *Scene) GetIfExistByPK(id uint) error {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Tags").
@@ -217,8 +221,8 @@ func (o *Scene) GetIfExistByPK(id uint) error {
 		Where(&Scene{ID: id}).First(o).Error
 }
 
-func (o *Scene) GetIfExistURL(u string) error {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Tags").
@@ -234,8 +238,8 @@ func (o *Scene) GetIfExistURL(u string) error {
 // exact comparison, so URLs containing LIKE wildcards (% or _) and URLs that
 // are merely a path prefix of a stored scene URL cannot match unrelated
 // scenes.
-func (o *Scene) GetIfExistByURL(u string) error {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetIfExistByURL(ctx context.Context, u string) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	trimmed := strings.TrimSuffix(u, "/")
 	return commonDb.
@@ -251,7 +255,7 @@ func (o *Scene) GetIfExistByURL(u string) error {
 // codec identifiers (h264, hevc, vp9, av1, ...) to prevent SQL injection.
 var validCodecName = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 
-func (o *Scene) GetFunscriptTitle() string {
+func (o *Scene) GetFunscriptTitle(ctx context.Context) string {
 	// first make the title filename safe
 	re := regexp.MustCompile(`[?/\<>|]`)
 
@@ -265,8 +269,8 @@ func (o *Scene) GetFunscriptTitle() string {
 	return fmt.Sprintf("%d - %s", o.ID, title)
 }
 
-func (o *Scene) GetFiles() ([]File, error) {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetFiles(ctx context.Context) ([]File, error) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	commonDb.Preload("Volume").Where(&File{SceneID: o.ID}).Find(&files)
@@ -274,8 +278,8 @@ func (o *Scene) GetFiles() ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) GetTotalWatchTime() int {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetTotalWatchTime(ctx context.Context) int {
+	commonDb, _ := GetCommonDB(ctx)
 
 	totalResult := struct{ Total float64 }{}
 	commonDb.Raw(`select sum(duration) as total from histories where scene_id = ?`, o.ID).Scan(&totalResult)
@@ -283,19 +287,19 @@ func (o *Scene) GetTotalWatchTime() int {
 	return int(totalResult.Total)
 }
 
-func (o *Scene) GetVideoFiles() ([]File, error) {
-	files, err := o.GetVideoFilesSorted("")
+func (o *Scene) GetVideoFiles(ctx context.Context) ([]File, error) {
+	files, err := o.GetVideoFilesSorted(ctx, "")
 	return files, err
 }
 
 // GetVideoFilesForScenes batch-loads video files (with Volume) for many
 // scenes at once, replacing per-scene GetVideoFiles calls (N+1).
-func GetVideoFilesForScenes(sceneIDs []uint) (map[uint][]File, error) {
+func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]File, error) {
 	filesByScene := map[uint][]File{}
 	if len(sceneIDs) == 0 {
 		return filesByScene, nil
 	}
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	err := commonDb.Preload("Volume").Where("scene_id in (?) AND type = ?", sceneIDs, "video").Find(&files).Error
@@ -305,8 +309,8 @@ func GetVideoFilesForScenes(sceneIDs []uint) (map[uint][]File, error) {
 	return filesByScene, err
 }
 
-func (o *Scene) GetVideoFilesSorted(sort string) ([]File, error) {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	if sort == "" {
@@ -318,13 +322,13 @@ func (o *Scene) GetVideoFilesSorted(sort string) ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) GetScriptFiles() ([]File, error) {
-	files, err := o.GetScriptFilesSorted("is_selected_script DESC, created_time DESC")
+func (o *Scene) GetScriptFiles(ctx context.Context) ([]File, error) {
+	files, err := o.GetScriptFilesSorted(ctx, "is_selected_script DESC, created_time DESC")
 	return files, err
 }
 
-func (o *Scene) GetScriptFilesSorted(sort string) ([]File, error) {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	if sort == "" {
@@ -336,8 +340,8 @@ func (o *Scene) GetScriptFilesSorted(sort string) ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) GetHSPFiles() ([]File, error) {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "hsp").Find(&files)
@@ -345,8 +349,8 @@ func (o *Scene) GetHSPFiles() ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) GetSubtitlesFilesSorted(sort string) ([]File, error) {
-	commonDb, _ := GetCommonDB()
+func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
 	if sort == "" {
@@ -358,21 +362,21 @@ func (o *Scene) GetSubtitlesFilesSorted(sort string) ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) PreviewExists() bool {
+func (o *Scene) PreviewExists(ctx context.Context) bool {
 	if _, err := os.Stat(filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", o.SceneID))); os.IsNotExist(err) {
 		return false
 	}
 	return true
 }
 
-func oldestCreationTime(files []File) time.Time {
+func oldestCreationTime(ctx context.Context, files []File) time.Time {
 	var oldestFileDate time.Time
 	for i := range files {
 		if files[i].Type != "video" && files[i].Type != "script" {
 			continue
 		}
 
-		if files[i].Exists() && files[i].CreatedTime.After(time.Unix(0, 0)) && (files[i].CreatedTime.Before(oldestFileDate) || oldestFileDate.IsZero()) {
+		if files[i].Exists(ctx) && files[i].CreatedTime.After(time.Unix(0, 0)) && (files[i].CreatedTime.Before(oldestFileDate) || oldestFileDate.IsZero()) {
 			oldestFileDate = files[i].CreatedTime
 		}
 	}
@@ -380,9 +384,9 @@ func oldestCreationTime(files []File) time.Time {
 	return oldestFileDate
 }
 
-func (o *Scene) UpdateStatus() {
+func (o *Scene) UpdateStatus(ctx context.Context) {
 	// Check if file with scene association exists
-	files, err := o.GetFiles()
+	files, err := o.GetFiles(ctx)
 	if err != nil {
 		return
 	}
@@ -405,7 +409,7 @@ func (o *Scene) UpdateStatus() {
 			if files[j].Type == "video" {
 				videos = videos + 1
 
-				if files[j].Exists() {
+				if files[j].Exists(ctx) {
 					anyVideoAccessible = true
 				}
 			}
@@ -442,7 +446,7 @@ func (o *Scene) UpdateStatus() {
 			changed = true
 		}
 
-		oldestFileDate := oldestCreationTime(files)
+		oldestFileDate := oldestCreationTime(ctx, files)
 		if !oldestFileDate.Equal(o.AddedDate) && !oldestFileDate.IsZero() {
 			o.AddedDate = oldestFileDate
 			changed = true
@@ -459,28 +463,28 @@ func (o *Scene) UpdateStatus() {
 		}
 	}
 
-	if o.HasVideoPreview && !o.PreviewExists() {
+	if o.HasVideoPreview && !o.PreviewExists(ctx) {
 		o.HasVideoPreview = false
 		changed = true
 	}
 
-	if !o.HasVideoPreview && o.PreviewExists() {
+	if !o.HasVideoPreview && o.PreviewExists(ctx) {
 		o.HasVideoPreview = true
 		changed = true
 	}
 
-	totalWatchTime := o.GetTotalWatchTime()
+	totalWatchTime := o.GetTotalWatchTime(ctx)
 	if o.TotalWatchTime != totalWatchTime {
 		o.TotalWatchTime = totalWatchTime
 		changed = true
 	}
 
 	if changed {
-		o.Save()
+		o.Save(ctx)
 	}
 }
 
-func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
+func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) error {
 	if ext.SceneID == "" {
 		return nil
 	}
@@ -490,18 +494,18 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 
 	if o.Title != ext.Title {
 		// reset scriptfile.IsExported state on title change
-		scriptfiles, err := o.GetScriptFiles()
+		scriptfiles, err := o.GetScriptFiles(ctx)
 		if err == nil {
 			for _, file := range scriptfiles {
 				if file.IsExported {
 					file.IsExported = false
-					file.Save()
+					file.Save(ctx)
 				}
 			}
 		}
 	}
 
-	o.PopulateSceneFieldsFromExternal(db, ext)
+	o.PopulateSceneFieldsFromExternal(ctx, db, ext)
 	var site Site
 	db.Where("id = ?", o.ScraperId).FirstOrInit(&site)
 	o.IsSubscribed = site.Subscribed
@@ -515,7 +519,7 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 		tags[idx] = tmpTag
 	}
 	o.Tags = tags
-	SaveWithRetry(db, &o)
+	SaveWithRetry(ctx, db, &o)
 
 	// Clean & Associate Actors
 	db.Model(&o).Association("Cast").Clear()
@@ -529,7 +533,7 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 				tmpActor.ImageUrl = ext.ActorDetails[name].ImageUrl
 				saveActor = true
 			}
-			if tmpActor.AddToImageArray(ext.ActorDetails[name].ImageUrl) {
+			if tmpActor.AddToImageArray(ctx, ext.ActorDetails[name].ImageUrl) {
 				saveActor = true
 			}
 		}
@@ -537,13 +541,13 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 			if strings.HasPrefix(ext.ActorDetails[name].ProfileUrl, "https://stashdb.org/performers/") {
 
 			} else {
-				if tmpActor.AddToActorUrlArray(ActorLink{Url: ext.ActorDetails[name].ProfileUrl, Type: ext.ActorDetails[name].Source}) {
+				if tmpActor.AddToActorUrlArray(ctx, ActorLink{Url: ext.ActorDetails[name].ProfileUrl, Type: ext.ActorDetails[name].Source}) {
 					saveActor = true
 				}
 			}
 		}
 		if saveActor {
-			tmpActor.Save()
+			tmpActor.Save(ctx)
 		}
 		db.Model(&o).Association("Cast").Append(tmpActor)
 	}
@@ -589,16 +593,16 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 					imported++
 				}
 			}
-			log.Debugf("Imported %d cuepoints for scene %s", imported, ext.SceneID)
+			slog.DebugContext(ctx, "Imported cuepoints", "count", imported, "scene_id", ext.SceneID)
 		} else {
-			log.Errorf("Failed to parse timestamps for scene %s: %s", ext.SceneID, err)
+			slog.ErrorContext(ctx, "Failed to parse timestamps", "scene_id", ext.SceneID, "error", err)
 		}
 	}
 
 	return nil
 }
 
-func (o *Scene) PopulateSceneFieldsFromExternal(db *gorm.DB, ext ScrapedScene) {
+func (o *Scene) PopulateSceneFieldsFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) {
 	// this function is shared between scenes and alternate scenes,
 	//	it should only setup values in the scene record from the scraped scene
 	//	it should not update scene data, as that won't apply for alternate scene sources
@@ -679,7 +683,7 @@ func (o *Scene) PopulateSceneFieldsFromExternal(db *gorm.DB, ext ScrapedScene) {
 
 	var tags []Tag
 	for _, name := range ext.Tags {
-		tagClean := ConvertTag(name)
+		tagClean := ConvertTag(ctx, name)
 		if tagClean != "" {
 			tags = append(tags, Tag{Name: tagClean})
 		}
@@ -697,22 +701,22 @@ func (o *Scene) PopulateSceneFieldsFromExternal(db *gorm.DB, ext ScrapedScene) {
 	o.Cast = cast
 }
 
-func SceneUpdateScriptData(db *gorm.DB, ext ScrapedScene) {
+func SceneUpdateScriptData(ctx context.Context, db *gorm.DB, ext ScrapedScene) {
 	if ext.MasterSiteId == "" {
 		var o Scene
-		o.GetIfExistByPK(ext.InternalSceneId)
+		o.GetIfExistByPK(ctx, ext.InternalSceneId)
 
 		if o.ID != 0 {
 			if o.ScriptPublished.IsZero() || o.HumanScript != ext.HumanScript || o.AiScript != ext.AiScript {
 				o.ScriptPublished = time.Now()
 				o.HumanScript = ext.HumanScript
 				o.AiScript = ext.AiScript
-				o.Save()
+				o.Save(ctx)
 			}
 		}
 	} else {
 		var extref ExternalReference
-		extref.FindExternalId("alternate scene "+ext.ScraperID, ext.SceneID)
+		extref.FindExternalId(ctx, "alternate scene "+ext.ScraperID, ext.SceneID)
 		var externalData SceneAlternateSource
 		json.Unmarshal([]byte(extref.ExternalData), &externalData)
 		if extref.ID > 0 {
@@ -726,7 +730,7 @@ func SceneUpdateScriptData(db *gorm.DB, ext ScrapedScene) {
 				externalData.Scene.AiScript = ext.AiScript
 				newjson, _ := json.Marshal(externalData)
 				extref.ExternalData = string(newjson)
-				extref.Save()
+				extref.Save(ctx)
 			}
 		}
 	}
@@ -760,17 +764,17 @@ type ResponseSceneList struct {
 	CountHidden        int     `json:"count_hidden"`
 }
 
-func QueryScenesFull(r RequestSceneList) ResponseSceneList {
+func QueryScenesFull(ctx context.Context, r RequestSceneList) ResponseSceneList {
 	var scenes []Scene
 	r.Limit = optional.NewInt(100)
 	r.Offset = optional.NewInt(0)
 
-	q := QueryScenes(r, true)
+	q := QueryScenes(ctx, r, true)
 	scenes = q.Scenes
 
 	for len(scenes) < q.Results {
 		r.Offset = optional.NewInt(len(scenes))
-		q := QueryScenes(r, true)
+		q := QueryScenes(ctx, r, true)
 		if len(q.Scenes) == 0 {
 			// no more rows (count changed between queries); avoid infinite loop
 			break
@@ -782,12 +786,12 @@ func QueryScenesFull(r RequestSceneList) ResponseSceneList {
 	return q
 }
 
-func QueryScenes(r RequestSceneList, enablePreload bool) ResponseSceneList {
+func QueryScenes(ctx context.Context, r RequestSceneList, enablePreload bool) ResponseSceneList {
 	r.Limit = optional.NewInt(r.Limit.OrElse(100))
 
-	db, _ := GetDB()
+	db, _ := GetDB(ctx)
 
-	preCountTx, finalTx := queryScenes(db, r)
+	preCountTx, finalTx := queryScenes(ctx, db, r)
 
 	var out ResponseSceneList
 
@@ -814,10 +818,10 @@ func QueryScenes(r RequestSceneList, enablePreload bool) ResponseSceneList {
 	return out
 }
 
-func QuerySceneIDs(r RequestSceneList) []string {
-	db, _ := GetDB()
+func QuerySceneIDs(ctx context.Context, r RequestSceneList) []string {
+	db, _ := GetDB(ctx)
 
-	_, finalTx := queryScenes(db, r)
+	_, finalTx := queryScenes(ctx, db, r)
 
 	var ids []string
 	finalTx.Pluck("scenes.id", &ids)
@@ -833,10 +837,10 @@ type SceneSummary struct {
 	IsScripted bool
 }
 
-func QuerySceneSummaries(r RequestSceneList) []SceneSummary {
-	db, _ := GetDB()
+func QuerySceneSummaries(ctx context.Context, r RequestSceneList) []SceneSummary {
+	db, _ := GetDB(ctx)
 
-	_, finalTx := queryScenes(db, r)
+	_, finalTx := queryScenes(ctx, db, r)
 
 	var summaries []SceneSummary
 	finalTx.Select("scenes.id, title, duration, cover_url, is_scripted").Scan(&summaries)
@@ -844,9 +848,9 @@ func QuerySceneSummaries(r RequestSceneList) []SceneSummary {
 	return summaries
 }
 
-func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
+func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	// get config, can't reference config directly due to circular package references
-	config := getConfig(db)
+	config := getConfig(ctx, db)
 
 	tx := db.Model(&Scene{})
 
@@ -1208,11 +1212,11 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 
 		switch firstchar := cp[:1]; firstchar {
 		case "&":
-			mustHaveCuepoint = append(mustHaveCuepoint, setCuepointString(cp[1:]))
+			mustHaveCuepoint = append(mustHaveCuepoint, setCuepointString(ctx, cp[1:]))
 		case "!":
-			excludedCuepoint = append(excludedCuepoint, setCuepointString(cp[1:]))
+			excludedCuepoint = append(excludedCuepoint, setCuepointString(ctx, cp[1:]))
 		default:
-			cuepoint = append(cuepoint, setCuepointString(cp))
+			cuepoint = append(cuepoint, setCuepointString(ctx, cp))
 		}
 	}
 
@@ -1367,7 +1371,7 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	return preCountTx, tx
 }
 
-func setCuepointString(cuepoint string) string {
+func setCuepointString(ctx context.Context, cuepoint string) string {
 	// swap * wildcard to sql wildcard %
 	cuepoint = strings.Replace(cuepoint, "*", "%", -1)
 
@@ -1379,7 +1383,7 @@ func setCuepointString(cuepoint string) string {
 	}
 }
 
-func getConfig(db *gorm.DB) Config {
+func getConfig(ctx context.Context, db *gorm.DB) Config {
 	var config Config
 
 	var kv KV

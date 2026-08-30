@@ -1,9 +1,11 @@
 package common
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +30,7 @@ var WebPort int
 var DBConnectionPoolSize int
 var ConcurrentScrapers int
 
-func DirSize(path string) (int64, error) {
+func DirSize(ctx context.Context, path string) (int64, error) {
 	var size int64
 	err := filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -168,10 +170,10 @@ func getPath(commandLinePath string, environmentName string, directoryName strin
 	return filepath.Join(AppDir, directoryName)
 }
 
-func CopyXbvrData() {
+func CopyXbvrData(ctx context.Context) {
 	exePath, err := os.Executable()
 	if err != nil {
-		Log.Warnf("Error setting up xbvr_data %s", err)
+		slog.WarnContext(ctx, "Error setting up xbvr_data", "error", err)
 		return
 	}
 	exeDir := filepath.Dir(exePath)
@@ -185,19 +187,19 @@ func CopyXbvrData() {
 		_, err := os.Stat(sourceDir)
 		if err != nil {
 			// Warning if xbvr_data doesn't exist
-			Log.Warnf("Warning: data from xbvr_data is missing, setup manually if required.")
+			slog.WarnContext(ctx, "Warning: data from xbvr_data is missing, setup manually if required.")
 		} else {
 			// Warning if xbvr_data exists, but it could be old and needs to be updated
-			Log.Warnf("Not updating xbvr_data, your xbvr install location is the same as your Xbvr data directory, update xbvr_data manually if required.")
+			slog.WarnContext(ctx, "Not updating xbvr_data, your xbvr install location is the same as your Xbvr data directory, update xbvr_data manually if required.")
 		}
 		return
 	}
-	if err := CopyDirSkipExisting(sourceDir, destDir); err != nil {
-		Log.Warnf("Error setting up xbvr_data %s", err)
+	if err := CopyDirSkipExisting(ctx, sourceDir, destDir); err != nil {
+		slog.WarnContext(ctx, "Error setting up xbvr_data", "error", err)
 		return
 	}
 }
-func CopyDirSkipExisting(src, dst string) error {
+func CopyDirSkipExisting(ctx context.Context, src, dst string) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -225,12 +227,12 @@ func CopyDirSkipExisting(src, dst string) error {
 		}
 
 		// Copy file
-		return copyFile(path, targetPath)
+		return copyFile(ctx, path, targetPath)
 	})
 }
 
-func copyFile(src, dst string) error {
-	Log.Infof("Copying Xbvr data: %s to %s", src, dst)
+func copyFile(ctx context.Context, src, dst string) error {
+	slog.InfoContext(ctx, "Copying Xbvr data", "src", src, "dst", dst)
 	// Ensure parent directory exists
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err

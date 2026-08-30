@@ -1,8 +1,10 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path"
@@ -28,30 +30,30 @@ var (
 
 var currentSessionHeatmap []int
 
-func HasActiveSession() bool {
+func HasActiveSession(ctx context.Context) bool {
 	return lastSessionID != 0
 }
 
-func TrackSessionFromFile(f models.File, doNotTrack string) {
+func TrackSessionFromFile(ctx context.Context, f models.File, doNotTrack string) {
 	sessionSource = "file"
 
 	if f.SceneID != 0 && doNotTrack != "true" {
 		if lastSessionSceneID != f.SceneID {
-			newWatchSession(f.SceneID)
+			newWatchSession(ctx, f.SceneID)
 		}
 
 		lastSessionEnd = time.Now()
 	}
 }
 
-func FinishTrackingFromFile(doNotTrack string) {
+func FinishTrackingFromFile(ctx context.Context, doNotTrack string) {
 	lastSessionEnd = time.Now()
 	if doNotTrack != "true" {
-		watchSessionFlush()
+		watchSessionFlush(ctx)
 	}
 }
 
-func TrackSessionFromRemote(packet DeoPacket) {
+func TrackSessionFromRemote(ctx context.Context, packet DeoPacket) {
 	if packet.Path == "" || packet.Duration == 0 {
 		return
 	}
@@ -76,12 +78,12 @@ func TrackSessionFromRemote(packet DeoPacket) {
 		currentFileID = tmpCurrentFileID
 
 		f := models.File{}
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 		_ = db.First(&f, currentFileID).Error
 
 		// Create new session
 		if lastSessionSceneID != f.SceneID {
-			newWatchSession(f.SceneID)
+			newWatchSession(ctx, f.SceneID)
 		}
 
 		currentSessionHeatmap = make([]int, int(packet.Duration))
@@ -98,7 +100,7 @@ func TrackSessionFromRemote(packet DeoPacket) {
 	}
 }
 
-func CheckForDeadSession() {
+func CheckForDeadSession(ctx context.Context) {
 	var timeout float64
 	if sessionSource == "file" {
 		timeout = 60
@@ -106,29 +108,29 @@ func CheckForDeadSession() {
 		timeout = 5
 	}
 
-	if time.Since(lastSessionEnd).Seconds() > timeout && lastSessionSceneID != 0 && HasActiveSession() {
-		watchSessionFlush()
+	if time.Since(lastSessionEnd).Seconds() > timeout && lastSessionSceneID != 0 && HasActiveSession(ctx) {
+		watchSessionFlush(ctx)
 		lastSessionID = 0
 		lastSessionSceneID = 0
 	}
 }
 
-func newWatchSession(sceneID uint) {
-	if HasActiveSession() {
-		watchSessionFlush()
+func newWatchSession(ctx context.Context, sceneID uint) {
+	if HasActiveSession(ctx) {
+		watchSessionFlush(ctx)
 	}
 
 	lastSessionSceneID = sceneID
 	lastSessionStart = time.Now()
 
 	obj := models.History{SceneID: sceneID, TimeStart: lastSessionStart}
-	obj.Save()
+	obj.Save(ctx)
 
 	var scene models.Scene
-	err := scene.GetIfExistByPK(sceneID)
+	err := scene.GetIfExistByPK(ctx, sceneID)
 	if err == nil {
 		scene.LastOpened = time.Now()
-		scene.Save()
+		scene.Save(ctx)
 	} else {
 		return
 	}
@@ -136,34 +138,34 @@ func newWatchSession(sceneID uint) {
 	lastSessionID = obj.ID
 	currentSceneID = scene.ID
 
-	common.Log.Infof("New session #%v for scene #%v from %v", lastSessionID, lastSessionSceneID, sessionSource)
+	slog.InfoContext(ctx, "New session", "session_id", lastSessionID, "scene_id", lastSessionSceneID, "source", sessionSource)
 }
 
-func watchSessionFlush() {
+func watchSessionFlush(ctx context.Context) {
 	var obj models.History
-	err := obj.GetIfExist(lastSessionID)
+	err := obj.GetIfExist(ctx, lastSessionID)
 	if err == nil {
 		obj.TimeEnd = lastSessionEnd
 		obj.Duration = time.Since(lastSessionStart).Seconds()
-		obj.Save()
+		obj.Save(ctx)
 
 		var scene models.Scene
-		err := scene.GetIfExistByPK(lastSessionSceneID)
+		err := scene.GetIfExistByPK(ctx, lastSessionSceneID)
 		if err == nil {
 			if !scene.IsWatched {
 				scene.IsWatched = true
-				scene.Save()
+				scene.Save(ctx)
 			}
 		}
 
-		common.Log.Infof("Session #%v duration for scene #%v is %v", lastSessionID, lastSessionSceneID, time.Since(lastSessionStart).Seconds())
+		slog.InfoContext(ctx, "Session duration", "session_id", lastSessionID, "scene_id", lastSessionSceneID, "duration", time.Since(lastSessionStart).Seconds())
 
 		// Dump heatmap
 		// TODO: handle multipart scenes
 		if !scene.IsMultipart && sessionSource == "deovr" {
-			err = dumpHeatmap(lastSessionSceneID, currentSessionHeatmap)
+			err = dumpHeatmap(ctx, lastSessionSceneID, currentSessionHeatmap)
 			if err != nil {
-				common.Log.Error("Error while writing heatmap data", err)
+				slog.ErrorContext(ctx, "Error while writing heatmap data", "error", err)
 			}
 		}
 	}
@@ -174,7 +176,7 @@ func watchSessionFlush() {
 	lastSessionSceneID = 0
 }
 
-func dumpHeatmap(sceneID uint, data []int) error {
+func dumpHeatmap(ctx context.Context, sceneID uint, data []int) error {
 	path := path.Join(common.HeatmapDir, fmt.Sprintf("%v.json", sceneID))
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		// Create new heatmap

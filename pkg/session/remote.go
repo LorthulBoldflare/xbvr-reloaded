@@ -1,10 +1,12 @@
 package session
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"time"
 
@@ -32,19 +34,19 @@ const maxDeoPacketSize = 1 << 20 // 1 MiB
 var DeoPlayerHost = ""
 var DeoRequestHost = ""
 
-func DeoRemote() {
+func DeoRemote(ctx context.Context) {
 	for {
-		go common.PublishWS("remote.state", map[string]interface{}{
+		go common.PublishWS(ctx, "remote.state", map[string]interface{}{
 			"connected": false,
 		})
 
-		deoLoop()
+		deoLoop(ctx)
 
 		time.Sleep(1 * time.Second)
 	}
 }
 
-func deoLoop() error {
+func deoLoop(ctx context.Context) error {
 	if DeoPlayerHost == "" || !config.Config.Interfaces.DeoVR.RemoteEnabled {
 		return nil
 	}
@@ -53,7 +55,7 @@ func deoLoop() error {
 		return err
 	}
 
-	common.Log.Info("Connected to DeoVR")
+	slog.InfoContext(ctx, "Connected to DeoVR")
 
 	for {
 		// Read
@@ -81,8 +83,8 @@ func deoLoop() error {
 				return err
 			}
 
-			packet := decodePacket(recvBuf)
-			go TrackSessionFromRemote(packet)
+			packet := decodePacket(ctx, recvBuf)
+			go TrackSessionFromRemote(ctx, packet)
 		}
 
 		// Write
@@ -92,13 +94,13 @@ func deoLoop() error {
 		}
 
 		// Check if there's command queued, otherwise send ping packet
-		packet := encodePacket(DeoPacket{})
+		packet := encodePacket(ctx, DeoPacket{})
 		_, err = conn.Write(packet)
 		if err != nil {
 			return err
 		}
 
-		go common.PublishWS("remote.state", map[string]interface{}{
+		go common.PublishWS(ctx, "remote.state", map[string]interface{}{
 			"connected":       true,
 			"deovrHost":       DeoPlayerHost,
 			"isPlaying":       isPlaying,
@@ -111,7 +113,7 @@ func deoLoop() error {
 	}
 }
 
-func encodePacket(packet DeoPacket) []byte {
+func encodePacket(ctx context.Context, packet DeoPacket) []byte {
 	data, _ := json.Marshal(packet)
 	header := make([]byte, 4)
 	binary.LittleEndian.PutUint32(header, uint32(len(data)))
@@ -119,7 +121,7 @@ func encodePacket(packet DeoPacket) []byte {
 	return append(header, data...)
 }
 
-func decodePacket(data []byte) DeoPacket {
+func decodePacket(ctx context.Context, data []byte) DeoPacket {
 	var packet DeoPacket
 	json.Unmarshal(data, &packet)
 	return packet

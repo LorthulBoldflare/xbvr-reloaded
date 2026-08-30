@@ -27,7 +27,7 @@ func runMCPAuth(t *testing.T, authHeader string) *httptest.ResponseRecorder {
 		req.Header.Set("Authorization", authHeader)
 	}
 	rec := httptest.NewRecorder()
-	mcpAuthMiddleware(next).ServeHTTP(rec, req)
+	mcpAuthMiddleware(context.Background(), next).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -58,7 +58,7 @@ func TestMCPAuthMiddleware(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 		req.SetBasicAuth("UserA", "Password123")
 		rec := httptest.NewRecorder()
-		mcpAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mcpAuthMiddleware(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		})).ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
@@ -74,7 +74,7 @@ func TestMCPAuthMiddleware(t *testing.T) {
 	})
 
 	t.Run("accepts derived MCP token", func(t *testing.T) {
-		rec := runMCPAuth(t, "Bearer "+common.MCPToken())
+		rec := runMCPAuth(t, "Bearer "+common.MCPToken(context.Background()))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d", rec.Code)
 		}
@@ -96,7 +96,7 @@ func TestMCPAuthMiddleware(t *testing.T) {
 // TestMCPServerHandshake connects an MCP client to the streamable HTTP
 // handler and verifies the three expected tools are registered.
 func TestMCPServerHandshake(t *testing.T) {
-	mcpServer := newMCPServer("test")
+	mcpServer := newMCPServer(context.Background(), "test")
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *mcp.Server { return mcpServer }, nil))
 	defer ts.Close()
@@ -139,8 +139,8 @@ func TestMCPEndpointAuth(t *testing.T) {
 	common.EnvConfig.UIUsername = "UserA"
 	common.EnvConfig.UIPassword = "Password123"
 
-	mcpServer := newMCPServer("test")
-	ts := httptest.NewServer(mcpAuthMiddleware(mcp.NewStreamableHTTPHandler(
+	mcpServer := newMCPServer(context.Background(), "test")
+	ts := httptest.NewServer(mcpAuthMiddleware(context.Background(), mcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *mcp.Server { return mcpServer }, nil)))
 	defer ts.Close()
 
@@ -161,7 +161,7 @@ func TestMCPEndpointAuth(t *testing.T) {
 		Endpoint: ts.URL,
 		HTTPClient: &http.Client{
 			Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-				r.Header.Set("Authorization", "Bearer "+common.MCPToken())
+				r.Header.Set("Authorization", "Bearer "+common.MCPToken(context.Background()))
 				return http.DefaultTransport.RoundTrip(r)
 			}),
 		},
@@ -181,7 +181,7 @@ func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { r
 // throwaway sqlite DB that the models package init points at a temporary
 // app dir when running under `go test`.
 func TestMCPMatchFile(t *testing.T) {
-	db, err := models.GetDB()
+	db, err := models.GetDB(context.Background())
 	if err != nil {
 		t.Fatalf("get db: %v", err)
 	}

@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"strconv"
@@ -13,14 +14,14 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func StasyQVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func StasyQVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "stasyqvr"
 	siteID := "StasyQVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("stasyqvr.com")
-	siteCollector := createCollector("stasyqvr.com")
+	sceneCollector := createCollector(ctx, "stasyqvr.com")
+	siteCollector := createCollector(ctx, "stasyqvr.com")
 	siteCollector.MaxDepth = 5
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
@@ -140,12 +141,14 @@ func StasyQVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out ch
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 func init() {
-	registerScraper("stasyqvr", "StasyQVR", "https://stasyqvr.com/img/logo.svg", "stasyqvr.com", StasyQVR)
+	registerScraper("stasyqvr", "StasyQVR", "https://stasyqvr.com/img/logo.svg", "stasyqvr.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return StasyQVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

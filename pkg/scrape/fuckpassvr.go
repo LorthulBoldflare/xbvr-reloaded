@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,14 +20,14 @@ import (
 
 var fpvrSiteIDRegex = regexp.MustCompile(`FPVR(\d+)`)
 
-func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func FuckPassVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "fuckpassvr-native"
 	siteID := "FuckPassVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("www.fuckpassvr.com")
-	siteCollector := createCollector("www.fuckpassvr.com")
+	sceneCollector := createCollector(ctx, "www.fuckpassvr.com")
+	siteCollector := createCollector(ctx, "www.fuckpassvr.com")
 	client := resty.New()
 	client.SetHeader("User-Agent", UserAgent)
 	client.SetTimeout(5 * time.Second)
@@ -45,7 +47,7 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 
 		sc.Title = strings.TrimSpace(e.ChildAttr(`meta[property="og:title"]`, "content"))
 		sc.Synopsis = strings.TrimSpace(e.ChildText(`div.readMoreWrapper2`))
-		sc.Duration = parseDurationMinutes(e.ChildText(`em.scene-joinPanel__duration`))
+		sc.Duration = parseDurationMinutes(ctx, e.ChildText(`em.scene-joinPanel__duration`))
 
 		if poster := strings.Trim(e.ChildAttr(`pornhall-player`, "poster"), " '"); poster != "" {
 			sc.Covers = append(sc.Covers, poster)
@@ -63,7 +65,7 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 			)
 			sc.Covers = nil
 			for _, u := range candidates {
-				if u != "" && imageReachable(client, u) {
+				if u != "" && imageReachable(ctx, client, u) {
 					sc.Covers = []string{u}
 					break
 				}
@@ -99,7 +101,7 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 		var pre string
 		var qparts []string
 		e.ForEach(`div.scene-downloads__card`, func(_ int, c *colly.HTMLElement) {
-			fn := getFilenameFromURL(c.ChildAttr(`a.scene-downloads__cardBtn`, "href"))
+			fn := getFilenameFromURL(ctx, c.ChildAttr(`a.scene-downloads__cardBtn`, "href"))
 			low := strings.ToLower(fn)
 			if i := strings.Index(low, "-fpvr-2min"); i >= 0 && strings.HasSuffix(low, ".mp4") {
 				if pre == "" {
@@ -110,7 +112,7 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 				}
 				return
 			}
-			if q := fpvrQuality(c.ChildText(`.scene-downloads__cardTitle`)); q != "" {
+			if q := fpvrQuality(ctx, c.ChildText(`.scene-downloads__cardTitle`)); q != "" {
 				qparts = append(qparts, "_"+q+".mp4")
 			}
 		})
@@ -129,7 +131,7 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 		// emit first so the scene reaches the DB pipeline before the warm fetches
 		warmURLs := append(append([]string{}, sc.Covers...), sc.Gallery...)
 		out <- sc
-		warmImageCache(client, imgProxyBase(sc.SceneID), warmURLs)
+		warmImageCache(ctx, client, imgProxyBase(ctx, sc.SceneID), warmURLs)
 	})
 
 	siteCollector.OnHTML(`section.pagination a`, func(e *colly.HTMLElement) {
@@ -152,14 +154,14 @@ func FuckPassVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 // parseDurationMinutes converts "MM:SS" or "HH:MM:SS" to whole minutes; 0 if unparseable.
-func parseDurationMinutes(s string) int {
+func parseDurationMinutes(ctx context.Context, s string) int {
 	parts := strings.Split(strings.TrimSpace(s), ":")
 	if len(parts) < 2 || len(parts) > 3 {
 		return 0
@@ -185,7 +187,7 @@ func parseDurationMinutes(s string) int {
 var fpvrQualityRe = regexp.MustCompile(`(?i)(\d+)K(?:\s+(UHD|HD))?`)
 
 // fpvrQuality maps a download-card label ("8K UHD", "4K") to a filename suffix ("8k_UHD", "4k"); "" skips 1K / unrecognized.
-func fpvrQuality(title string) string {
+func fpvrQuality(ctx context.Context, title string) string {
 	m := fpvrQualityRe.FindStringSubmatch(title)
 	if m == nil || m[1] == "1" {
 		return ""
@@ -200,7 +202,7 @@ func fpvrQuality(title string) string {
 // imgProxyBase returns the local imageproxy prefix for the given scene
 // context ("0" if unknown); size is arbitrary since the cache key is the bare
 // source URL.
-func imgProxyBase(sceneID string) string {
+func imgProxyBase(ctx context.Context, sceneID string) string {
 	host := config.Config.Server.BindAddress
 	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
@@ -212,13 +214,13 @@ func imgProxyBase(sceneID string) string {
 }
 
 // imageReachable reports whether u serves an image (2xx with an image content-type).
-func imageReachable(client *resty.Client, u string) bool {
+func imageReachable(ctx context.Context, client *resty.Client, u string) bool {
 	resp, err := client.R().Get(u)
 	return err == nil && resp.IsSuccess() && strings.HasPrefix(resp.Header().Get("Content-Type"), "image/")
 }
 
 // warmImageCache caches image URLs via the local imageproxy before their tokens expire; concurrent, best-effort, failures only logged.
-func warmImageCache(client *resty.Client, base string, urls []string) {
+func warmImageCache(ctx context.Context, client *resty.Client, base string, urls []string) {
 	var wg sync.WaitGroup
 	for _, u := range urls {
 		if u == "" {
@@ -229,9 +231,9 @@ func warmImageCache(client *resty.Client, base string, urls []string) {
 			defer wg.Done()
 			resp, err := client.R().Get(base + strings.Replace(u, "://", ":/", 1))
 			if err != nil {
-				log.Debugf("FuckPassVR image cache warm failed for %s: %v", u, err)
+				slog.DebugContext(ctx, "FuckPassVR image cache warm failed", "url", u, "error", err)
 			} else if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
-				log.Debugf("FuckPassVR image cache warm got HTTP %d for %s", resp.StatusCode(), u)
+				slog.DebugContext(ctx, "FuckPassVR image cache warm got HTTP error status", "status", resp.StatusCode(), "url", u)
 			}
 		}(u)
 	}

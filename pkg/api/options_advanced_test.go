@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,7 +30,7 @@ func setupAdvancedSaveDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restore := models.SetCommonDBForTests(db)
+	restore := models.SetCommonDBForTests(context.Background(), db)
 	t.Cleanup(func() {
 		restore()
 		db.Close()

@@ -1,13 +1,17 @@
 package tasks
 
-import "github.com/xbapps/xbvr/pkg/scrape"
+import (
+	"context"
 
-func ScrapeActors() {
-	scrape.GenericActorScrapers()
+	"github.com/xbapps/xbvr/pkg/scrape"
+)
+
+func ScrapeActors(ctx context.Context) {
+	scrape.GenericActorScrapers(ctx)
 }
-func ScrapeActor(actorId uint, url string) {
-	scrape.GenericSingleActorScraper(actorId, url)
+func ScrapeActor(ctx context.Context, actorId uint, url string) {
+	scrape.GenericSingleActorScraper(ctx, actorId, url)
 }
-func ScrapeActorBySite(site string) {
-	scrape.GenericActorScrapersBySite(site)
+func ScrapeActorBySite(ctx context.Context, site string) {
+	scrape.GenericActorScrapersBySite(ctx, site)
 }

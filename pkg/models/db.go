@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +18,6 @@ import (
 	"github.com/xo/dburl"
 )
 
-var log = &common.Log
 var dbConn *dburl.URL
 var supportedDB = []string{"mysql", "sqlite3"}
 
@@ -24,23 +26,25 @@ var (
 	commonConnMu     sync.Mutex
 )
 
-func parseDBConnString() {
+func parseDBConnString(ctx context.Context) {
 	var err error
 	dbConn, err = dburl.Parse(common.DATABASE_URL)
 	if err != nil {
-		log.Fatal("Error parsing database connection ", common.DATABASE_URL, err)
+		slog.ErrorContext(ctx, "Error parsing database connection", "url", common.DATABASE_URL, "error", err)
+		os.Exit(1)
 	}
 	_, ok := gorm.GetDialect(dbConn.Driver)
 	if !ok || !funk.Contains(supportedDB, dbConn.Driver) {
-		log.Fatal("Unsupported database: ", dbConn.Short())
+		slog.ErrorContext(ctx, "Unsupported database", "database", dbConn.Short())
+		os.Exit(1)
 	}
 }
 
-func GetDBConn() *dburl.URL {
+func GetDBConn(ctx context.Context) *dburl.URL {
 	return dbConn
 }
 
-func SaveWithRetry(db *gorm.DB, i interface{}) error {
+func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 	var err error
 	err = retry.Do(
 		func() error {
@@ -53,7 +57,8 @@ func SaveWithRetry(db *gorm.DB, i interface{}) error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
@@ -64,13 +69,13 @@ func SaveWithRetry(db *gorm.DB, i interface{}) error {
 // must NOT close it. (Previously every call opened a fresh connection and
 // handlers closed it per request, which serialised player-polling workloads
 // on connection setup.)
-func GetDB() (*gorm.DB, error) {
-	return GetCommonDB()
+func GetDB(ctx context.Context) (*gorm.DB, error) {
+	return GetCommonDB(ctx)
 }
 
-func GetCommonDB() (*gorm.DB, error) {
+func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
 	if common.EnvConfig.DebugSQL {
-		log.Debug("Getting Common DB handle from ", common.GetCallerFunctionName())
+		slog.DebugContext(ctx, "Getting Common DB handle", "caller", common.GetCallerFunctionName(ctx))
 	}
 
 	// Mutex-guarded lazy open that only caches on success — a transient
@@ -107,7 +112,7 @@ func GetCommonDB() (*gorm.DB, error) {
 // SetCommonDBForTests swaps the shared database handle and returns a function
 // that restores the previous one. Test-only seam so handler tests can run
 // against a seeded in-memory database instead of the real application DB.
-func SetCommonDBForTests(db *gorm.DB) func() {
+func SetCommonDBForTests(ctx context.Context, db *gorm.DB) func() {
 	commonConnMu.Lock()
 	prev := commonConnection
 	commonConnection = db
@@ -121,15 +126,15 @@ func SetCommonDBForTests(db *gorm.DB) func() {
 
 // Lock functions
 
-func CreateLock(lock string) {
+func CreateLock(ctx context.Context, lock string) {
 	obj := KV{Key: "lock-" + lock, Value: "1"}
-	obj.Save()
+	obj.Save(ctx)
 
-	common.PublishWS("lock.change", map[string]interface{}{"name": lock, "locked": true})
+	common.PublishWS(ctx, "lock.change", map[string]interface{}{"name": lock, "locked": true})
 }
 
-func CheckLock(lock string) bool {
-	db, _ := GetDB()
+func CheckLock(ctx context.Context, lock string) bool {
+	db, _ := GetDB(ctx)
 
 	var obj KV
 	err := db.Where(&KV{Key: "lock-" + lock}).First(&obj).Error
@@ -137,17 +142,17 @@ func CheckLock(lock string) bool {
 	return err == nil
 }
 
-func RemoveLock(lock string) {
-	db, _ := GetDB()
+func RemoveLock(ctx context.Context, lock string) {
+	db, _ := GetDB(ctx)
 
 	var obj KV
 	db.Where(&KV{Key: "lock-" + lock}).Delete(&obj)
 
-	common.PublishWS("lock.change", map[string]interface{}{"name": lock, "locked": false})
+	common.PublishWS(ctx, "lock.change", map[string]interface{}{"name": lock, "locked": false})
 }
 
-func RemoveAllLocks() {
-	db, _ := GetDB()
+func RemoveAllLocks(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var locks []KV
 	err := db.Where("`key` like 'lock-%'").Find(&locks).Error
@@ -157,13 +162,13 @@ func RemoveAllLocks() {
 
 	for _, lock := range locks {
 		lockName := strings.Replace(lock.Key, "lock-", "", 1)
-		RemoveLock(lockName)
+		RemoveLock(ctx, lockName)
 	}
 }
 
 func init() {
 	common.InitPaths()
-	common.InitLogging()
-	parseDBConnString()
-	GetCommonDB()
+	common.InitLogging(context.Background())
+	parseDBConnString(context.Background())
+	GetCommonDB(context.Background())
 }

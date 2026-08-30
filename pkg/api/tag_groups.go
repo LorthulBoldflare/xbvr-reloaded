@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -75,13 +77,14 @@ func (i TagGroupResource) WebService() *restful.WebService {
 }
 
 func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 	r.Name = strings.TrimSpace(strings.ToLower(r.Name))
@@ -112,25 +115,25 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 			// create a tag to represent the tag group
 			tagGroupTag.ID = 0
 			tagGroupTag.Name = "tag group:" + r.Name
-			tagGroupTag.Save()
+			tagGroupTag.Save(ctx)
 
 			tagGroup.ID = 0
 			tagGroup.TagGroupTag = tagGroupTag
 			tagGroup.Tags = tagGroupList
 			tagGroup.Name = r.Name
-			tagGroup.Save()
+			tagGroup.Save(ctx)
 		}
 	} else {
 		createResp := &ResponseTagGroup{
 			Status:   strings.Join(errors, ","),
 			TagGroup: tagGroup,
 		}
-		RefreshTagGroup(&tagGroup)
+		RefreshTagGroup(ctx, &tagGroup)
 		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
 		return
 	}
 
-	RefreshTagGroup(&tagGroup)
+	RefreshTagGroup(ctx, &tagGroup)
 	createResp := &ResponseTagGroup{
 		Status:   strings.Join(errors, ","),
 		TagGroup: tagGroup,
@@ -140,12 +143,13 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 }
 
 func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteTagGroup
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -164,7 +168,7 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 	}
 
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		resp.WriteHeaderAndEntity(http.StatusNotFound, nil)
 		return
 	}
@@ -177,19 +181,20 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 	tagGroupTag.ID = tagGroup.TagGroupTagId
 	db.Model(&tagGroupTag).Association("Scenes").Clear() // delete scene links with tag group
 	db.Delete(&tagGroupTag)                              // delete tag group
-	tagGroup.UpdateSceneTagRecords()
+	tagGroup.UpdateSceneTagRecords(ctx)
 }
 
 func (i TagGroupResource) getTagGroups(req *restful.Request, resp *restful.Response) {
-
+	ctx := req.Request.Context()
 	var tagGroups []models.TagGroup
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	db.Preload("Tags").Find(&tagGroups)
 	resp.WriteHeaderAndEntity(http.StatusOK, tagGroups)
 }
 
 func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	tagGroupName := strings.TrimPrefix(req.PathParameter("tag-group-name"), "tag group:")
 	var tagGroup models.TagGroup
 	if tagGroupName == "" {
@@ -200,7 +205,7 @@ func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Respon
 		return
 	}
 
-	err := tagGroup.GetIfExistByName(tagGroupName)
+	err := tagGroup.GetIfExistByName(ctx, tagGroupName)
 
 	if err != nil || tagGroup.ID == 0 {
 		resp.WriteHeaderAndEntity(http.StatusOK, &ResponseTagGroup{
@@ -216,13 +221,14 @@ func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Respon
 }
 
 func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -251,7 +257,7 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 		}
 	}
 	if remainTagCount < 2 {
-		RefreshTagGroup(&tagGroup)
+		RefreshTagGroup(ctx, &tagGroup)
 		createResp := &ResponseTagGroup{
 			Status:   "A Group needs at least 2 tags. Delete the group instead",
 			TagGroup: tagGroup,
@@ -275,9 +281,9 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 		}
 	}
 
-	tagGroup.Save()
+	tagGroup.Save(ctx)
 
-	RefreshTagGroup(&tagGroup)
+	RefreshTagGroup(ctx, &tagGroup)
 	if len(errors) > 0 {
 		createResp := &ResponseTagGroup{
 			Status:   strings.Join(errors, ","),
@@ -296,13 +302,14 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 }
 
 func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -345,10 +352,10 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 	}
 
 	if tagCnt > 0 {
-		tagGroup.Save()
+		tagGroup.Save(ctx)
 	}
 
-	RefreshTagGroup(&tagGroup)
+	RefreshTagGroup(ctx, &tagGroup)
 	if len(errors) > 0 {
 		createResp := &ResponseTagGroup{
 			Status:   strings.Join(errors, ","),
@@ -366,13 +373,14 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 
 }
 func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -401,7 +409,7 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 	db.Where("name = ?", strings.TrimPrefix(r.Tags[0], "tag group:")).Preload("TagGroupTag").First(&tagGroup)
 	tagGroup.TagGroupTag.Name = "tag group:" + r.Name
 	tagGroup.Name = r.Name
-	tagGroup.Save()
+	tagGroup.Save(ctx)
 
 	createResp := &ResponseTagGroup{
 		Status:   "",
@@ -410,9 +418,9 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
 }
 
-func RefreshTagGroup(tagGroup *models.TagGroup) {
-	db, _ := models.GetDB()
+func RefreshTagGroup(ctx context.Context, tagGroup *models.TagGroup) {
+	db, _ := models.GetDB(ctx)
 
-	tagGroup.UpdateSceneTagRecords()
+	tagGroup.UpdateSceneTagRecords(ctx)
 	db.Preload("TagGroupTag").Preload("Tags").Find(&tagGroup)
 }

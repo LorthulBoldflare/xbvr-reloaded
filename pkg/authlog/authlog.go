@@ -11,6 +11,7 @@
 package authlog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -84,7 +85,7 @@ var (
 
 // Start begins an entry for one request. The caller is responsible for
 // reading and restoring the body before calling this.
-func Start(component string, r *http.Request, body []byte) *Entry {
+func Start(ctx context.Context, component string, r *http.Request, body []byte) *Entry {
 	e := &Entry{
 		Component: component,
 		Method:    r.Method,

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/emicklei/go-restful/v3"
 	"golang.org/x/crypto/bcrypt"
+	"log/slog"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/common"
@@ -23,8 +25,8 @@ import (
 // accepted as an alternative to HTTP Basic Auth on the Web UI surfaces, so a
 // native player login also unlocks the Web UI in the same browser. Always
 // false when player auth is disabled.
-func hasValidPlayerSession(r *http.Request) bool {
-	token := config.PlayerSessionToken()
+func hasValidPlayerSession(ctx context.Context, r *http.Request) bool {
+	token := config.PlayerSessionToken(ctx)
 	if token == "" {
 		return false
 	}
@@ -45,6 +47,7 @@ func hasValidPlayerSession(r *http.Request) bool {
 // Authorization headers on those requests.
 // Set XBVR_NO_API_AUTH=1 to disable API-scoped authentication.
 func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
+	ctx := req.Request.Context()
 	if !strings.HasPrefix(req.Request.URL.Path, "/api/") {
 		chain.ProcessFilter(req, resp)
 		return
@@ -55,18 +58,18 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 		// still records any authentication data the player happens to send —
 		// this tells us whether cookie auth could be required on this
 		// surface in the future.
-		e := authlog.Start("dms", req.Request, nil)
+		e := authlog.Start(ctx, "dms", req.Request, nil)
 		e.Note("exempt from auth")
-		markPresented(e, req.Request)
+		markPresented(ctx, e, req.Request)
 		e.Done()
 		chain.ProcessFilter(req, resp)
 		return
 	}
 
-	if !common.IsUIAuthEnabled() || common.EnvConfig.NoAPIAuth {
-		e := authlog.Start("api", req.Request, nil)
+	if !common.IsUIAuthEnabled(ctx) || common.EnvConfig.NoAPIAuth {
+		e := authlog.Start(ctx, "api", req.Request, nil)
 		e.Note("auth disabled")
-		markPresented(e, req.Request)
+		markPresented(ctx, e, req.Request)
 		e.Done()
 		chain.ProcessFilter(req, resp)
 		return
@@ -79,9 +82,9 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 		rawBody, _ = io.ReadAll(req.Request.Body)
 		req.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	}
-	e := authlog.Start("api", req.Request, rawBody)
+	e := authlog.Start(ctx, "api", req.Request, rawBody)
 	defer e.Done()
-	markPresented(e, req.Request)
+	markPresented(ctx, e, req.Request)
 
 	// DeoVR deeplinks: DeoVR fetches /api/deovr/<scene-id>.json via a plain
 	// GET and can present neither Basic credentials nor (reliably) the
@@ -90,8 +93,8 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	// authenticates exactly that one scene JSON; anything else falls through
 	// to the normal Basic/cookie chain (which keeps the link working for the
 	// owner in an authenticated browser session).
-	if sceneID, ok := deoVRDeeplinkSceneID(req.Request.URL.Path); ok {
-		if want := config.DeoVRDeeplinkToken(sceneID); want != "" {
+	if sceneID, ok := deoVRDeeplinkSceneID(ctx, req.Request.URL.Path); ok {
+		if want := config.DeoVRDeeplinkToken(ctx, sceneID); want != "" {
 			if got := req.Request.URL.Query().Get("token"); got != "" {
 				if subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
 					e.AuthMethod = "deeplink-token"
@@ -109,14 +112,14 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	// non-standard browsers whose Origin headers cannot be relied upon, so
 	// a mismatch is logged but the request is allowed. SameSite=Lax on the
 	// cookie remains the effective layer in standard browsers.
-	if isMutatingMethod(req.Request.Method) && !browserOriginMatchesHost(req.Request) {
-		log.Warnf("mutating API request %s %s with non-matching Origin %q (Host %q) — allowing (non-standard browser)",
-			req.Request.Method, req.Request.URL.Path, req.Request.Header.Get("Origin"), req.Request.Host)
+	if isMutatingMethod(ctx, req.Request.Method) && !browserOriginMatchesHost(ctx, req.Request) {
+		slog.WarnContext(ctx, "mutating API request with non-matching Origin — allowing (non-standard browser)",
+			"method", req.Request.Method, "path", req.Request.URL.Path, "origin", req.Request.Header.Get("Origin"), "host", req.Request.Host)
 		e.Note("origin mismatch on mutating request (allowed): Origin %q vs Host %q",
 			req.Request.Header.Get("Origin"), req.Request.Host)
 	}
 
-	if hasValidPlayerSession(req.Request) {
+	if hasValidPlayerSession(ctx, req.Request) {
 		e.AuthMethod = "cookie"
 		e.AuthResult = "accepted"
 		chain.ProcessFilter(req, resp)
@@ -124,8 +127,8 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	}
 
 	user, password, ok := req.Request.BasicAuth()
-	basicUI := ok && user == common.EnvConfig.UIUsername && checkUIPassword(password)
-	basicPlayer := !basicUI && checkPlayerBasicAuth(user, password)
+	basicUI := ok && user == common.EnvConfig.UIUsername && checkUIPassword(ctx, password)
+	basicPlayer := !basicUI && checkPlayerBasicAuth(ctx, user, password)
 	switch {
 	case !ok:
 		e.AuthMethod = "none"
@@ -151,7 +154,7 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	if basicPlayer {
 		// Mint the player-session cookie so subsequent requests from this
 		// browser authenticate without the Basic prompt.
-		setPlayerSessionCookie(e, resp.ResponseWriter)
+		setPlayerSessionCookie(ctx, e, resp.ResponseWriter)
 	}
 
 	chain.ProcessFilter(req, resp)
@@ -160,7 +163,7 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 // deoVRDeeplinkSceneID extracts the numeric scene ID from a DeoVR deeplink
 // JSON path (/api/deovr/<scene-id>.json). Returns ok=false for any other path
 // or a malformed segment — those fall through to the normal auth chain.
-func deoVRDeeplinkSceneID(path string) (uint, bool) {
+func deoVRDeeplinkSceneID(ctx context.Context, path string) (uint, bool) {
 	if !strings.HasPrefix(path, "/api/deovr/") {
 		return 0, false
 	}
@@ -178,8 +181,8 @@ func deoVRDeeplinkSceneID(path string) (uint, bool) {
 // checkPlayerBasicAuth reports whether the given Basic credentials match the
 // configured DeoVR/HereSphere player credential pair (verified against the
 // stored bcrypt hash). Always false when player auth is disabled.
-func checkPlayerBasicAuth(user, password string) bool {
-	if user == "" || !config.PlayerAuthEnabled() || user != config.Config.Interfaces.DeoVR.Username {
+func checkPlayerBasicAuth(ctx context.Context, user, password string) bool {
+	if user == "" || !config.PlayerAuthEnabled(ctx) || user != config.Config.Interfaces.DeoVR.Username {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(config.Config.Interfaces.DeoVR.Password), []byte(password)) == nil
@@ -187,8 +190,8 @@ func checkPlayerBasicAuth(user, password string) bool {
 
 // setPlayerSessionCookie mints the player-session cookie on a plain
 // http.ResponseWriter (Web UI surfaces) and marks the auth log entry.
-func setPlayerSessionCookie(e *authlog.Entry, w http.ResponseWriter) {
-	cookie := config.PlayerSessionCookie()
+func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, w http.ResponseWriter) {
+	cookie := config.PlayerSessionCookie(ctx)
 	if cookie == nil {
 		return
 	}
@@ -200,12 +203,12 @@ func setPlayerSessionCookie(e *authlog.Entry, w http.ResponseWriter) {
 // (regardless of whether it will be accepted) on the auth log entry — used
 // to learn whether players could authenticate on surfaces where auth is not
 // (currently) required.
-func markPresented(e *authlog.Entry, r *http.Request) {
+func markPresented(ctx context.Context, e *authlog.Entry, r *http.Request) {
 	if user, _, ok := r.BasicAuth(); ok {
 		e.PresentedBasicUser = user
 	}
 	if _, err := r.Cookie(config.PlayerSessionCookieName); err == nil {
-		if hasValidPlayerSession(r) {
+		if hasValidPlayerSession(ctx, r) {
 			e.PresentedPlayerCookie = "valid"
 		} else {
 			e.PresentedPlayerCookie = "invalid"
@@ -213,7 +216,7 @@ func markPresented(e *authlog.Entry, r *http.Request) {
 	}
 }
 
-func isMutatingMethod(method string) bool {
+func isMutatingMethod(ctx context.Context, method string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
@@ -231,7 +234,7 @@ var cachedUIAuth struct {
 	hash     []byte
 }
 
-func checkUIPassword(password string) bool {
+func checkUIPassword(ctx context.Context, password string) bool {
 	cachedUIAuth.Lock()
 	if cachedUIAuth.password != common.EnvConfig.UIPassword {
 		hash, err := bcrypt.GenerateFromPassword([]byte(common.EnvConfig.UIPassword), bcrypt.DefaultCost)

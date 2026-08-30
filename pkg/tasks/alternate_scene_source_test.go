@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestUpdateLinks(t *testing.T) {
 	}
 
 	t.Run("creates link when none exist", func(t *testing.T) {
-		UpdateLinks(db, extref.ID, newLink)
+		UpdateLinks(context.Background(), db, extref.ID, newLink)
 		links := listLinks(t, db, extref.ID)
 		if len(links) != 1 || links[0].InternalDbId != 42 {
 			t.Fatalf("expected exactly one link to scene 42, got %+v", links)
@@ -61,8 +62,8 @@ func TestUpdateLinks(t *testing.T) {
 	})
 
 	t.Run("does not duplicate existing link", func(t *testing.T) {
-		UpdateLinks(db, extref.ID, newLink)
-		UpdateLinks(db, extref.ID, newLink)
+		UpdateLinks(context.Background(), db, extref.ID, newLink)
+		UpdateLinks(context.Background(), db, extref.ID, newLink)
 		links := listLinks(t, db, extref.ID)
 		if len(links) != 1 {
 			t.Fatalf("expected link to remain deduplicated, got %+v", links)
@@ -93,7 +94,7 @@ func TestUpdateLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		UpdateLinks(db, extref.ID, newLink)
+		UpdateLinks(context.Background(), db, extref.ID, newLink)
 
 		links := listLinks(t, db, extref.ID)
 		if len(links) != 1 || links[0].InternalDbId != 42 {

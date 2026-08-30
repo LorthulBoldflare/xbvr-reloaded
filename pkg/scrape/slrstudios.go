@@ -1,8 +1,10 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,7 +20,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func absolutegallery(match string) string {
+func absolutegallery(ctx context.Context, match string) string {
 	re := regexp.MustCompile(`(https:\/\/cdn-vr\.sexlikereal\.com\/images\/\d+\/)vr-porn-[\w\-]+?-(\d+)-original(\.webp|\.jpg)`)
 	submatches := re.FindStringSubmatch(match)
 	if len(submatches) == 0 {
@@ -29,7 +31,7 @@ func absolutegallery(match string) string {
 
 // normalizeSLRSceneURL cleans up an SLR scene URL by decoding percent encodings
 // and removing query parameters, while preserving the original slug structure.
-func normalizeSLRSceneURL(u string) string {
+func normalizeSLRSceneURL(ctx context.Context, u string) string {
 	// Detect and preserve trans/gay prefix
 	urlPrefix := "https://www.sexlikereal.com/"
 	if strings.Contains(u, ".com/trans/") {
@@ -62,7 +64,7 @@ func normalizeSLRSceneURL(u string) string {
 // extractSLRTimestamps builds the JSON array of {name: seconds} entries from
 // SLR API scene data, for import as scene cuepoints. Returns "" when the
 // scene has no usable timestamps.
-func extractSLRTimestamps(sceneData gjson.Result, sceneID string) string {
+func extractSLRTimestamps(ctx context.Context, sceneData gjson.Result, sceneID string) string {
 	timeStamps := sceneData.Get("timestamps")
 	if !timeStamps.Exists() {
 		// Legacy API uses "timeStamps" (camelCase) instead of "timestamps"
@@ -96,23 +98,23 @@ func extractSLRTimestamps(sceneData gjson.Result, sceneID string) string {
 		if len(raw) > 500 {
 			raw = raw[:500]
 		}
-		log.Warnf("Scene %s: timestamps present in API response but no usable entries extracted, raw: %s", sceneID, raw)
+		slog.WarnContext(ctx, "Timestamps present in API response but no usable entries extracted", "sceneId", sceneID, "raw", raw)
 		return ""
 	}
 
 	timestampJSON, err := json.Marshal(timestampMap)
 	if err != nil {
-		log.Errorln("Failed to marshal timestamps for scene", sceneID, ":", err)
+		slog.ErrorContext(ctx, "Failed to marshal timestamps for scene", "sceneId", sceneID, "error", err)
 		return ""
 	}
 	return string(timestampJSON)
 }
 
-func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
+func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	// Concurrency control
 	apiWG := sync.WaitGroup{}
 	sem := make(chan struct{}, 8) // hard-coded concurrency limit
@@ -142,21 +144,21 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			SetHeader("Client-Type", "web").
 			SetHeader("project", projectHeader)
 
-		reqconfig := GetCoreDomain(apiURL) + "-scraper"
-		log.Debugf("Using Header/Cookies from %s", reqconfig)
-		SetupRestyRequest(reqconfig, req)
+		reqconfig := GetCoreDomain(ctx, apiURL) + "-scraper"
+		slog.DebugContext(ctx, "Using Header/Cookies from scraper config", "config", reqconfig)
+		SetupRestyRequest(ctx, reqconfig, req)
 
 		resp, err := req.
 			Get(apiURL)
 
 		if err != nil {
-			log.Errorln("Failed to fetch API data for scene", sceneID, ":", err)
+			slog.ErrorContext(ctx, "Failed to fetch API data for scene", "sceneId", sceneID, "error", err)
 			return
 		}
 
 		// Fallback to project=0 if project=1 fails with 404
 		if resp.StatusCode() == 404 && projectHeader == "1" {
-			log.Infoln("Retrying scene", sceneID, "with project=0 fallback")
+			slog.InfoContext(ctx, "Retrying scene with project=0 fallback", "sceneId", sceneID)
 			resp, err = client.R().
 				SetHeader("User-Agent", UserAgent).
 				SetHeader("Client-Type", "web").
@@ -164,7 +166,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 				Get(apiURL)
 
 			if err != nil {
-				log.Errorln("Failed to fetch API data for scene", sceneID, "with fallback:", err)
+				slog.ErrorContext(ctx, "Failed to fetch API data for scene with fallback", "sceneId", sceneID, "error", err)
 				return
 			}
 		}
@@ -175,7 +177,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 		isLegacyAPI := false
 
 		if resp.StatusCode() != 200 {
-			log.Infoln("V3 API failed for scene", sceneID, "- trying legacy API endpoint")
+			slog.InfoContext(ctx, "V3 API failed, trying legacy API endpoint", "sceneId", sceneID)
 			legacyURL := "https://api.sexlikereal.com/virtualreality/video/id/" + sceneID
 			resp, err = client.R().
 				SetHeader("User-Agent", UserAgent).
@@ -184,7 +186,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 				Get(legacyURL)
 
 			if err != nil || resp.StatusCode() != 200 {
-				log.Errorln("Both v3 and legacy API failed for scene", sceneID)
+				slog.ErrorContext(ctx, "Both v3 and legacy API failed for scene", "sceneId", sceneID)
 				return
 			}
 
@@ -196,7 +198,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			// v3 API wraps scene data in a "data" object
 			sceneData = gjson.Get(apiData, "data")
 			if !sceneData.Exists() {
-				log.Errorln("No data field in API response for scene", sceneID)
+				slog.ErrorContext(ctx, "No data field in API response for scene", "sceneId", sceneID)
 				return
 			}
 		}
@@ -246,7 +248,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 		sc.Synopsis = strings.TrimSpace(synopsis)
 
 		// Log that we're scraping this scene
-		log.Infoln("Scraping " + "[" + sc.SceneID + "] " + sc.Title)
+		slog.InfoContext(ctx, "Scraping scene", "sceneId", sc.SceneID, "title", sc.Title)
 
 		// Date - convert timestamp to date string
 		if sceneData.Get("date").Exists() {
@@ -344,7 +346,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 		}
 
 		// Process timestamps from API and save as JSON array
-		sc.Timestamps = extractSLRTimestamps(sceneData, sceneID)
+		sc.Timestamps = extractSLRTimestamps(ctx, sceneData, sceneID)
 
 		// Cover image
 		thumbnailURL := sceneData.Get("thumbnailUrl").String()
@@ -421,7 +423,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 
 		// Filenames - need to convert sceneData back to JSON string for legacy function
 		sceneDataJSON := sceneData.String()
-		appendFilenames(&sc, siteID, filenameRegEx, videotype, FB360, alphA, sceneDataJSON, isTransScene, isLegacyAPI)
+		appendFilenames(ctx, &sc, siteID, filenameRegEx, videotype, FB360, alphA, sceneDataJSON, isTransScene, isLegacyAPI)
 
 		// Funscript data
 		if config.Config.Funscripts.ScrapeFunscripts {
@@ -490,13 +492,13 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			return strconv.Itoa(code)
 		}
 
-		log.Errorln("Studio code not found for:", studioName)
+		slog.ErrorContext(ctx, "Studio code not found", "studioName", studioName)
 		return ""
 	}
 
 	fetchScenesFromAPI := func(studioCode string, isTransStudio bool, isGayStudio bool) {
 		if studioCode == "" {
-			log.Errorln("Studio code is empty, cannot fetch scenes")
+			slog.ErrorContext(ctx, "Studio code is empty, cannot fetch scenes")
 			return
 		}
 
@@ -520,21 +522,21 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 				SetHeader("Client-Type", "web").
 				SetHeader("project", projectHeader)
 
-			reqconfig := GetCoreDomain(apiURL) + "-scraper"
-			log.Debugf("Using Header/Cookies from %s", reqconfig)
-			SetupRestyRequest(reqconfig, req)
+			reqconfig := GetCoreDomain(ctx, apiURL) + "-scraper"
+			slog.DebugContext(ctx, "Using Header/Cookies from scraper config", "config", reqconfig)
+			SetupRestyRequest(ctx, reqconfig, req)
 
 			resp, err := req.
 				Get(apiURL)
 
 			if err != nil {
-				log.Errorln("Failed to fetch API scenes for studio", studioCode, "page", page, ":", err)
+				slog.ErrorContext(ctx, "Failed to fetch API scenes for studio", "studioCode", studioCode, "page", page, "error", err)
 				break
 			}
 
 			// Fallback to project=0 if project=1 fails with 404
 			if resp.StatusCode() == 404 && projectHeader == "1" && page == 1 {
-				log.Infoln("Retrying studio", studioCode, "with project=0 fallback")
+				slog.InfoContext(ctx, "Retrying studio with project=0 fallback", "studioCode", studioCode)
 				resp, err = client.R().
 					SetHeader("User-Agent", UserAgent).
 					SetHeader("Client-Type", "web").
@@ -542,7 +544,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 					Get(apiURL)
 
 				if err != nil {
-					log.Errorln("Failed to fetch API scenes for studio", studioCode, "with fallback:", err)
+					slog.ErrorContext(ctx, "Failed to fetch API scenes for studio with fallback", "studioCode", studioCode, "error", err)
 					break
 				}
 
@@ -553,7 +555,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			}
 
 			if resp.StatusCode() != 200 {
-				log.Errorln("API returned non-200 status for studio", studioCode, ":", resp.StatusCode())
+				slog.ErrorContext(ctx, "API returned non-200 status for studio", "studioCode", studioCode, "status", resp.StatusCode())
 				break
 			}
 
@@ -604,7 +606,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 					} else {
 						// get the scene from the external_reference table
 						var extref models.ExternalReference
-						extref.FindExternalUrl("alternate scene "+scraperID, sceneURL)
+						extref.FindExternalUrl(ctx, "alternate scene "+scraperID, sceneURL)
 						var externalData models.SceneAlternateSource
 						json.Unmarshal([]byte(extref.ExternalData), &externalData)
 						existingScene = externalData.Scene
@@ -667,7 +669,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 		// Detect if it's a Trans or Gay scene BEFORE normalization (which removes /trans and /gay)
 		isTransScene := strings.Contains(singleSceneURL, ".com/trans")
 		isGayScene := strings.Contains(singleSceneURL, ".com/gay")
-		singleSceneURL = normalizeSLRSceneURL(singleSceneURL)
+		singleSceneURL = normalizeSLRSceneURL(ctx, singleSceneURL)
 
 		// Extract scene ID and label from single scene URL for API processing
 		sceneID := ""
@@ -709,7 +711,7 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			fetchScenesFromAPI(studioCode, isTransStudio, isGayStudio)
 			scrapeSuccessful = true
 		} else {
-			log.Errorln("Failed to get studio code from URL:", siteURL)
+			slog.ErrorContext(ctx, "Failed to get studio code from URL", "siteURL", siteURL)
 		}
 	}
 
@@ -718,25 +720,25 @@ func SexLikeReal(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 
 	// Auto-enable limit scraping after successful full scrape if config option is enabled
 	if scrapeSuccessful && !limitScraping && scraperID != "" && config.Config.Advanced.AutoLimitScraping {
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		var site models.Site
 		err := db.Where(&models.Site{ID: scraperID}).First(&site).Error
 		if err == nil && !site.LimitScraping {
 			site.LimitScraping = true
-			site.Save()
-			log.Infof("Auto-enabled limit scraping for %s after successful full scrape", scraperID)
+			site.Save(ctx)
+			slog.InfoContext(ctx, "Auto-enabled limit scraping after successful full scrape", "scraperId", scraperID)
 		}
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
-func appendFilenames(sc *models.ScrapedScene, siteID string, filenameRegEx *regexp.Regexp, videotype string, FB360 string, AlphA string, JsonMetadataA string, isTransScene bool, isLegacyAPI bool) {
+func appendFilenames(ctx context.Context, sc *models.ScrapedScene, siteID string, filenameRegEx *regexp.Regexp, videotype string, FB360 string, AlphA string, JsonMetadataA string, isTransScene bool, isLegacyAPI bool) {
 	// Only shown for logged in users so need to generate them
 	// Format: SLR_siteID_Title_<Resolutions>_SceneID_<LR/TB>_<180/360>.mp4
 
@@ -853,12 +855,12 @@ func addSLRScraper(id string, name string, company string, avatarURL string, cus
 	}
 
 	if masterSiteId == "" {
-		registerScraper(id, suffixedName, avatarURL, "sexlikereal.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return SexLikeReal(wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, "")
+		registerScraper(id, suffixedName, avatarURL, "sexlikereal.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return SexLikeReal(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, "")
 		})
 	} else {
-		registerAlternateScraper(id, suffixedName, avatarURL, "sexlikereal.com", masterSiteId, func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return SexLikeReal(wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, masterSiteId)
+		registerAlternateScraper(id, suffixedName, avatarURL, "sexlikereal.com", masterSiteId, func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return SexLikeReal(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, masterSiteId)
 		})
 	}
 }
@@ -866,11 +868,11 @@ func addSLRScraper(id string, name string, company string, avatarURL string, cus
 func init() {
 	var scrapers config.ScraperList
 	// scraper for single scenes with no existing scraper for the studio
-	registerScraper("slr-single_scene", "SLR - Other Studios", "", "sexlikereal.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-		return SexLikeReal(wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, "")
+	registerScraper("slr-single_scene", "SLR - Other Studios", "", "sexlikereal.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return SexLikeReal(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, "")
 	})
 
-	scrapers.Load()
+	scrapers.Load(context.Background())
 	for _, scraper := range scrapers.XbvrScrapers.SlrScrapers {
 		addSLRScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, scraper.MasterSiteId)
 	}

@@ -1,11 +1,12 @@
 package upnp
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/url"
 	"regexp"
@@ -52,14 +53,14 @@ type Eventing struct {
 	subscribers map[string]*subscriber
 }
 
-func (me *Eventing) Subscribe(callback []*url.URL, timeoutSeconds int) (sid string, actualTimeout int, err error) {
+func (me *Eventing) Subscribe(ctx context.Context, callback []*url.URL, timeoutSeconds int) (sid string, actualTimeout int, err error) {
 	var uuid [16]byte
 	io.ReadFull(rand.Reader, uuid[:])
-	sid = FormatUUID(uuid[:])
+	sid = FormatUUID(ctx, uuid[:])
 
 	me.mu.Lock()
 	defer me.mu.Unlock()
-	me.pruneExpiredLocked()
+	me.pruneExpiredLocked(ctx)
 	if _, ok := me.subscribers[sid]; ok {
 		err = fmt.Errorf("already subscribed: %s", sid)
 		return
@@ -80,7 +81,7 @@ func (me *Eventing) Subscribe(callback []*url.URL, timeoutSeconds int) (sid stri
 // pruneExpiredLocked drops expired subscriptions so the subscriber map does
 // not grow unboundedly from clients that never unsubscribe. Caller must hold
 // me.mu.
-func (me *Eventing) pruneExpiredLocked() {
+func (me *Eventing) pruneExpiredLocked(ctx context.Context) {
 	now := time.Now()
 	for sid, sub := range me.subscribers {
 		if now.After(sub.expiry) {
@@ -89,7 +90,7 @@ func (me *Eventing) pruneExpiredLocked() {
 	}
 }
 
-func (me *Eventing) Unsubscribe(sid string) error {
+func (me *Eventing) Unsubscribe(ctx context.Context, sid string) error {
 	me.mu.Lock()
 	defer me.mu.Unlock()
 	if _, ok := me.subscribers[sid]; !ok {
@@ -103,11 +104,11 @@ var callbackURLRegexp = regexp.MustCompile("<(.*?)>")
 
 // Parse the CALLBACK HTTP header in an event subscription request. See UPnP
 // Device Architecture 4.1.2.
-func ParseCallbackURLs(callback string) (ret []*url.URL) {
+func ParseCallbackURLs(ctx context.Context, callback string) (ret []*url.URL) {
 	for _, match := range callbackURLRegexp.FindAllStringSubmatch(callback, -1) {
 		_url, err := url.Parse(match[1])
 		if err != nil {
-			log.Printf("bad callback url: %q", match[1])
+			slog.WarnContext(ctx, "bad callback url", "url", match[1])
 			continue
 		}
 		ret = append(ret, _url)
@@ -120,19 +121,19 @@ func ParseCallbackURLs(callback string) (ret []*url.URL) {
 // itself (per UPnP DA the event callback is delivered back to the
 // subscriber). This prevents SUBSCRIBE requests from being abused to make the
 // server POST to arbitrary (e.g. loopback or link-local metadata) endpoints.
-func ValidCallbackURLs(urls []*url.URL, subscriberIP net.IP) (ret []*url.URL) {
+func ValidCallbackURLs(ctx context.Context, urls []*url.URL, subscriberIP net.IP) (ret []*url.URL) {
 	if subscriberIP == nil {
 		return nil
 	}
 	for _, u := range urls {
 		if u.Scheme != "http" && u.Scheme != "https" {
-			log.Printf("rejected event callback with scheme %q: %s", u.Scheme, u)
+			slog.WarnContext(ctx, "rejected event callback scheme", "scheme", u.Scheme, "url", u)
 			continue
 		}
 		host := u.Hostname()
 		if ip := net.ParseIP(host); ip != nil {
 			if !ip.Equal(subscriberIP) {
-				log.Printf("rejected event callback to %s: not the subscriber %s", ip, subscriberIP)
+				slog.WarnContext(ctx, "rejected event callback not the subscriber", "ip", ip, "subscriber", subscriberIP)
 				continue
 			}
 			ret = append(ret, u)
@@ -141,7 +142,7 @@ func ValidCallbackURLs(urls []*url.URL, subscriberIP net.IP) (ret []*url.URL) {
 		// hostname callback: resolve and require the subscriber's address
 		ips, err := net.LookupIP(host)
 		if err != nil {
-			log.Printf("rejected event callback with unresolvable host %q: %s", host, err)
+			slog.WarnContext(ctx, "rejected event callback unresolvable host", "host", host, "error", err)
 			continue
 		}
 		ok := false
@@ -152,7 +153,7 @@ func ValidCallbackURLs(urls []*url.URL, subscriberIP net.IP) (ret []*url.URL) {
 			}
 		}
 		if !ok {
-			log.Printf("rejected event callback to %q: does not resolve to subscriber %s", host, subscriberIP)
+			slog.WarnContext(ctx, "rejected event callback does not resolve to subscriber", "host", host, "subscriber", subscriberIP)
 			continue
 		}
 		ret = append(ret, u)

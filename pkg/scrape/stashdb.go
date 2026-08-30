@@ -2,9 +2,11 @@ package scrape
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -150,28 +152,28 @@ deleted
 
 var Config models.ActorScraperConfig
 
-func StashDb() {
+func StashDb(ctx context.Context) {
 	if config.Config.Advanced.StashApiKey == "" {
 		return
 	}
-	tlog := log.WithField("task", "scrape")
+	tlog := slog.With("task", "scrape")
 	scraperID := "stashdb"
 	siteID := "stashdb"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
 	var sites []models.Site
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
-	Config = models.BuildActorScraperRules()
+	Config = models.BuildActorScraperRules(ctx)
 	db.Where(&models.Site{ScrapeStash: true}).Order("id").Find(&sites)
 
 	for _, site := range sites {
-		tlog.Infof("Scraping stash studio %s", site.Name)
+		tlog.InfoContext(ctx, "Scraping stash studio", "site", site.Name)
 		sitename := site.Name
 		if i := strings.Index(sitename, " ("); i != -1 {
 			sitename = sitename[:i]
 		}
-		studio := FindStashdbStudio(sitename, "name")
+		studio := FindStashdbStudio(ctx, sitename, "name")
 
 		sitecfg, cfgExists := Config.StashSceneMatching[site.ID]
 		if !cfgExists && studio.Data.Studio.ID != "" {
@@ -180,42 +182,42 @@ func StashDb() {
 
 		// check for a config entry if site not found
 		for _, cfgEntry := range sitecfg {
-			studio = FindStashdbStudio(cfgEntry.StashId, "id")
+			studio = FindStashdbStudio(ctx, cfgEntry.StashId, "id")
 			siteConfig := Config.StashSceneMatching[site.ID]
 			var ext models.ExternalReference
-			ext.FindExternalId("stashdb studio", studio.Data.Studio.ID)
+			ext.FindExternalId(ctx, "stashdb studio", studio.Data.Studio.ID)
 			if ext.ID == 0 || studio.Data.Studio.Updated.UTC().Sub(ext.ExternalDate.UTC()).Seconds() > 1 {
 				jsonData, _ := json.MarshalIndent(studio.Data.Studio, "", "  ")
 				ext := models.ExternalReference{ExternalSource: "stashdb studio", ExternalURL: "https://stashdb.org/studios/" + studio.Data.Studio.ID,
 					ExternalId: studio.Data.Studio.ID, ExternalDate: studio.Data.Studio.Updated, ExternalData: string(jsonData),
 					XbvrLinks: []models.ExternalReferenceLink{{InternalTable: "sites", InternalNameId: site.ID, ExternalSource: "stashdb studio", ExternalId: studio.Data.Studio.ID}}}
-				ext.AddUpdateWithId()
+				ext.AddUpdateWithId(ctx)
 			}
-			processStudioPerformers(studio.Data.Studio.ID)
+			processStudioPerformers(ctx, studio.Data.Studio.ID)
 			parentId := ""
 			tagFilterId := ""
 			if siteConfig != nil {
 				parentId = siteConfig[0].ParentId
 				tagFilterId = siteConfig[0].TagIdFilter
 			}
-			scenes := getScenes(studio.Data.Studio.ID, parentId, tagFilterId)
-			saveScenesToExternalReferences(scenes, studio.Data.Studio.ID)
+			scenes := getScenes(ctx, studio.Data.Studio.ID, parentId, tagFilterId)
+			saveScenesToExternalReferences(ctx, scenes, studio.Data.Studio.ID)
 		}
 		if sitecfg == nil {
-			log.Infof("No Stash Studio matching %v", site.Name)
+			slog.InfoContext(ctx, "No Stash Studio matching", "site", site.Name)
 		} else {
-			tlog.Info("Scrape of Stashdb completed")
+			tlog.InfoContext(ctx, "Scrape of Stashdb completed")
 		}
 	}
 }
 
-func GetStashDbScene(stashId string) FindScenesResult {
+func GetStashDbScene(ctx context.Context, stashId string) FindScenesResult {
 	var result FindScenesResult
 	if config.Config.Advanced.StashApiKey == "" {
 		return result
 	}
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Scraping stash studio %s", stashId)
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Scraping stash scene", "stashId", stashId)
 	query := `
 		query  findScene($id: ID!) {
 			findScene(id: $id) {
@@ -223,15 +225,15 @@ func GetStashDbScene(stashId string) FindScenesResult {
 		  }
 		  }
 		  `
-	variables := stashVarsJSON(map[string]interface{}{"id": stashId})
-	resp := CallStashDb(query, variables)
+	variables := stashVarsJSON(ctx, map[string]interface{}{"id": stashId})
+	resp := CallStashDb(ctx, query, variables)
 	json.Unmarshal(resp, &result)
 
-	tlog.Info("Scrape of Stashdb completed")
+	tlog.InfoContext(ctx, "Scrape of Stashdb completed")
 	return result
 }
 
-func FindStashdbStudio(studio string, field string) FindStudioResult {
+func FindStashdbStudio(ctx context.Context, studio string, field string) FindStudioResult {
 	fieldType := "String"
 	if field == "id" {
 		fieldType = "ID"
@@ -252,9 +254,9 @@ func FindStashdbStudio(studio string, field string) FindStudioResult {
 	`
 
 	// Define the variables needed for your query as a Go map
-	variables := stashVarsJSON(map[string]interface{}{field: studio})
+	variables := stashVarsJSON(ctx, map[string]interface{}{field: studio})
 
-	resp := CallStashDb(query, variables)
+	resp := CallStashDb(ctx, query, variables)
 	var data FindStudioResult
 	json.Unmarshal(resp, &data)
 	return data
@@ -264,28 +266,28 @@ func FindStashdbStudio(studio string, field string) FindStudioResult {
 // misbehaving API response cannot loop forever.
 const maxStudioPerformerPages = 1000
 
-func processStudioPerformers(studioId string) {
+func processStudioPerformers(ctx context.Context, studioId string) {
 	page := 1
-	performerList := getPerformersPage(studioId, page)
+	performerList := getPerformersPage(ctx, studioId, page)
 	for len(performerList.Data.QueryPerformers.Performers) < performerList.Data.QueryPerformers.Count {
 		page += 1
 		if page > maxStudioPerformerPages {
-			log.Warnf("Stopped paging performers for studio %s after %d pages (%d of %d fetched)", studioId, page-1, len(performerList.Data.QueryPerformers.Performers), performerList.Data.QueryPerformers.Count)
+			slog.WarnContext(ctx, "Stopped paging performers for studio", "studioId", studioId, "pages", page-1, "fetched", len(performerList.Data.QueryPerformers.Performers), "total", performerList.Data.QueryPerformers.Count)
 			break
 		}
-		nextList := getPerformersPage(studioId, page)
+		nextList := getPerformersPage(ctx, studioId, page)
 		if len(nextList.Data.QueryPerformers.Performers) == 0 {
-			log.Infof("No performers returned for studio %s page %d, stopping pagination", studioId, page)
+			slog.InfoContext(ctx, "No performers returned for studio, stopping pagination", "studioId", studioId, "page", page)
 			break
 		}
 		performerList.Data.QueryPerformers.Performers = append(performerList.Data.QueryPerformers.Performers, nextList.Data.QueryPerformers.Performers...)
 	}
 
 	for _, performer := range performerList.Data.QueryPerformers.Performers {
-		UpdatePerformer(performer)
+		UpdatePerformer(ctx, performer)
 	}
 }
-func getPerformersPage(studioId string, page int) QueryPerformerResult {
+func getPerformersPage(ctx context.Context, studioId string, page int) QueryPerformerResult {
 	query := `
 		query  queryPerformers($input: PerformerQueryInput!) {
 			queryPerformers(input: $input) {
@@ -299,21 +301,21 @@ func getPerformersPage(studioId string, page int) QueryPerformerResult {
 				}
 			}`
 	// Define the variables needed for your query as a Go map
-	variables := StashVariablesJSON(map[string]interface{}{
+	variables := StashVariablesJSON(ctx, map[string]interface{}{
 		"studio_id": studioId,
 		"page":      page,
 		"per_page":  100,
 	})
 
-	resp := CallStashDb(query, variables)
+	resp := CallStashDb(ctx, query, variables)
 	var data QueryPerformerResult
 	json.Unmarshal(resp, &data)
 	return data
 
 }
-func getScenes(studioId string, parentId string, tagId string) QueryScenesResult {
+func getScenes(ctx context.Context, studioId string, parentId string, tagId string) QueryScenesResult {
 	// find the most recent scene from the database
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	var lastUpdate models.ExternalReference
 	db.Where("external_source = ? and external_data like ?", "stashdb scene", "%"+studioId+"%").Order("external_date DESC").First(&lastUpdate)
 	const count = 25
@@ -323,30 +325,30 @@ func getScenes(studioId string, parentId string, tagId string) QueryScenesResult
 	var nextList QueryScenesResult
 	var variables string
 	if parentId != "" {
-		variables = getParentSceneQueryVariable(parentId, tagId, page, count)
+		variables = getParentSceneQueryVariable(ctx, parentId, tagId, page, count)
 	} else {
-		variables = getStudioSceneQueryVariable(studioId, page, count)
+		variables = getStudioSceneQueryVariable(ctx, studioId, page, count)
 	}
-	sceneList = GetScenePage(variables)
+	sceneList = GetScenePage(ctx, variables)
 	nextList = sceneList
 	for len(nextList.Data.QueryScenes.Scenes) > 0 &&
 		len(sceneList.Data.QueryScenes.Scenes) < sceneList.Data.QueryScenes.Count && // {
 		lastUpdate.ExternalDate.Before(sceneList.Data.QueryScenes.Scenes[len(sceneList.Data.QueryScenes.Scenes)-1].Studio.Updated) {
 		page += 1
 		if parentId != "" {
-			variables = getParentSceneQueryVariable(parentId, tagId, page, count)
+			variables = getParentSceneQueryVariable(ctx, parentId, tagId, page, count)
 		} else {
-			variables = getStudioSceneQueryVariable(studioId, page, count)
+			variables = getStudioSceneQueryVariable(ctx, studioId, page, count)
 		}
-		nextList = GetScenePage(variables)
+		nextList = GetScenePage(ctx, variables)
 		sceneList.Data.QueryScenes.Scenes = append(sceneList.Data.QueryScenes.Scenes, nextList.Data.QueryScenes.Scenes...)
 	}
 	return sceneList
 }
 
 // Builds a query variable to get scenes from the Studio
-func getStudioSceneQueryVariable(studioId string, page int, count int) string {
-	return StashVariablesJSON(map[string]interface{}{
+func getStudioSceneQueryVariable(ctx context.Context, studioId string, page int, count int) string {
+	return StashVariablesJSON(ctx, map[string]interface{}{
 		"studios": map[string]interface{}{
 			"modifier": "EQUALS",
 			"value":    studioId,
@@ -359,7 +361,7 @@ func getStudioSceneQueryVariable(studioId string, page int, count int) string {
 
 // Builds a query variable to get scenes from the Parent Studio
 // Uses the tagId to filter just scenes tag as Virtual Reality
-func getParentSceneQueryVariable(parentId string, tagId string, page int, count int) string {
+func getParentSceneQueryVariable(ctx context.Context, parentId string, tagId string, page int, count int) string {
 	input := map[string]interface{}{
 		"parentStudio": parentId,
 		"page":         page,
@@ -372,11 +374,11 @@ func getParentSceneQueryVariable(parentId string, tagId string, page int, count 
 			"modifier": "INCLUDES",
 		}
 	}
-	return StashVariablesJSON(input)
+	return StashVariablesJSON(ctx, input)
 }
 
 // calls graphql scene query and return a list of scenes
-func GetScenePage(variables string) QueryScenesResult {
+func GetScenePage(ctx context.Context, variables string) QueryScenesResult {
 	query := `
 	query  queryScenes($input: SceneQueryInput!) {
 		queryScenes(input: $input) {
@@ -447,14 +449,14 @@ func GetScenePage(variables string) QueryScenesResult {
 	  `
 
 	// Define the variables needed for your query as a Go map
-	resp := CallStashDb(query, variables)
+	resp := CallStashDb(ctx, query, variables)
 	var data QueryScenesResult
 	json.Unmarshal(resp, &data)
 	return data
 }
 
-func GetSceneFromStash(sceneId string) models.StashScene {
-	variables := stashVarsJSON(map[string]interface{}{"id": sceneId})
+func GetSceneFromStash(ctx context.Context, sceneId string) models.StashScene {
+	variables := stashVarsJSON(ctx, map[string]interface{}{"id": sceneId})
 	query := `
 	 query  findScene($id: ID!) {
 		findScene(id: $id) {
@@ -522,18 +524,18 @@ func GetSceneFromStash(sceneId string) models.StashScene {
 	   `
 
 	// Define the variables needed for your query as a Go map
-	resp := CallStashDb(query, variables)
+	resp := CallStashDb(ctx, query, variables)
 	var data FindSceneResult
 	json.Unmarshal(resp, &data)
 	return data.Data.Scene
 }
 
-func saveScenesToExternalReferences(scenes QueryScenesResult, studioId string) {
-	tlog := log.WithField("task", "scrape")
+func saveScenesToExternalReferences(ctx context.Context, scenes QueryScenesResult, studioId string) {
+	tlog := slog.With("task", "scrape")
 	startTime := time.Now()
 	nextProgressTime := startTime.Add(1 * time.Minute)
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	// loop in reverse, we only get scenes since the last update, so we must process from the oldest to the newest
 	// in case the user shuts down while processing
@@ -546,11 +548,11 @@ func saveScenesToExternalReferences(scenes QueryScenesResult, studioId string) {
 		scene.Studio.ID = studioId
 		// check if it's time to print a progress message
 		if time.Now().After(nextProgressTime) {
-			tlog.Infof("Processing scene %v or %v for StashDb %s", len(scenes.Data.QueryScenes.Scenes)-idx, len(scenes.Data.QueryScenes.Scenes), scene.Studio.Name)
+			tlog.InfoContext(ctx, "Processing scene for StashDb", "index", len(scenes.Data.QueryScenes.Scenes)-idx, "total", len(scenes.Data.QueryScenes.Scenes), "studio", scene.Studio.Name)
 			nextProgressTime = nextProgressTime.Add(1 * time.Minute)
 		}
 		var existingRef models.ExternalReference
-		existingRef.FindExternalId("stashdb scene", scene.ID)
+		existingRef.FindExternalId(ctx, "stashdb scene", scene.ID)
 		if existingRef.ID != 0 && scene.Updated.UTC().Sub(existingRef.ExternalDate.UTC()).Seconds() < 1 {
 			continue
 		}
@@ -559,7 +561,7 @@ func saveScenesToExternalReferences(scenes QueryScenesResult, studioId string) {
 
 		// chek if we have the performers, may not in the case of loading scenes from the parent studio
 		for _, performer := range scene.Performers {
-			UpdatePerformer(performer.Performer)
+			UpdatePerformer(ctx, performer.Performer)
 		}
 
 		// see if we can link to an xbvr scene based on the urls
@@ -581,37 +583,37 @@ func saveScenesToExternalReferences(scenes QueryScenesResult, studioId string) {
 		}
 		ext := models.ExternalReference{ExternalSource: "stashdb scene", ExternalURL: "https://stashdb.org/scenes/" + scene.ID, ExternalId: scene.ID, ExternalDate: scene.Updated, ExternalData: string(jsonData),
 			XbvrLinks: xbrLink}
-		ext.AddUpdateWithId()
+		ext.AddUpdateWithId(ctx)
 	}
 }
 
-func UpdatePerformer(newPerformer models.StashPerformer) {
+func UpdatePerformer(ctx context.Context, newPerformer models.StashPerformer) {
 	var ext models.ExternalReference
-	ext.FindExternalId("stashdb performer", newPerformer.ID)
+	ext.FindExternalId(ctx, "stashdb performer", newPerformer.ID)
 	var oldPerformer models.StashPerformer
 	json.Unmarshal([]byte(ext.ExternalData), &oldPerformer)
 	if ext.ID == 0 || newPerformer.Updated.UTC().Sub(oldPerformer.Updated.UTC()).Seconds() > 1 {
-		fullDetails := GetStashPerformer(newPerformer.ID).Data.Performer
+		fullDetails := GetStashPerformer(ctx, newPerformer.ID).Data.Performer
 		jsonData, _ := json.MarshalIndent(fullDetails, "", "  ")
 		newext := models.ExternalReference{ExternalSource: "stashdb performer", ExternalURL: "https://stashdb.org/performers/" + fullDetails.ID, ExternalId: fullDetails.ID, ExternalDate: fullDetails.Updated, ExternalData: string(jsonData)}
 		if ext.ID != 0 {
 			newext.XbvrLinks = ext.XbvrLinks
 		}
-		newext.AddUpdateWithId()
+		newext.AddUpdateWithId(ctx)
 		for _, link := range newext.XbvrLinks {
-			externalreference.UpdateXbvrActor(fullDetails, link.InternalDbId)
+			externalreference.UpdateXbvrActor(ctx, fullDetails, link.InternalDbId)
 		}
 
 	}
 }
 
-func RefreshPerformer(performerId string) {
+func RefreshPerformer(ctx context.Context, performerId string) {
 	if config.Config.Advanced.StashApiKey == "" {
 		return
 	}
 	var ext models.ExternalReference
-	ext.FindExternalId("stashdb performer", performerId)
-	fullDetails := GetStashPerformer(performerId).Data.Performer
+	ext.FindExternalId(ctx, "stashdb performer", performerId)
+	fullDetails := GetStashPerformer(ctx, performerId).Data.Performer
 	if fullDetails.ID == "" {
 		return
 	}
@@ -620,13 +622,13 @@ func RefreshPerformer(performerId string) {
 	if ext.ID != 0 {
 		newext.XbvrLinks = ext.XbvrLinks
 	}
-	newext.AddUpdateWithId()
+	newext.AddUpdateWithId(ctx)
 	for _, link := range newext.XbvrLinks {
-		externalreference.UpdateXbvrActor(fullDetails, link.InternalDbId)
+		externalreference.UpdateXbvrActor(ctx, fullDetails, link.InternalDbId)
 	}
 }
 
-func GetStashPerformer(performer string) FindPerformerResult {
+func GetStashPerformer(ctx context.Context, performer string) FindPerformerResult {
 
 	query := `
 	query  findPerformer($id: ID!) {
@@ -687,15 +689,15 @@ func GetStashPerformer(performer string) FindPerformerResult {
 
 	// Define the variables needed for your query as a Go map
 	var data FindPerformerResult
-	variables := stashVarsJSON(map[string]interface{}{"id": performer})
-	resp := CallStashDb(query, variables)
+	variables := stashVarsJSON(ctx, map[string]interface{}{"id": performer})
+	resp := CallStashDb(ctx, query, variables)
 	err := json.Unmarshal(resp, &data)
 	if err != nil {
-		log.Errorf("Eror extracting actor json")
+		slog.ErrorContext(ctx, "Eror extracting actor json", "error", err)
 	}
 	return data
 }
-func SearchStashPerformer(performer string) SearchPerformerResult {
+func SearchStashPerformer(ctx context.Context, performer string) SearchPerformerResult {
 
 	query := `
 	query SearchAll($term: String!, $limit: Int = 100) 
@@ -744,16 +746,16 @@ func SearchStashPerformer(performer string) SearchPerformerResult {
 
 	// Define the variables needed for your query as a Go map
 	var data SearchPerformerResult
-	variables := stashVarsJSON(map[string]interface{}{"term": performer})
-	resp := CallStashDb(query, variables)
+	variables := stashVarsJSON(ctx, map[string]interface{}{"term": performer})
+	resp := CallStashDb(ctx, query, variables)
 	err := json.Unmarshal(resp, &data)
 	if err != nil {
-		log.Errorf("Eror extracting actor json")
+		slog.ErrorContext(ctx, "Eror extracting actor json", "error", err)
 	}
 	return data
 }
 
-func GetStashPerformerFull(performer string) FindPerformerScenesResult {
+func GetStashPerformerFull(ctx context.Context, performer string) FindPerformerScenesResult {
 
 	query := `
 	query  findPerformer($id: ID!) {
@@ -808,11 +810,11 @@ func GetStashPerformerFull(performer string) FindPerformerScenesResult {
 
 	// Define the variables needed for your query as a Go map
 	var data FindPerformerScenesResult
-	variables := stashVarsJSON(map[string]interface{}{"id": performer})
-	resp := CallStashDb(query, variables)
+	variables := stashVarsJSON(ctx, map[string]interface{}{"id": performer})
+	resp := CallStashDb(ctx, query, variables)
 	err := json.Unmarshal(resp, &data)
 	if err != nil {
-		log.Errorf("Eror extracting actor json")
+		slog.ErrorContext(ctx, "Eror extracting actor json", "error", err)
 	}
 	return data
 }
@@ -820,26 +822,26 @@ func GetStashPerformerFull(performer string) FindPerformerScenesResult {
 // StashVariablesJSON builds the JSON variables payload for a StashDB GraphQL
 // call from a map, replacing error-prone string concatenation. The provided
 // input is wrapped as {"input": {...}}, the shape used by StashDB queries.
-func StashVariablesJSON(input map[string]interface{}) string {
+func StashVariablesJSON(ctx context.Context, input map[string]interface{}) string {
 	b, err := json.Marshal(map[string]interface{}{"input": input})
 	if err != nil {
-		log.Errorf("failed to marshal stashdb query variables: %v", err)
+		slog.ErrorContext(ctx, "failed to marshal stashdb query variables", "error", err)
 		return "{}"
 	}
 	return string(b)
 }
 
 // stashVarsJSON marshals GraphQL variables of any shape.
-func stashVarsJSON(vars map[string]interface{}) string {
+func stashVarsJSON(ctx context.Context, vars map[string]interface{}) string {
 	b, err := json.Marshal(vars)
 	if err != nil {
-		log.Errorf("failed to marshal stashdb query variables: %v", err)
+		slog.ErrorContext(ctx, "failed to marshal stashdb query variables", "error", err)
 		return "{}"
 	}
 	return string(b)
 }
 
-func CallStashDb(query string, rawVariables string) []byte {
+func CallStashDb(ctx context.Context, query string, rawVariables string) []byte {
 	var variables map[string]interface{}
 	json.Unmarshal([]byte(rawVariables), &variables)
 
@@ -847,9 +849,9 @@ func CallStashDb(query string, rawVariables string) []byte {
 	jsonVariables, _ := json.Marshal(variables)
 
 	// Create an HTTP POST request to send the GraphQL query to the endpoint
-	req, err := http.NewRequest("POST", "https://stashdb.org/graphql", bytes.NewBuffer([]byte(fmt.Sprintf(`{"query":%q,"variables":%s}`, query, jsonVariables))))
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://stashdb.org/graphql", bytes.NewBuffer([]byte(fmt.Sprintf(`{"query":%q,"variables":%s}`, query, jsonVariables))))
 	if err != nil {
-		log.Infof("error geting new request in callStashDb %s", err)
+		slog.InfoContext(ctx, "error geting new request in callStashDb", "error", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -860,7 +862,7 @@ func CallStashDb(query string, rawVariables string) []byte {
 	callClient := func() []byte {
 		resp, err := ScraperHTTPClient.Do(req)
 		if err != nil {
-			log.Infof("error client.do in callStashDb %s", err)
+			slog.InfoContext(ctx, "error client.do in callStashDb", "error", err)
 			return nil
 		}
 		defer resp.Body.Close()

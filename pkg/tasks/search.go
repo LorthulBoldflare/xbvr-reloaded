@@ -1,7 +1,9 @@
 package tasks
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +13,6 @@ import (
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/analysis/analyzer/simple"
 	"github.com/blevesearch/bleve/v2/index/scorch"
-	"github.com/sirupsen/logrus"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -32,7 +33,7 @@ type SceneIndexed struct {
 	Duration    int       `json:"duration"`
 }
 
-func NewIndex(name string) (*Index, error) {
+func NewIndex(ctx context.Context, name string) (*Index, error) {
 	i := new(Index)
 
 	path := filepath.Join(common.IndexDirV2, name)
@@ -76,13 +77,13 @@ var (
 // GetSharedIndex opens (once) and caches the bleve index for name. Bleve
 // indexes are safe for concurrent use — callers must not close the handle.
 // Use CloseSharedIndexes before deleting the index directory.
-func GetSharedIndex(name string) (*Index, error) {
+func GetSharedIndex(ctx context.Context, name string) (*Index, error) {
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	if idx, ok := sharedIndexes[name]; ok {
 		return idx, nil
 	}
-	idx, err := NewIndex(name)
+	idx, err := NewIndex(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +92,7 @@ func GetSharedIndex(name string) (*Index, error) {
 }
 
 // CloseSharedIndexes closes and forgets all cached index handles.
-func CloseSharedIndexes() {
+func CloseSharedIndexes(ctx context.Context) {
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	for name, idx := range sharedIndexes {
@@ -103,7 +104,7 @@ func CloseSharedIndexes() {
 // ResetSharedIndexes atomically closes all cached handles and deletes the
 // index directory while holding the lock, so no concurrent search can cache
 // a handle whose files are being removed.
-func ResetSharedIndexes() error {
+func ResetSharedIndexes(ctx context.Context) error {
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	for name, idx := range sharedIndexes {
@@ -117,7 +118,7 @@ func ResetSharedIndexes() error {
 }
 
 // sceneIndexDoc builds the indexed document for a scene.
-func sceneIndexDoc(scene models.Scene) SceneIndexed {
+func sceneIndexDoc(ctx context.Context, scene models.Scene) SceneIndexed {
 	cast := ""
 	castConcat := ""
 	for _, c := range scene.Cast {
@@ -138,23 +139,23 @@ func sceneIndexDoc(scene models.Scene) SceneIndexed {
 	}
 }
 
-func SearchIndex() {
-	if !models.CheckLock("index") {
-		models.CreateLock("index")
-		defer models.RemoveLock("index")
+func SearchIndex(ctx context.Context) {
+	if !models.CheckLock(ctx, "index") {
+		models.CreateLock(ctx, "index")
+		defer models.RemoveLock(ctx, "index")
 
-		tlog := log.WithFields(logrus.Fields{"task": "scrape"})
+		tlog := slog.With("task", "scrape")
 
 		// use the shared handle: a second open of the same scorch path blocks
 		// forever on the bbolt file lock while the shared handle is held
-		idx, err := GetSharedIndex("scenes")
+		idx, err := GetSharedIndex(ctx, "scenes")
 		if err != nil {
-			log.Error(err)
-			models.RemoveLock("index")
+			tlog.ErrorContext(ctx, "Error opening search index", "err", err)
+			models.RemoveLock(ctx, "index")
 			return
 		}
 
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		total := 0
 		offset := 0
@@ -163,7 +164,7 @@ func SearchIndex() {
 		tx := db.Model(models.Scene{}).Preload("Cast").Preload("Tags")
 		tx.Count(&total)
 
-		tlog.Infof("Building search index...")
+		tlog.InfoContext(ctx, "Building search index...")
 
 		for {
 			tx.Offset(offset).Limit(100).Find(&scenes)
@@ -175,93 +176,93 @@ func SearchIndex() {
 			// per-document Index calls; indexing an existing ID overwrites)
 			batch := idx.Bleve.NewBatch()
 			for i := range scenes {
-				batch.Index(scenes[i].SceneID, sceneIndexDoc(scenes[i]))
+				batch.Index(scenes[i].SceneID, sceneIndexDoc(ctx, scenes[i]))
 				current = current + 1
 			}
 			if err := idx.Bleve.Batch(batch); err != nil {
-				log.Error(err)
+				tlog.ErrorContext(ctx, "Error indexing batch", "err", err)
 			}
-			tlog.Infof("Indexed %v/%v scenes", current, total)
+			tlog.InfoContext(ctx, "Indexed scenes", "current", current, "total", total)
 
 			// Update migration status if migration is running
 			if config.State.Migration.IsRunning {
 				msg := fmt.Sprintf("Reindexing scenes: %v/%v", current, total)
-				config.UpdateMigrationStatus(config.State.Migration.Current, current, total, msg)
+				config.UpdateMigrationStatus(ctx, config.State.Migration.Current, current, total, msg)
 			}
 
 			offset = offset + 100
 		}
 
-		tlog.Infof("Search index built!")
+		tlog.InfoContext(ctx, "Search index built!")
 	}
 }
 
 /**
  * Update search index for all of the specified scenes.
  */
-func IndexScenes(scenes *[]models.Scene) {
-	if !models.CheckLock("index") {
-		models.CreateLock("index")
-		defer models.RemoveLock("index")
+func IndexScenes(ctx context.Context, scenes *[]models.Scene) {
+	if !models.CheckLock(ctx, "index") {
+		models.CreateLock(ctx, "index")
+		defer models.RemoveLock(ctx, "index")
 
-		tlog := log.WithFields(logrus.Fields{"task": "scrape"})
+		tlog := slog.With("task", "scrape")
 
 		// use the shared handle: a second open of the same scorch path blocks
 		// forever on the bbolt file lock while the shared handle is held
-		idx, err := GetSharedIndex("scenes")
+		idx, err := GetSharedIndex(ctx, "scenes")
 		if err != nil {
-			log.Error(err)
-			models.RemoveLock("index")
+			tlog.ErrorContext(ctx, "Error opening search index", "err", err)
+			models.RemoveLock(ctx, "index")
 			return
 		}
 
-		tlog.Infof("Adding scraped scenes to search index...")
+		tlog.InfoContext(ctx, "Adding scraped scenes to search index...")
 
 		total := 0
 		lastMessage := time.Now()
 		batch := idx.Bleve.NewBatch()
 		for i := range *scenes {
 			if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-				tlog.Infof("Indexed %v of %v scenes", total, len(*scenes))
+				tlog.InfoContext(ctx, "Indexed scenes", "current", total, "total", len(*scenes))
 				lastMessage = time.Now()
 			}
 			scene := (*scenes)[i]
 			// indexing an existing ID overwrites the old document
-			batch.Index(scene.SceneID, sceneIndexDoc(scene))
+			batch.Index(scene.SceneID, sceneIndexDoc(ctx, scene))
 			total += 1
 		}
 		if err := idx.Bleve.Batch(batch); err != nil {
-			log.Error(err)
+			tlog.ErrorContext(ctx, "Error indexing batch", "err", err)
 		}
 
-		tlog.Infof("Indexed %v scenes", total)
+		tlog.InfoContext(ctx, "Indexed scenes", "total", total)
 	}
 }
 
-func DeleteIndexScenes(scenes *[]models.Scene) {
-	if !models.CheckLock("index") {
-		models.CreateLock("index")
-		defer models.RemoveLock("index")
+func DeleteIndexScenes(ctx context.Context, scenes *[]models.Scene) {
+	if !models.CheckLock(ctx, "index") {
+		models.CreateLock(ctx, "index")
+		defer models.RemoveLock(ctx, "index")
 
-		tlog := log.WithFields(logrus.Fields{"task": "scrape"})
+		tlog := slog.With("task", "scrape")
 
 		// use the shared handle: a second open of the same scorch path blocks
 		// forever on the bbolt file lock while the shared handle is held
-		idx, err := GetSharedIndex("scenes")
+		idx, err := GetSharedIndex(ctx, "scenes")
 		if err != nil {
-			log.Error(err)
-			models.RemoveLock("index")
+			tlog.ErrorContext(ctx, "Error opening search index", "err", err)
+			models.RemoveLock(ctx, "index")
 			return
 		}
 
-		tlog.Infof("Deleting scenes from search index...")
+		tlog.InfoContext(ctx, "Deleting scenes from search index...")
 
 		total := 0
 		lastMessage := time.Now()
 		batch := idx.Bleve.NewBatch()
 		for i := range *scenes {
 			if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-				tlog.Infof("Deleting scene index %v of %v scenes", total, len(*scenes))
+				tlog.InfoContext(ctx, "Deleting scene index", "current", total, "total", len(*scenes))
 				lastMessage = time.Now()
 			}
 			scene := (*scenes)[i]
@@ -269,10 +270,10 @@ func DeleteIndexScenes(scenes *[]models.Scene) {
 			total += 1
 		}
 		if err := idx.Bleve.Batch(batch); err != nil {
-			log.Error(err)
+			tlog.ErrorContext(ctx, "Error deleting batch", "err", err)
 		}
 
-		tlog.Infof("Deleted %v scenes from index", total)
+		tlog.InfoContext(ctx, "Deleted scenes from index", "total", total)
 	}
 }
 
@@ -281,7 +282,7 @@ func DeleteIndexScenes(scenes *[]models.Scene) {
  * This method will first read the scraped scenes from the DB, after
  * which it calls IndexScenes.
  */
-func IndexScrapedScenes(scrapedScenes *[]models.ScrapedScene) {
+func IndexScrapedScenes(ctx context.Context, scrapedScenes *[]models.ScrapedScene) {
 	// Map scrapedScenes to Scenes
 	var scenes []models.Scene
 	for i := range *scrapedScenes {
@@ -289,12 +290,12 @@ func IndexScrapedScenes(scrapedScenes *[]models.ScrapedScene) {
 		scrapedScene := (*scrapedScenes)[i]
 		// Read scraped scene from db, as we don't want to index it
 		// if it doesn't exist in there
-		err := scene.GetIfExist(scrapedScene.SceneID)
+		err := scene.GetIfExist(ctx, scrapedScene.SceneID)
 		if err == nil {
 			scenes = append(scenes, scene)
 		}
 	}
 
 	// Now update search index
-	IndexScenes(&scenes)
+	IndexScenes(ctx, &scenes)
 }

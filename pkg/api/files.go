@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,26 +70,28 @@ func (i FilesResource) WebService() *restful.WebService {
 }
 
 func (i FilesResource) getFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var file models.File
 
 	id, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse file id", "error", err)
 		return
 	}
 
-	_ = file.GetIfExistByPK(uint(id))
+	_ = file.GetIfExistByPK(ctx, uint(id))
 
 	resp.WriteHeaderAndEntity(http.StatusOK, file)
 }
 
 func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r RequestFileList
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -217,15 +220,16 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 }
 
 func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestMatchFile
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
-	if err := MatchFileToScene(r.SceneID, r.FileID); err != nil {
-		log.Error(err)
+	if err := MatchFileToScene(ctx, r.SceneID, r.FileID); err != nil {
+		slog.ErrorContext(ctx, "Failed to match file to scene", "error", err)
 		return
 	}
 
@@ -236,12 +240,12 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 // scene id): it links the file record, adds the filename to the scene's known
 // filenames so the file is rediscovered when moved, records a "match" action
 // and updates the scene's availability status.
-func MatchFileToScene(sceneID string, fileID uint) error {
-	db, _ := models.GetDB()
+func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) error {
+	db, _ := models.GetDB(ctx)
 
 	// Assign Scene to File
 	var scene models.Scene
-	err := scene.GetIfExist(sceneID)
+	err := scene.GetIfExist(ctx, sceneID)
 	if err != nil {
 		return err
 	}
@@ -250,7 +254,7 @@ func MatchFileToScene(sceneID string, fileID uint) error {
 	err = db.Preload("Volume").Where(&models.File{ID: fileID}).First(&f).Error
 	if err == nil {
 		f.SceneID = scene.ID
-		f.Save()
+		f.Save(ctx)
 	}
 
 	// Add File to the list of Scene filenames so it will be discovered when file is moved
@@ -266,21 +270,22 @@ func MatchFileToScene(sceneID string, fileID uint) error {
 		scene.FilenamesArr = string(tmp)
 	}
 
-	models.AddAction(scene.SceneID, "match", "filenames_arr", scene.FilenamesArr)
+	models.AddAction(ctx, scene.SceneID, "match", "filenames_arr", scene.FilenamesArr)
 
 	// Finally, update scene available/accessible status
-	scene.UpdateStatus()
+	scene.UpdateStatus(ctx)
 
 	return nil
 }
 
 func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r RequestUnmatchFile
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -291,16 +296,16 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 		sceneID = f.SceneID
 		if sceneID != 0 {
 			f.SceneID = 0
-			f.Save()
+			f.Save(ctx)
 		}
 
 	}
 
 	var scene models.Scene
 	if sceneID != 0 {
-		err = scene.GetIfExistByPK(sceneID)
+		err = scene.GetIfExistByPK(ctx, sceneID)
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Failed to load scene", "error", err)
 			return
 		}
 
@@ -308,7 +313,7 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 		var pfTxt []string
 		err = json.Unmarshal([]byte(scene.FilenamesArr), &pfTxt)
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Failed to unmarshal filenames arr", "error", err)
 			return
 		}
 
@@ -325,33 +330,34 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 			scene.FilenamesArr = string(tmp)
 		}
 
-		models.AddAction(scene.SceneID, "unmatch", "filenames_arr", scene.FilenamesArr)
+		models.AddAction(ctx, scene.SceneID, "unmatch", "filenames_arr", scene.FilenamesArr)
 
 		// Finally, update scene available/accessible status
-		scene.UpdateStatus()
+		scene.UpdateStatus(ctx)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
 		return
 	}
-	scene := removeFileByFileId(uint(fileId))
+	scene := removeFileByFileId(ctx, uint(fileId))
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
-func removeFileByFileId(fileId uint) models.Scene {
+func removeFileByFileId(ctx context.Context, fileId uint) models.Scene {
 
 	var scene models.Scene
 	var file models.File
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	err := db.Preload("Volume").Where(&models.File{ID: fileId}).First(&file).Error
 	if err == nil {
 
-		log.Infof("Deleting file %s", filepath.Join(file.Path, file.Filename))
+		slog.InfoContext(ctx, "Deleting file", "path", filepath.Join(file.Path, file.Filename))
 		deleted := false
 		switch file.Volume.Type {
 		case "local":
@@ -359,31 +365,31 @@ func removeFileByFileId(fileId uint) models.Scene {
 			if err == nil || errors.Is(err, fs.ErrNotExist) {
 				deleted = true
 			} else {
-				log.Errorf("error deleting file: %v", err)
+				slog.ErrorContext(ctx, "error deleting file", "error", err)
 			}
 		case "putio":
 			id, err := strconv.ParseInt(file.Path, 10, 64)
 			if err != nil {
 				return scene
 			}
-			client := file.Volume.GetPutIOClient()
-			err = client.Files.Delete(context.Background(), id)
+			client := file.Volume.GetPutIOClient(ctx)
+			err = client.Files.Delete(ctx, id)
 			if err == nil {
 				deleted = true
 			} else {
-				log.Errorf("error deleting file %v", err)
+				slog.ErrorContext(ctx, "error deleting file", "error", err)
 			}
 		}
 
 		if deleted {
 			db.Delete(&file)
 			if file.SceneID != 0 {
-				scene.GetIfExistByPK(file.SceneID)
-				scene.UpdateStatus()
+				scene.GetIfExistByPK(ctx, file.SceneID)
+				scene.UpdateStatus(ctx)
 			}
 		}
 	} else {
-		log.Errorf("error deleting file %v", err)
+		slog.ErrorContext(ctx, "error deleting file", "error", err)
 	}
 	return scene
 }

@@ -1,7 +1,8 @@
 package dms
 
 import (
-	"log"
+	"context"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -11,10 +12,10 @@ import (
 
 func init() {
 	if err := mime.AddExtensionType(".rmvb", "application/vnd.rn-realmedia-vbr"); err != nil {
-		log.Printf("Could not register application/vnd.rn-realmedia-vbr MIME type: %s", err)
+		slog.Warn("could not register MIME type", "mimetype", "application/vnd.rn-realmedia-vbr", "error", err)
 	}
 	if err := mime.AddExtensionType(".ogv", "video/ogg"); err != nil {
-		log.Printf("Could not register video/ogg MIME type: %s", err)
+		slog.Warn("could not register MIME type", "mimetype", "video/ogg", "error", err)
 	}
 }
 
@@ -52,10 +53,10 @@ func (mt mimeType) String() string {
 }
 
 // MimeTypeByPath determines the MIME-type of file at the given path
-func MimeTypeByPath(filePath string) (ret mimeType, err error) {
-	ret = mimeTypeByBaseName(path.Base(filePath))
+func MimeTypeByPath(ctx context.Context, filePath string) (ret mimeType, err error) {
+	ret = mimeTypeByBaseName(ctx, path.Base(filePath))
 	if ret == "" {
-		ret, err = mimeTypeByContent(filePath)
+		ret, err = mimeTypeByContent(ctx, filePath)
 	}
 	if ret == "video/x-msvideo" {
 		ret = "video/avi"
@@ -66,7 +67,7 @@ func MimeTypeByPath(filePath string) (ret mimeType, err error) {
 }
 
 // Guess MIME-type from the extension, ignoring ".part".
-func mimeTypeByBaseName(name string) mimeType {
+func mimeTypeByBaseName(ctx context.Context, name string) mimeType {
 	name = strings.TrimSuffix(name, ".part")
 	ext := path.Ext(name)
 	if ext != "" {
@@ -76,7 +77,7 @@ func mimeTypeByBaseName(name string) mimeType {
 }
 
 // Guess the MIME-type by analysing the first 512 bytes of the file.
-func mimeTypeByContent(path string) (ret mimeType, err error) {
+func mimeTypeByContent(ctx context.Context, path string) (ret mimeType, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return

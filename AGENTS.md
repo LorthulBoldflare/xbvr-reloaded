@@ -60,6 +60,11 @@ Cinematic, dark-first, art-first. Purple accent, green = ok/positive, red = dang
 
 ## Server conventions (for changes touching Go)
 
+### Context & logging convention
+
+- **Context**: all new functions must take `ctx context.Context` as their first parameter (immediately after the receiver for methods) and pass it through at every call site. Functions whose signature is fixed by an incoming request (net/http, go-restful, MCP, colly callbacks) keep that signature and extract the context as the first thing they do (`req.Request.Context()` / `r.Context()`). Cron jobs and goroutine bodies take ctx as their first parameter, supplied by the caller's closure or `go` statement. Do not store contexts in structs.
+- **Logging**: all logging uses `log/slog` and the context-aware variants (`slog.InfoContext`, `slog.WarnContext`, `slog.ErrorContext`, `slog.DebugContext`) with the actual operation context — never `context.Background()`/`context.TODO()` at a call site that could receive a real ctx. Use the global default logger (`slog.SetDefault` is configured centrally in `common.InitLogging`); do not create or pass logger instances through functions. Pass structured key-value attributes instead of formatting values into the message string (e.g. `slog.InfoContext(ctx, "Scanning volume", "path", p)`).
+
 - New API surface goes through the existing resources in `pkg/api/`; adding an endpoint requires justification (both UIs share it).
 - `GET /api/deovr/{scene-id}.json` serves the per-scene DeoVR single-video deeplink JSON (`DeoVRDeeplinkResource`, payload shared with `/deovr/{scene-id}` via `buildDeoScenePayload`). Auth: per-scene `?token=` (`config.DeoVRDeeplinkToken(sceneID)`, HMAC keyed by the player password hash) is accepted by `apiAuthFilter` on `/api/deovr/` paths only. Media URLs in the payload are based on `server.publicUrl` (Settings → Advanced) when set, else the request host; `XBVR_PUBLIC_URL` overrides and persists at startup.
 - `/web/` serving is `web/fs.go` (embed + index.html fallback); auth is the shared `authHandle`/`apiAuthFilter` — no UI-specific auth code.

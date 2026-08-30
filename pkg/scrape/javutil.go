@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,7 +14,7 @@ import (
 /* Returns en empty string if this tag is to be skipped, or the
  * mapped tag if it should be included.
  */
-func ProcessJavrTag(tag string) string {
+func ProcessJavrTag(ctx context.Context, tag string) string {
 	taglower := strings.TrimSpace(strings.ToLower(tag))
 
 	// Skipping some very generic and useless tags
@@ -64,7 +66,7 @@ func ProcessJavrTag(tag string) string {
 	return taglower
 }
 
-func determineContentId(sc *models.ScrapedScene) string {
+func determineContentId(ctx context.Context, sc *models.ScrapedScene) string {
 	contentId := ""
 	contentIdRegex := regexp.MustCompile("//pics.dmm.co.jp/digital/video/([^/]+)/")
 
@@ -74,7 +76,7 @@ func determineContentId(sc *models.ScrapedScene) string {
 		match := contentIdRegex.FindStringSubmatch(href)
 		if len(match) > 1 {
 			contentId = match[1]
-			log.Println("Found content ID from cover image: " + contentId)
+			slog.InfoContext(ctx, "Found content ID from cover image", "contentId", contentId)
 			break
 		}
 	}
@@ -86,7 +88,7 @@ func determineContentId(sc *models.ScrapedScene) string {
 			match := contentIdRegex.FindStringSubmatch(href)
 			if len(match) > 1 {
 				contentId = match[1]
-				log.Println("Found content ID from gallery image: " + contentId)
+				slog.InfoContext(ctx, "Found content ID from gallery image", "contentId", contentId)
 				break
 			}
 		}
@@ -109,21 +111,21 @@ func determineContentId(sc *models.ScrapedScene) string {
 				site = "1" + site
 			}
 			contentId = fmt.Sprintf("%s%05d", site, i)
-			log.Println("Fallback content ID from dvd ID: " + contentId)
+			slog.InfoContext(ctx, "Fallback content ID from dvd ID", "contentId", contentId)
 		}
 	}
 
 	return contentId
 }
 
-func PostProcessJavScene(sc *models.ScrapedScene, contentId string) {
+func PostProcessJavScene(ctx context.Context, sc *models.ScrapedScene, contentId string) {
 	if sc.SceneID == "" {
-		log.Println("Scene not found.")
+		slog.InfoContext(ctx, "Scene not found.")
 		return
 	}
 
 	if len(contentId) == 0 {
-		contentId = determineContentId(sc)
+		contentId = determineContentId(ctx, sc)
 	}
 
 	// Set Homepage URL
@@ -158,7 +160,7 @@ func PostProcessJavScene(sc *models.ScrapedScene, contentId string) {
 		match := r.FindStringSubmatch(contentId)
 		if len(match) > 1 {
 			// Found a 3DSVR scene that is being wrongly categorized as DSVR
-			log.Println("Applying DSVR->3DSVR workaround")
+			slog.InfoContext(ctx, "Applying DSVR->3DSVR workaround")
 			sid := match[1]
 			sc.Site = "3DSVR"
 			sc.SceneID = "3DSVR-" + sid

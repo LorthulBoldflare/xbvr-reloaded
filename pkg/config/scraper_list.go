@@ -1,8 +1,10 @@
 package config
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +50,7 @@ type ScraperConfig struct {
 
 var loadLock sync.Mutex
 
-func (o *ScraperList) Load() error {
+func (o *ScraperList) Load(ctx context.Context) error {
 	loadLock.Lock()
 	defer loadLock.Unlock()
 
@@ -73,26 +75,26 @@ func (o *ScraperList) Load() error {
 	o.XbvrScrapers = officalScrapers.XbvrScrapers
 	o.Warnings = officalScrapers.Warnings
 
-	SetSiteId(&o.XbvrScrapers.PovrScrapers, "")
-	SetSiteId(&o.XbvrScrapers.SlrScrapers, "")
-	SetSiteId(&o.XbvrScrapers.StashDbScrapers, "")
-	SetSiteId(&o.XbvrScrapers.VrphubScrapers, "")
-	SetSiteId(&o.XbvrScrapers.VrpornScrapers, "")
-	SetSiteId(&o.XbvrScrapers.RealVRScrapers, "")
-	SetSiteId(&o.CustomScrapers.PovrScrapers, "povr")
-	SetSiteId(&o.CustomScrapers.SlrScrapers, "slr")
-	SetSiteId(&o.CustomScrapers.StashDbScrapers, "stashdb")
-	SetSiteId(&o.CustomScrapers.VrphubScrapers, "vrphub")
-	SetSiteId(&o.CustomScrapers.VrpornScrapers, "vrporn")
-	SetSiteId(&o.CustomScrapers.RealVRScrapers, "realvr")
+	SetSiteId(ctx, &o.XbvrScrapers.PovrScrapers, "")
+	SetSiteId(ctx, &o.XbvrScrapers.SlrScrapers, "")
+	SetSiteId(ctx, &o.XbvrScrapers.StashDbScrapers, "")
+	SetSiteId(ctx, &o.XbvrScrapers.VrphubScrapers, "")
+	SetSiteId(ctx, &o.XbvrScrapers.VrpornScrapers, "")
+	SetSiteId(ctx, &o.XbvrScrapers.RealVRScrapers, "")
+	SetSiteId(ctx, &o.CustomScrapers.PovrScrapers, "povr")
+	SetSiteId(ctx, &o.CustomScrapers.SlrScrapers, "slr")
+	SetSiteId(ctx, &o.CustomScrapers.StashDbScrapers, "stashdb")
+	SetSiteId(ctx, &o.CustomScrapers.VrphubScrapers, "vrphub")
+	SetSiteId(ctx, &o.CustomScrapers.VrpornScrapers, "vrporn")
+	SetSiteId(ctx, &o.CustomScrapers.RealVRScrapers, "realvr")
 
 	// remove custom sites that are now offical for the same aggregation site
-	o.CustomScrapers.PovrScrapers = RemoveCustomListNowOffical(o.CustomScrapers.PovrScrapers, o.XbvrScrapers.PovrScrapers)
-	o.CustomScrapers.SlrScrapers = RemoveCustomListNowOffical(o.CustomScrapers.SlrScrapers, o.XbvrScrapers.SlrScrapers)
-	o.CustomScrapers.StashDbScrapers = RemoveCustomListNowOffical(o.CustomScrapers.StashDbScrapers, o.XbvrScrapers.StashDbScrapers)
-	o.CustomScrapers.VrphubScrapers = RemoveCustomListNowOffical(o.CustomScrapers.VrphubScrapers, o.XbvrScrapers.VrphubScrapers)
-	o.CustomScrapers.VrpornScrapers = RemoveCustomListNowOffical(o.CustomScrapers.VrpornScrapers, o.XbvrScrapers.VrpornScrapers)
-	o.CustomScrapers.RealVRScrapers = RemoveCustomListNowOffical(o.CustomScrapers.RealVRScrapers, o.XbvrScrapers.RealVRScrapers)
+	o.CustomScrapers.PovrScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.PovrScrapers, o.XbvrScrapers.PovrScrapers)
+	o.CustomScrapers.SlrScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.SlrScrapers, o.XbvrScrapers.SlrScrapers)
+	o.CustomScrapers.StashDbScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.StashDbScrapers, o.XbvrScrapers.StashDbScrapers)
+	o.CustomScrapers.VrphubScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.VrphubScrapers, o.XbvrScrapers.VrphubScrapers)
+	o.CustomScrapers.VrpornScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.VrpornScrapers, o.XbvrScrapers.VrpornScrapers)
+	o.CustomScrapers.RealVRScrapers = RemoveCustomListNowOffical(ctx, o.CustomScrapers.RealVRScrapers, o.XbvrScrapers.RealVRScrapers)
 
 	list, err := json.MarshalIndent(o, "", "  ")
 	if err == nil {
@@ -102,22 +104,22 @@ func (o *ScraperList) Load() error {
 	return nil
 }
 
-func RemoveCustomListNowOffical(customSiteList []ScraperConfig, officalSiteList []ScraperConfig) []ScraperConfig {
+func RemoveCustomListNowOffical(ctx context.Context, customSiteList []ScraperConfig, officalSiteList []ScraperConfig) []ScraperConfig {
 	newList := []ScraperConfig{}
 	for _, customSite := range customSiteList {
-		if !CheckMatchingSite(customSite, officalSiteList) {
+		if !CheckMatchingSite(ctx, customSite, officalSiteList) {
 			newList = append(newList, customSite)
 		} else {
-			db, _ := models.GetDB()
+			db, _ := models.GetDB(ctx)
 			db.Model(&models.Scene{}).Where("scraper_id = ?", customSite.ID).Update("needs_update", true)
 			db.Delete(&models.Site{ID: customSite.ID})
-			common.Log.Infof("Studio %s is now an offical Studio and has been shifted from your custom list.  Enable the offical scraper and run it to update existing scenes", customSite.Name)
+			slog.InfoContext(ctx, "Studio is now an offical Studio and has been shifted from your custom list.  Enable the offical scraper and run it to update existing scenes", "studio", customSite.Name)
 		}
 	}
 	return newList
 }
 
-func CheckMatchingSite(findSite ScraperConfig, searchList []ScraperConfig) bool {
+func CheckMatchingSite(ctx context.Context, findSite ScraperConfig, searchList []ScraperConfig) bool {
 	for _, customSite := range searchList {
 		s1 := strings.ToLower(customSite.URL)
 		s2 := strings.ToLower(findSite.URL)
@@ -133,7 +135,7 @@ func CheckMatchingSite(findSite ScraperConfig, searchList []ScraperConfig) bool 
 	}
 	return false
 }
-func GetMatchingSite(findSite ScraperConfig, searchList []ScraperConfig) ScraperConfig {
+func GetMatchingSite(ctx context.Context, findSite ScraperConfig, searchList []ScraperConfig) ScraperConfig {
 	for _, site := range searchList {
 		if findSite.URL == site.URL {
 			return site
@@ -141,7 +143,7 @@ func GetMatchingSite(findSite ScraperConfig, searchList []ScraperConfig) Scraper
 	}
 	return ScraperConfig{}
 }
-func CheckMatchingSiteID(findSite ScraperConfig, searchList []ScraperConfig) bool {
+func CheckMatchingSiteID(ctx context.Context, findSite ScraperConfig, searchList []ScraperConfig) bool {
 	for _, customSite := range searchList {
 		if findSite.ID == customSite.ID {
 			return true
@@ -150,7 +152,7 @@ func CheckMatchingSiteID(findSite ScraperConfig, searchList []ScraperConfig) boo
 	return false
 }
 
-func SetSiteId(configList *[]ScraperConfig, customId string) {
+func SetSiteId(ctx context.Context, configList *[]ScraperConfig, customId string) {
 	for idx, siteconfig := range *configList {
 		if siteconfig.FileID == "" || customId != "" {
 			temp := strings.TrimRight(siteconfig.URL, "/")
@@ -170,15 +172,15 @@ func SetSiteId(configList *[]ScraperConfig, customId string) {
 
 }
 
-func MigrateFromOfficalToCustom(id string, url string, name string, company string, avatarUrl string, customId string, suffix string) error {
+func MigrateFromOfficalToCustom(ctx context.Context, id string, url string, name string, company string, avatarUrl string, customId string, suffix string) error {
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
 	db.Where("scraper_id = ?", id).Find(&scenes)
 
 	if len(scenes) != 0 {
-		common.Log.Infoln(name + ` Scenes found migration needed`)
+		slog.InfoContext(ctx, name+" Scenes found migration needed")
 
 		// Update scene data to reflect change
 		db.Model(&models.Scene{}).Where("scraper_id = ?", id).Update("needs_update", true)
@@ -188,7 +190,7 @@ func MigrateFromOfficalToCustom(id string, url string, name string, company stri
 		newId := strings.ToLower(tmp[strings.LastIndex(tmp, "/")+1:]) + `-` + customId
 
 		var scraperConfig ScraperList
-		scraperConfig.Load()
+		scraperConfig.Load(ctx)
 
 		// Data taken from offical scraper list
 		scraper := ScraperConfig{URL: url, Name: name, Company: company, AvatarUrl: avatarUrl}
@@ -210,19 +212,19 @@ func MigrateFromOfficalToCustom(id string, url string, name string, company stri
 		// Append our scraper to the the Custom Scraper list unless its new id already exists
 		switch customId {
 		case "slr":
-			if CheckMatchingSite(scraper, scraperConfig.CustomScrapers.SlrScrapers) == false {
+			if CheckMatchingSite(ctx, scraper, scraperConfig.CustomScrapers.SlrScrapers) == false {
 				scraperConfig.CustomScrapers.SlrScrapers = append(scraperConfig.CustomScrapers.SlrScrapers, scraper)
 			}
 		case "povr":
-			if CheckMatchingSite(scraper, scraperConfig.CustomScrapers.PovrScrapers) == false {
+			if CheckMatchingSite(ctx, scraper, scraperConfig.CustomScrapers.PovrScrapers) == false {
 				scraperConfig.CustomScrapers.PovrScrapers = append(scraperConfig.CustomScrapers.PovrScrapers, scraper)
 			}
 		case "vrporn":
-			if CheckMatchingSite(scraper, scraperConfig.CustomScrapers.VrpornScrapers) == false {
+			if CheckMatchingSite(ctx, scraper, scraperConfig.CustomScrapers.VrpornScrapers) == false {
 				scraperConfig.CustomScrapers.VrpornScrapers = append(scraperConfig.CustomScrapers.VrpornScrapers, scraper)
 			}
 		case "vrphub":
-			if CheckMatchingSite(scraper, scraperConfig.CustomScrapers.VrphubScrapers) == false {
+			if CheckMatchingSite(ctx, scraper, scraperConfig.CustomScrapers.VrphubScrapers) == false {
 				scraperConfig.CustomScrapers.VrphubScrapers = append(scraperConfig.CustomScrapers.VrphubScrapers, scraper)
 			}
 		}
@@ -232,11 +234,11 @@ func MigrateFromOfficalToCustom(id string, url string, name string, company stri
 		list, _ := json.MarshalIndent(scraperConfig, "", "  ")
 		os.WriteFile(fName, list, 0644)
 
-		common.Log.Infoln(name + ` migration complete. Please restart XBVR and run ` + name + ` scraper to complete migration`)
+		slog.InfoContext(ctx, name+" migration complete. Please restart XBVR and run "+name+" scraper to complete migration")
 
 	} else {
 
-		common.Log.Infoln(`No ` + name + ` Scenes found no migration needed. Removing DB entry`)
+		slog.InfoContext(ctx, "No "+name+" Scenes found no migration needed. Removing DB entry")
 
 	}
 

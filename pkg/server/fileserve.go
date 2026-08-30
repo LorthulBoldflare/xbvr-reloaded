@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 // The cleaned absolute path must stay inside baseDir, otherwise the request
 // is rejected — this blocks path traversal attempts (e.g. /download/../../etc/passwd).
 // If attachment is true, a Content-Disposition header forces a browser download.
-func serveFileFromDir(w http.ResponseWriter, r *http.Request, baseDir string, attachment bool) {
+func serveFileFromDir(ctx context.Context, w http.ResponseWriter, r *http.Request, baseDir string, attachment bool) {
 	path := filepath.Join(baseDir, r.URL.Path)
 
 	baseAbs, err := filepath.Abs(baseDir)

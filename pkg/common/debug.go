@@ -1,15 +1,16 @@
 package common
 
 import (
+	"context"
 	"runtime"
 )
 
-func GetCallerFunctionName() string {
+func GetCallerFunctionName(ctx context.Context) string {
 	// Skip GetCallerFunctionName and the function to get the caller of
-	return getFrame(2).Function
+	return getFrame(ctx, 2).Function
 }
 
-func getFrame(skipFrames int) runtime.Frame {
+func getFrame(ctx context.Context, skipFrames int) runtime.Frame {
 	// We need the frame at index skipFrames+2, since we never want runtime.Callers and getFrame
 	targetFrameIndex := skipFrames + 2
 

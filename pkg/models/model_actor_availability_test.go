@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"sort"
 	"testing"
 
@@ -13,17 +14,17 @@ import (
 func TestOrderActorsByIDs(t *testing.T) {
 	actors := []Actor{{ID: 3, Name: "c"}, {ID: 1, Name: "a"}, {ID: 2, Name: "b"}}
 
-	got := orderActorsByIDs(actors, []uint{2, 3, 1})
+	got := orderActorsByIDs(context.Background(), actors, []uint{2, 3, 1})
 	if len(got) != 3 || got[0].ID != 2 || got[1].ID != 3 || got[2].ID != 1 {
 		t.Fatalf("got order %v, want [2 3 1]", got)
 	}
 
-	got = orderActorsByIDs(actors, []uint{3, 99})
+	got = orderActorsByIDs(context.Background(), actors, []uint{3, 99})
 	if len(got) != 1 || got[0].ID != 3 {
 		t.Fatalf("got %v, want just actor 3 (id 99 vanished)", got)
 	}
 
-	if got := orderActorsByIDs(actors, nil); len(got) != 0 {
+	if got := orderActorsByIDs(context.Background(), actors, nil); len(got) != 0 {
 		t.Fatalf("got %v, want empty", got)
 	}
 }
@@ -102,7 +103,7 @@ func TestQueryActorsAvailability(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := RequestActorList{IsAvailable: tt.isAvailable, IsAccessible: tt.isAccessible}
-			_, tx := queryActors(db, r)
+			_, tx := queryActors(context.Background(), db, r)
 
 			var got []uint
 			if err := tx.Pluck("actors.id", &got).Error; err != nil {
@@ -171,10 +172,10 @@ func TestQueryActorsAvailabilityCounts(t *testing.T) {
 
 	// Even with an availability filter active, counts reflect all options.
 	r := RequestActorList{IsAvailable: optional.NewBool(true), IsAccessible: optional.NewBool(true)}
-	preCountTx, _ := queryActors(db, r)
+	preCountTx, _ := queryActors(context.Background(), db, r)
 
 	var out ResponseActorList
-	countActorAvailability(preCountTx, &out)
+	countActorAvailability(context.Background(), preCountTx, &out)
 
 	if out.CountAny != 6 {
 		t.Errorf("CountAny = %d, want 6", out.CountAny)
@@ -233,7 +234,7 @@ func TestCountActorTagsExcludesHiddenScenes(t *testing.T) {
 		}
 	}
 
-	countActorTags(db)
+	countActorTags(context.Background(), db)
 
 	var got []Actor
 	if err := db.Order("id").Find(&got).Error; err != nil {

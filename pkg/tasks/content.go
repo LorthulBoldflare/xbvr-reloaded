@@ -1,10 +1,12 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +20,6 @@ import (
 	"github.com/jinzhu/gorm"
 	jsoniter "github.com/json-iterator/go"
 	"github.com/markphelps/optional"
-	"github.com/sirupsen/logrus"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/externalreference"
@@ -115,7 +116,7 @@ var bundleJSON = jsoniter.Config{
 // the decode logic in RestoreBundle so callers (e.g. the restore API
 // handler) can reject malformed bundles synchronously instead of starting
 // a partial restore.
-func ValidateBundle(uploadData string) error {
+func ValidateBundle(ctx context.Context, uploadData string) error {
 	if strings.Contains(uploadData, "\"bundleVersion\":\"1\"") {
 		var bundleData ContentBundle
 		if err := json.Unmarshal([]byte(uploadData), &bundleData); err != nil {
@@ -137,18 +138,18 @@ func ValidateBundle(uploadData string) error {
 	return nil
 }
 
-func CleanTags() {
-	RenameTags()
-	CountTags()
+func CleanTags(ctx context.Context) {
+	RenameTags(ctx)
+	CountTags(ctx)
 }
 
 // sitesWithPendingUpdates returns the set of scraper IDs that have at least
 // one scene flagged for re-scrape (needs_update).
-func sitesWithPendingUpdates(db *gorm.DB) map[string]bool {
+func sitesWithPendingUpdates(ctx context.Context, db *gorm.DB) map[string]bool {
 	pending := map[string]bool{}
 	var ids []string
 	if err := db.Model(&models.Scene{}).Where("needs_update = ?", true).Pluck("DISTINCT scraper_id", &ids).Error; err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to load sites", "error", err)
 		return pending
 	}
 	for _, id := range ids {
@@ -157,13 +158,13 @@ func sitesWithPendingUpdates(db *gorm.DB) map[string]bool {
 	return pending
 }
 
-func runScrapers(knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) error {
-	defer scrape.DeleteScrapeCache()
+func runScrapers(ctx context.Context, knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) error {
+	defer scrape.DeleteScrapeCache(ctx)
 
-	scrapers := models.GetScrapers()
+	scrapers := models.GetScrapers(ctx)
 
 	var sites []models.Site
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	if toScrape == "_all" {
 		commonDb.Find(&sites)
 	} else if toScrape == "_enabled" {
@@ -175,7 +176,7 @@ func runScrapers(knownScenes []string, toScrape string, updateSite bool, collect
 	// Scenes flagged for re-scrape (needs_update) may not appear on the first
 	// page of a site's listing, so limit scraping must not apply to sites with
 	// pending updates or those scenes would silently never be re-scraped.
-	pendingUpdateSites := sitesWithPendingUpdates(commonDb)
+	pendingUpdateSites := sitesWithPendingUpdates(ctx, commonDb)
 
 	var wg models.ScrapeWG
 
@@ -190,18 +191,18 @@ func runScrapers(knownScenes []string, toScrape string, updateSite bool, collect
 					limitScraping := site.LimitScraping
 					if limitScraping && pendingUpdateSites[site.ID] {
 						limitScraping = false
-						log.Infof("Limit scraping temporarily disabled for %s: scene(s) flagged for re-scrape", site.ID)
+						slog.InfoContext(ctx, "Limit scraping temporarily disabled: scene(s) flagged for re-scrape", "site", site.ID)
 					}
 					wg.Add(1)
 					go func(scraper models.Scraper, limitScraping bool) {
-						scraper.Scrape(&wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+						scraper.Scrape(ctx, &wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
 						var site models.Site
-						err := site.GetIfExist(scraper.ID)
+						err := site.GetIfExist(ctx, scraper.ID)
 						if err != nil {
-							log.Error(err)
+							slog.ErrorContext(ctx, "Failed to save site", "error", err)
 							return
 						}
-						site.Save()
+						site.Save(ctx)
 					}(scraper, limitScraping)
 
 					if wg.Count() >= concurrent_scrapers { // processing batches of 35 sites
@@ -216,7 +217,7 @@ func runScrapers(knownScenes []string, toScrape string, updateSite bool, collect
 			for _, scraper := range scrapers {
 				if toScrape == scraper.ID {
 					wg.Add(1)
-					go scraper.Scrape(&wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, false)
+					go scraper.Scrape(ctx, &wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, false)
 				}
 			}
 		} else {
@@ -228,29 +229,29 @@ func runScrapers(knownScenes []string, toScrape string, updateSite bool, collect
 	return nil
 }
 
-func sceneSliceAppender(collectedScenes *[]models.ScrapedScene, scenes <-chan models.ScrapedScene) {
+func sceneSliceAppender(ctx context.Context, collectedScenes *[]models.ScrapedScene, scenes <-chan models.ScrapedScene) {
 	for scene := range scenes {
 		*collectedScenes = append(*collectedScenes, scene)
 	}
 }
 
-func sceneDBWriter(wg *sync.WaitGroup, i *uint64, scenes <-chan models.ScrapedScene, processedScenes *[]models.ScrapedScene, lock *sync.Mutex) {
+func sceneDBWriter(ctx context.Context, wg *sync.WaitGroup, i *uint64, scenes <-chan models.ScrapedScene, processedScenes *[]models.ScrapedScene, lock *sync.Mutex) {
 	defer wg.Done()
 
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	for scene := range scenes {
 		if os.Getenv("DEBUG") != "" {
-			log.Printf("Saving %v", scene.SceneID)
+			slog.InfoContext(ctx, "Saving scene", "scene_id", scene.SceneID)
 		}
 		if scene.OnlyUpdateScriptData {
 			if config.Config.Funscripts.ScrapeFunscripts {
-				models.SceneUpdateScriptData(commonDb, scene)
+				models.SceneUpdateScriptData(ctx, commonDb, scene)
 			}
 		} else {
 			if scene.MasterSiteId == "" {
-				models.SceneCreateUpdateFromExternal(commonDb, scene)
+				models.SceneCreateUpdateFromExternal(ctx, commonDb, scene)
 			} else {
-				AddAlternateSceneSource(commonDb, scene)
+				AddAlternateSceneSource(ctx, commonDb, scene)
 			}
 		}
 		if scene.MasterSiteId == "" {
@@ -261,16 +262,16 @@ func sceneDBWriter(wg *sync.WaitGroup, i *uint64, scenes <-chan models.ScrapedSc
 			atomic.AddUint64(i, 1)
 		}
 		if os.Getenv("DEBUG") != "" {
-			log.Printf("Saved %v", scene.SceneID)
+			slog.InfoContext(ctx, "Saved scene", "scene_id", scene.SceneID)
 		}
 	}
 }
 
-func ReapplyEdits() {
-	tlog := log.WithField("task", "scrape")
+func ReapplyEdits(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
 
 	var actions []models.Action
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var count int64
 	db.Model(&models.Scene{}).Where("edits_applied = ?", true).Count(&count)
@@ -289,12 +290,12 @@ func ReapplyEdits() {
 
 	for _, a := range actions {
 		if actionCnt%100 == 0 {
-			tlog.Infof("Processing %v of %v edits", actionCnt+1, len(actions))
+			tlog.InfoContext(ctx, "Processing edits", "current", actionCnt+1, "total", len(actions))
 		}
 		actionCnt += 1
 
 		var scene models.Scene
-		err := scene.GetIfExist(a.SceneID)
+		err := scene.GetIfExist(ctx, a.SceneID)
 		if err != nil {
 			// scene has been deleted, nothing to apply
 			continue
@@ -307,7 +308,7 @@ func ReapplyEdits() {
 			name := a.NewValue[1:]
 			// Reapply Tag edits
 			if a.ChangedColumn == "tags" {
-				tagClean := models.ConvertTag(name)
+				tagClean := models.ConvertTag(ctx, name)
 				if tagClean != "" {
 					var tag models.Tag
 					db.Where(&models.Tag{Name: tagClean}).FirstOrCreate(&tag)
@@ -350,27 +351,27 @@ func ReapplyEdits() {
 	db.Model(&models.Scene{}).UpdateColumn("edits_applied", true)
 }
 
-func ScrapeSingleScene(toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) models.Scene {
+func ScrapeSingleScene(ctx context.Context, toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) models.Scene {
 	var newScene models.Scene
 
-	Scrape(toScrape, singleSceneURL, singeScrapeAdditionalInfo)
-	if err := newScene.GetIfExistByURL(singleSceneURL); err == nil && newScene.ID != 0 {
+	Scrape(ctx, toScrape, singleSceneURL, singeScrapeAdditionalInfo)
+	if err := newScene.GetIfExistByURL(ctx, singleSceneURL); err == nil && newScene.ID != 0 {
 		return newScene
 	}
 	return models.Scene{}
 }
-func Scrape(toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) {
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) {
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
-		tlog := log.WithField("task", "scrape")
-		tlog.Infof("Scraping started at %s", t0.Format("Mon Jan _2 15:04:05 2006"))
+		tlog := slog.With("task", "scrape")
+		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
 		// Get all known scenes
 		var scenes []models.Scene
 		var extrefs []models.ExternalReference
-		commonDb, _ := models.GetCommonDB()
+		commonDb, _ := models.GetCommonDB(ctx)
 		commonDb.Find(&scenes)
 		commonDb.Where("external_source like 'alternate scene %'").Find(&extrefs)
 
@@ -392,11 +393,11 @@ func Scrape(toScrape string, singleSceneURL string, singeScrapeAdditionalInfo st
 
 		var wg sync.WaitGroup
 		wg.Add(1)
-		go sceneDBWriter(&wg, &sceneCount, collectedScenes, &processedScenes, &processedScenesLock)
+		go sceneDBWriter(ctx, &wg, &sceneCount, collectedScenes, &processedScenes, &processedScenesLock)
 
 		// Start scraping
-		if e := runScrapers(knownScenes, toScrape, true, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo); e != nil {
-			tlog.Info(e)
+		if e := runScrapers(ctx, knownScenes, toScrape, true, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo); e != nil {
+			tlog.ErrorContext(ctx, "Scraping failed", "error", e)
 		} else {
 			// Notify DB Writer threads that there are no more scenes
 			close(collectedScenes)
@@ -405,97 +406,97 @@ func Scrape(toScrape string, singleSceneURL string, singeScrapeAdditionalInfo st
 			wg.Wait()
 
 			// Send a signal to clean up the progress bars just in case
-			log.WithField("task", "scraperProgress").Info("DONE")
+			slog.InfoContext(ctx, "DONE", "task", "scraperProgress")
 
 			var dummyAka models.Aka
-			dummyAka.UpdateAkaSceneCastRecords()
+			dummyAka.UpdateAkaSceneCastRecords(ctx)
 
 			var dummyTagGroup models.TagGroup
-			dummyTagGroup.UpdateSceneTagRecords()
+			dummyTagGroup.UpdateSceneTagRecords(ctx)
 
 			if config.Config.Advanced.ScrapeActorAfterScene {
-				go ScrapeActors()
+				go ScrapeActors(ctx)
 			}
 
-			tlog.Infof("Updating tag counts")
-			CountTags()
-			dummyAka.RefreshAkaActorNames()
+			tlog.InfoContext(ctx, "Updating tag counts")
+			CountTags(ctx)
+			dummyAka.RefreshAkaActorNames(ctx)
 
-			tlog.Infof("Reapplying edits")
-			ReapplyEdits()
+			tlog.InfoContext(ctx, "Reapplying edits")
+			ReapplyEdits(ctx)
 
-			IndexScrapedScenes(&processedScenes)
+			IndexScrapedScenes(ctx, &processedScenes)
 			if config.Config.Advanced.LinkScenesAfterSceneScraping {
-				MatchAlternateSources()
+				MatchAlternateSources(ctx)
 			}
 
-			tlog.Infof("Scraped %v new scenes in %s",
-				sceneCount,
-				time.Since(t0).Round(time.Second))
+			tlog.InfoContext(ctx, "Scraped new scenes",
+				"count", sceneCount,
+				"duration", time.Since(t0).Round(time.Second))
 
 		}
 	}
 }
 
-func ScrapeJAVR(queryString string, scraper string) {
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+func ScrapeJAVR(ctx context.Context, queryString string, scraper string) {
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
-		tlog := log.WithField("task", "scrape")
-		tlog.Infof("Scraping started at %s", t0.Format("Mon Jan _2 15:04:05 2006"))
+		tlog := slog.With("task", "scrape")
+		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
 		config.Config.ScraperSettings.Javr.JavrScraper = scraper
-		config.SaveConfig()
+		config.SaveConfig(ctx)
 
 		// Start scraping
 		var collectedScenes []models.ScrapedScene
 
 		if scraper == "javlibrary" {
-			tlog.Infof("Scraping JavLibrary")
-			scrape.ScrapeJavLibrary(&collectedScenes, queryString)
+			tlog.InfoContext(ctx, "Scraping JavLibrary")
+			scrape.ScrapeJavLibrary(ctx, &collectedScenes, queryString)
 		} else if scraper == "r18d" {
-			tlog.Infof("Scraping R18.dev")
-			scrape.ScrapeR18D(&collectedScenes, queryString)
+			tlog.InfoContext(ctx, "Scraping R18.dev")
+			scrape.ScrapeR18D(ctx, &collectedScenes, queryString)
 		} else if scraper == "javland" {
-			tlog.Infof("Scraping JavLand")
-			scrape.ScrapeJavLand(&collectedScenes, queryString)
+			tlog.InfoContext(ctx, "Scraping JavLand")
+			scrape.ScrapeJavLand(ctx, &collectedScenes, queryString)
 		} else {
-			tlog.Infof("Scraping JavDB")
-			scrape.ScrapeJavDB(&collectedScenes, queryString)
+			tlog.InfoContext(ctx, "Scraping JavDB")
+			scrape.ScrapeJavDB(ctx, &collectedScenes, queryString)
 		}
 
 		if len(collectedScenes) > 0 {
-			db, _ := models.GetDB()
+			db, _ := models.GetDB(ctx)
 			for i := range collectedScenes {
-				models.SceneCreateUpdateFromExternal(db, collectedScenes[i])
+				models.SceneCreateUpdateFromExternal(ctx, db, collectedScenes[i])
 			}
 
-			tlog.Infof("Updating tag counts")
-			CountTags()
-			IndexScrapedScenes(&collectedScenes)
+			tlog.InfoContext(ctx, "Updating tag counts")
+			CountTags(ctx)
+			IndexScrapedScenes(ctx, &collectedScenes)
 
-			tlog.Infof("Scraped %v new scenes in %s",
-				len(collectedScenes),
-				time.Since(t0).Round(time.Second))
+			tlog.InfoContext(ctx, "Scraped new scenes",
+				"count", len(collectedScenes),
+				"duration", time.Since(t0).Round(time.Second))
 		} else {
-			tlog.Infof("No new scenes scraped")
+			tlog.InfoContext(ctx, "No new scenes scraped")
 		}
 
 	}
 }
 
-func ScrapeTPDB(apiToken string, sceneUrl string) {
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+func ScrapeTPDB(ctx context.Context, apiToken string, sceneUrl string) {
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
-		tlog := log.WithField("task", "scrape")
-		tlog.Infof("Scraping started at %s", t0.Format("Mon Jan _2 15:04:05 2006"))
+		tlog := slog.With("task", "scrape")
+		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
 		// Get all known scenes
 		var scenes []models.Scene
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 		db.Find(&scenes)
 
 		var knownScenes []string
@@ -512,47 +513,47 @@ func ScrapeTPDB(apiToken string, sceneUrl string) {
 			apiToken = config.Config.Vendor.TPDB.ApiToken
 		}
 
-		tlog.Infof("Scraping TPDB")
-		err := scrape.ScrapeTPDB(knownScenes, &collectedScenes, apiToken, sceneUrl)
+		tlog.InfoContext(ctx, "Scraping TPDB")
+		err := scrape.ScrapeTPDB(ctx, knownScenes, &collectedScenes, apiToken, sceneUrl)
 
 		if err != nil {
-			tlog.Error(err)
+			tlog.ErrorContext(ctx, "Scraping TPDB failed", "error", err)
 		} else if len(collectedScenes) > 0 {
 			// At this point we know the API Token is correct, so we will save
 			// it to the config store (unless the redacted placeholder from the
 			// state endpoint was passed back)
 			if config.Config.Vendor.TPDB.ApiToken != apiToken && apiToken != config.RedactedSecret {
 				config.Config.Vendor.TPDB.ApiToken = apiToken
-				config.SaveConfig()
+				config.SaveConfig(ctx)
 			}
 
-			db, _ := models.GetDB()
+			db, _ := models.GetDB(ctx)
 			for i := range collectedScenes {
-				models.SceneCreateUpdateFromExternal(db, collectedScenes[i])
+				models.SceneCreateUpdateFromExternal(ctx, db, collectedScenes[i])
 			}
 
-			tlog.Infof("Updating tag counts")
-			CountTags()
-			SearchIndex()
+			tlog.InfoContext(ctx, "Updating tag counts")
+			CountTags(ctx)
+			SearchIndex(ctx)
 
-			tlog.Infof("Scraped %v new scenes in %s",
-				len(collectedScenes),
-				time.Since(t0).Round(time.Second))
+			tlog.InfoContext(ctx, "Scraped new scenes",
+				"count", len(collectedScenes),
+				"duration", time.Since(t0).Round(time.Second))
 		} else {
-			tlog.Infof("No new scenes scraped")
+			tlog.InfoContext(ctx, "No new scenes scraped")
 		}
 
 	}
 }
 
-func ExportBundle() {
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+func ExportBundle(ctx context.Context) {
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
 
-		tlog := log.WithField("task", "scrape")
-		tlog.Info("Exporting content bundle...")
+		tlog := slog.With("task", "scrape")
+		tlog.InfoContext(ctx, "Exporting content bundle...")
 
 		var knownScenes []string
 		collectedScenes := make(chan models.ScrapedScene, 100)
@@ -562,10 +563,10 @@ func ExportBundle() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sceneSliceAppender(&scrapedScenes, collectedScenes)
+			sceneSliceAppender(ctx, &scrapedScenes, collectedScenes)
 		}()
 
-		runScrapers(knownScenes, "_enabled", false, collectedScenes, "", "")
+		runScrapers(ctx, knownScenes, "_enabled", false, collectedScenes, "", "")
 
 		// Notify the appender that there are no more scenes, and wait for it
 		// to finish before reading scrapedScenes (previously the channel was
@@ -585,62 +586,62 @@ func ExportBundle() {
 			fName := filepath.Join(common.DownloadDir, fmt.Sprintf("content-bundle-v1-%v.json", time.Now().Unix()))
 			err = os.WriteFile(fName, content, 0644)
 			if err == nil {
-				tlog.Infof("Export completed in %v, file saved to %v", time.Since(t0), fName)
+				tlog.InfoContext(ctx, "Export completed", "duration", time.Since(t0), "file", fName)
 			}
 		}
 	}
 }
 
-func ImportBundle(uploadData string) {
+func ImportBundle(ctx context.Context, uploadData string) {
 
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 
-		tlog := log.WithField("task", "scrape")
+		tlog := slog.With("task", "scrape")
 
 		var bundleData ContentBundle
-		tlog.Infof("Restoring bundle ...")
+		tlog.InfoContext(ctx, "Restoring bundle ...")
 
 		err := json.Unmarshal([]byte(uploadData), &bundleData)
 
 		if err == nil {
 			if bundleData.BundleVersion != "1" {
-				tlog.Infof("Restore Failed! Bundle file is version %v, version 1 expected", bundleData.BundleVersion)
+				tlog.InfoContext(ctx, "Restore Failed! Bundle file is version", "bundle_version", bundleData.BundleVersion, "expected_version", "1")
 				return
 			}
 
-			ImportBundleV1(bundleData)
-			tlog.Infof("Import complete")
+			ImportBundleV1(ctx, bundleData)
+			tlog.InfoContext(ctx, "Import complete")
 		} else {
-			tlog.Errorf("Import failed: unable to decode bundle: %v", err)
+			tlog.ErrorContext(ctx, "Import failed: unable to decode bundle", "error", err)
 		}
 	}
 }
 
-func ImportBundleV1(bundleData ContentBundle) {
-	tlog := log.WithField("task", "scrape")
-	db, _ := models.GetDB()
+func ImportBundleV1(ctx context.Context, bundleData ContentBundle) {
+	tlog := slog.With("task", "scrape")
+	db, _ := models.GetDB(ctx)
 
 	for i := range bundleData.Scenes {
-		tlog.Infof("Importing %v of %v scenes", i+1, len(bundleData.Scenes))
-		models.SceneCreateUpdateFromExternal(db, bundleData.Scenes[i])
+		tlog.InfoContext(ctx, "Importing scenes", "current", i+1, "total", len(bundleData.Scenes))
+		models.SceneCreateUpdateFromExternal(ctx, db, bundleData.Scenes[i])
 	}
 
 }
 
-func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bool, inclFileLinks bool, inclCuepoints bool, inclHistory bool, inclPlaylists bool, InclActorAkas bool, inclTagGroups bool, inclVolumes bool, inclSites bool, inclActions bool, inclExtRefs bool, inclActors bool, inclActorActions bool, inclConfig bool, extRefSubset string, playlistId string, outputBundleFilename string, version string, bundlePassword string) string {
+func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bool, inclFileLinks bool, inclCuepoints bool, inclHistory bool, inclPlaylists bool, InclActorAkas bool, inclTagGroups bool, inclVolumes bool, inclSites bool, inclActions bool, inclExtRefs bool, inclActors bool, inclActorActions bool, inclConfig bool, extRefSubset string, playlistId string, outputBundleFilename string, version string, bundlePassword string) string {
 	var out BackupContentBundle
 	var content []byte
 	exportCnt := 0
 
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
 
-		tlog := log.WithField("task", "scrape")
-		tlog.Info("Backing up content bundle...")
+		tlog := slog.With("task", "scrape")
+		tlog.InfoContext(ctx, "Backing up content bundle...")
 
 		if outputBundleFilename == "" {
 			outputBundleFilename = "xbvr-content-bundle.json"
@@ -649,7 +650,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 			version = "2.1"
 		}
 
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		var scenes []models.Scene
 		backupSceneList := []models.Scene{}
@@ -680,7 +681,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 				json.Unmarshal([]byte(playlist.SearchParams), &r)
 				r.Limit = optional.NewInt(100000)
 
-				q := models.QueryScenes(r, false)
+				q := models.QueryScenes(ctx, r, false)
 				scenes = q.Scenes
 			} else {
 				// no saved search, so get all scenes
@@ -690,12 +691,12 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 			var err error
 			for cnt, scene := range scenes {
 				if cnt%500 == 0 {
-					tlog.Infof("Reading scene %v of %v, selected %v scenes", cnt+1, len(scenes), exportCnt)
+					tlog.InfoContext(ctx, "Reading scenes", "current", cnt+1, "total", len(scenes), "selected", exportCnt)
 				}
 
 				// check if the scene is for a site we want
 				if !inclAllSites || onlyIncludeOfficalSites {
-					idx := FindSite(selectedSites, GetScraperId(scene.SceneID, db))
+					idx := FindSite(ctx, selectedSites, GetScraperId(ctx, scene.SceneID, db))
 					if idx < 0 {
 						continue
 					}
@@ -711,7 +712,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 					Where(&models.Scene{ID: scene.ID}).First(&scene).Error
 
 				if err != nil {
-					tlog.Errorf("Error reading scene %s", scene.SceneID)
+					tlog.ErrorContext(ctx, "Error reading scene", "scene_id", scene.SceneID)
 				}
 
 				if len(scene.History) > 0 && inclHistory {
@@ -739,7 +740,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 					backupSceneList = append(backupSceneList, scene)
 				}
 				if err != nil {
-					tlog.Errorf("Error reading scene Id %v of %s", scene.ID, err)
+					tlog.ErrorContext(ctx, "Error reading scene", "scene_id", scene.ID, "error", err)
 				}
 				exportCnt += 1
 			}
@@ -782,7 +783,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 			recCnt := 0
 			for idx, ref := range externalReferences {
 				if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-					tlog.Infof("Reading %v of %v external references", recCnt, len(externalReferences))
+					tlog.InfoContext(ctx, "Reading external references", "current", recCnt, "total", len(externalReferences))
 					lastMessage = time.Now()
 				}
 				var links []models.ExternalReferenceLink
@@ -808,7 +809,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 			if extRefSubset != "" {
 				externalReferences = filteredxternalReferences
 			}
-			tlog.Infof("Reading %v of %v external references", recCnt, len(externalReferences))
+			tlog.InfoContext(ctx, "Reading external references", "current", recCnt, "total", len(externalReferences))
 		}
 
 		var actors []models.Actor
@@ -825,7 +826,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 				for _, action := range actionActors {
 					if action.ActorID != lastActorId && lastActorId != 0 {
 						var actor models.Actor
-						actor.GetIfExistByPK(lastActorId)
+						actor.GetIfExistByPK(ctx, lastActorId)
 						actorsActions.ActorName = actor.Name
 						backupActionActorList = append(backupActionActorList, actorsActions)
 						actorsActions = BackupActionActor{}
@@ -834,7 +835,7 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 					lastActorId = action.ActorID
 				}
 				var actor models.Actor
-				actor.GetIfExistByPK(lastActorId)
+				actor.GetIfExistByPK(ctx, lastActorId)
 				actorsActions.ActorName = actor.Name
 				backupActionActorList = append(backupActionActorList, actorsActions)
 			}
@@ -842,9 +843,9 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 		var kvs []models.KV
 		if inclConfig {
 			db.Where("`key` not like 'lock%'").Find(&kvs)
-			protected, err := protectCredentialKVs(kvs, bundlePassword, tlog)
+			protected, err := protectCredentialKVs(ctx, kvs, bundlePassword)
 			if err != nil {
-				tlog.Errorf("Backup aborted: %v", err)
+				tlog.ErrorContext(ctx, "Backup aborted", "error", err)
 				return ""
 			}
 			kvs = protected
@@ -876,47 +877,47 @@ func BackupBundle(inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bo
 			fName := filepath.Join(common.DownloadDir, outputBundleFilename)
 			err = os.WriteFile(fName, content, 0644)
 			if err == nil {
-				tlog.Infof("Backup file generated in %v, %v scenes selected, ready to download", time.Since(t0), exportCnt)
+				tlog.InfoContext(ctx, "Backup file generated, ready to download", "duration", time.Since(t0), "selected", exportCnt)
 			} else {
-				tlog.Infof("Error in Backup file generation %v, %v scenes selected, ready to download", time.Since(t0), exportCnt)
+				tlog.InfoContext(ctx, "Error in Backup file generation, ready to download", "duration", time.Since(t0), "selected", exportCnt)
 			}
 		}
 	}
 	return string(content)
 }
 
-func RestoreBundle(request RequestRestore) {
-	tlog := log.WithField("task", "scrape")
+func RestoreBundle(ctx context.Context, request RequestRestore) {
+	tlog := slog.With("task", "scrape")
 	if request.BundleUrl != "" {
-		if err := common.ValidateOutboundURL(request.BundleUrl); err != nil {
-			tlog.Warnf("Rejected bundle URL %q: %v", request.BundleUrl, err)
+		if err := common.ValidateOutboundURL(ctx, request.BundleUrl); err != nil {
+			tlog.WarnContext(ctx, "Rejected bundle URL", "url", request.BundleUrl, "error", err)
 			return
 		}
-		tlog.Infof("Downloading data from %s", request.BundleUrl)
-		data, err := downloadBundle(request.BundleUrl)
+		tlog.InfoContext(ctx, "Downloading data", "url", request.BundleUrl)
+		data, err := downloadBundle(ctx, request.BundleUrl)
 		if err != nil {
-			tlog.Errorf("Failed to download bundle: %v", err)
+			tlog.ErrorContext(ctx, "Failed to download bundle", "error", err)
 			return
 		}
 		request.UploadData = data
 	}
 
 	if strings.Contains(request.UploadData, "\"bundleVersion\":\"1\"") {
-		ImportBundle(request.UploadData)
+		ImportBundle(ctx, request.UploadData)
 		return
 	}
-	if !models.CheckLock("scrape") {
-		models.CreateLock("scrape")
-		defer models.RemoveLock("scrape")
+	if !models.CheckLock(ctx, "scrape") {
+		models.CreateLock(ctx, "scrape")
+		defer models.RemoveLock(ctx, "scrape")
 
 		var bundleData BackupContentBundle
-		tlog.Infof("Restoring data ...")
+		tlog.InfoContext(ctx, "Restoring data ...")
 
 		err := bundleJSON.UnmarshalFromString(request.UploadData, &bundleData)
 
 		if err == nil {
 			if bundleData.BundleVersion != "2.1" {
-				tlog.Infof("Restore Failed! Bundle file is version %v, version %v expected", bundleData.BundleVersion, "2.1")
+				tlog.InfoContext(ctx, "Restore Failed! Bundle file has unexpected version", "bundle_version", bundleData.BundleVersion, "expected_version", "2.1")
 				return
 			}
 			// Pre-flight: verify the bundle password against every encrypted
@@ -924,12 +925,12 @@ func RestoreBundle(request RequestRestore) {
 			// password aborts the whole restore instead of silently skipping
 			// fields. Unencrypted bundles pass through.
 			if request.InclConfig {
-				if err := VerifyBundlePassword(bundleData.Kvs, request.BundlePassword); err != nil {
-					tlog.Errorf("Restore aborted: %v", err)
+				if err := VerifyBundlePassword(ctx, bundleData.Kvs, request.BundlePassword); err != nil {
+					tlog.ErrorContext(ctx, "Restore aborted", "error", err)
 					return
 				}
 			}
-			db, _ := models.GetDB()
+			db, _ := models.GetDB(ctx)
 
 			var selectedSites []models.Site
 			if !request.InclAllSites || request.OfficalSitesOnly {
@@ -944,85 +945,85 @@ func RestoreBundle(request RequestRestore) {
 			}
 
 			if request.InclVolumes {
-				RestoreMediaPaths(bundleData.Volumne, request.Overwrite, db)
+				RestoreMediaPaths(ctx, bundleData.Volumne, request.Overwrite, db)
 			}
 			if request.InclPlaylists {
-				RestorePlaylist(bundleData.Playlists, request.Overwrite, db)
+				RestorePlaylist(ctx, bundleData.Playlists, request.Overwrite, db)
 			}
 			if request.InclSites {
-				RestoreSites(bundleData.Sites, request.Overwrite, db)
+				RestoreSites(ctx, bundleData.Sites, request.Overwrite, db)
 			}
 			if request.InclScenes {
-				RestoreScenes(bundleData.Scenes, request.InclAllSites, selectedSites, request.Overwrite, request.InclCuepoints, request.InclFileLinks, request.InclHistory, db)
+				RestoreScenes(ctx, bundleData.Scenes, request.InclAllSites, selectedSites, request.Overwrite, request.InclCuepoints, request.InclFileLinks, request.InclHistory, db)
 			}
 			if request.InclCuepoints {
-				RestoreCuepoints(bundleData.Cuepoints, request.InclAllSites, selectedSites, request.Overwrite, db)
+				RestoreCuepoints(ctx, bundleData.Cuepoints, request.InclAllSites, selectedSites, request.Overwrite, db)
 			}
 			if request.InclFileLinks {
-				RestoreSceneFileLinks(bundleData.FilesLinks, request.InclAllSites, selectedSites, request.Overwrite, db)
+				RestoreSceneFileLinks(ctx, bundleData.FilesLinks, request.InclAllSites, selectedSites, request.Overwrite, db)
 			}
 			if request.InclHistory {
-				RestoreHistory(bundleData.History, request.InclAllSites, selectedSites, request.Overwrite, db)
+				RestoreHistory(ctx, bundleData.History, request.InclAllSites, selectedSites, request.Overwrite, db)
 			}
 			if request.InclActions {
-				RestoreActions(bundleData.Actions, request.InclAllSites, selectedSites, request.Overwrite, db)
+				RestoreActions(ctx, bundleData.Actions, request.InclAllSites, selectedSites, request.Overwrite, db)
 			}
 			if request.InclActorAkas {
-				RestoreAkas(bundleData.Akas, request.Overwrite, db)
+				RestoreAkas(ctx, bundleData.Akas, request.Overwrite, db)
 			}
 			if request.InclTagGroups {
-				RestoreTagGroups(bundleData.TagGroups, request.Overwrite, db)
+				RestoreTagGroups(ctx, bundleData.TagGroups, request.Overwrite, db)
 			}
 
 			if request.InclScenes || request.InclFileLinks {
-				UpdateSceneStatus(db)
+				UpdateSceneStatus(ctx, db)
 			}
 
 			if request.InclScenes || request.InclActorAkas {
 				var aka models.Aka
-				aka.UpdateAkaSceneCastRecords()
+				aka.UpdateAkaSceneCastRecords(ctx)
 			}
 			if request.InclScenes || request.InclTagGroups {
 				var tagGroup models.TagGroup
-				tagGroup.UpdateSceneTagRecords()
+				tagGroup.UpdateSceneTagRecords(ctx)
 			}
 			if request.InclExternalRefs {
-				RestoreExternalRefs(bundleData.ExternalRefs, request.Overwrite, request.ExtRefSubset, db)
+				RestoreExternalRefs(ctx, bundleData.ExternalRefs, request.Overwrite, request.ExtRefSubset, db)
 			}
 			if request.InclActors {
-				RestoreActors(bundleData.Actors, request.Overwrite, db)
+				RestoreActors(ctx, bundleData.Actors, request.Overwrite, db)
 			}
 			if request.InclActorActions {
-				RestoreActionActors(bundleData.ActionActors, request.Overwrite, db)
+				RestoreActionActors(ctx, bundleData.ActionActors, request.Overwrite, db)
 			}
 			if request.InclConfig {
-				RestoreKvs(bundleData.Kvs, request.BundlePassword, db)
+				RestoreKvs(ctx, bundleData.Kvs, request.BundlePassword, db)
 			}
 
 			if request.InclScenes {
-				CountTags()
-				IndexScenes(&(bundleData.Scenes))
+				CountTags(ctx)
+				IndexScenes(ctx, &(bundleData.Scenes))
 			}
 
-			tlog.Infof("Restore complete")
+			tlog.InfoContext(ctx, "Restore complete")
 		} else {
-			tlog.Errorf("Restore failed: unable to decode bundle: %v", err)
+			tlog.ErrorContext(ctx, "Restore failed: unable to decode bundle", "error", err)
 		}
 	}
 }
 
-func RestoreScenes(scenes []models.Scene, inclAllSites bool, selectedSites []models.Site, overwrite bool, inclCuepoints bool, inclFileLinks bool, inclHistory bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring scenes")
+func RestoreScenes(ctx context.Context, scenes []models.Scene, inclAllSites bool, selectedSites []models.Site, overwrite bool, inclCuepoints bool, inclFileLinks bool, inclHistory bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring scenes")
 
 	addedCnt := 0
 	for sceneCnt, scene := range scenes {
 		if sceneCnt%250 == 0 {
-			tlog.Infof("Processing %v of %v scenes", sceneCnt+1, len(scenes))
+			tlog.InfoContext(ctx, "Processing scenes", "current", sceneCnt+1, "total", len(scenes))
 		}
 		// check if the scene is for a site we want
 		if !inclAllSites {
-			idx := FindSite(selectedSites, scene.ScraperId)
+			idx := FindSite(ctx, selectedSites, scene.ScraperId)
 			if idx < 0 {
 				continue
 			}
@@ -1041,38 +1042,38 @@ func RestoreScenes(scenes []models.Scene, inclAllSites bool, selectedSites []mod
 			scene.Tags[i] = tmpTag
 		}
 		var site models.Site
-		siteErr := site.GetIfExist(scene.ScraperId)
+		siteErr := site.GetIfExist(ctx, scene.ScraperId)
 		if siteErr != nil {
 			scene.IsSubscribed = site.Subscribed
 		}
 
 		if found.ID == 0 { // id = 0 is a new record
 			scene.ID = 0 // dont use the id from json
-			models.SaveWithRetry(db, &scene)
+			models.SaveWithRetry(ctx, db, &scene)
 			addedCnt++
 		} else {
 			if overwrite {
 				scene.ID = found.ID // use the Id from the existing db record
-				models.SaveWithRetry(db, &scene)
+				models.SaveWithRetry(ctx, db, &scene)
 				addedCnt++
 			}
 		}
 	}
-	tlog.Infof("%v Scenes restored", addedCnt)
+	tlog.InfoContext(ctx, "Scenes restored", "count", addedCnt)
 }
 
-func RestoreCuepoints(sceneCuepointList []BackupSceneCuepoint, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring scene cuepoints")
+func RestoreCuepoints(ctx context.Context, sceneCuepointList []BackupSceneCuepoint, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring scene cuepoints")
 
 	addedCnt := 0
 	for cnt, cuepoints := range sceneCuepointList {
 		if cnt%500 == 0 {
-			tlog.Infof("Processing cuepoints %v of %v", cnt+1, len(sceneCuepointList))
+			tlog.InfoContext(ctx, "Processing cuepoints", "current", cnt+1, "total", len(sceneCuepointList))
 		}
 		// check if the scene is for a site we want
 		if !inclAllSites {
-			idx := FindSite(selectedSites, GetScraperId(cuepoints.SceneID, db))
+			idx := FindSite(ctx, selectedSites, GetScraperId(ctx, cuepoints.SceneID, db))
 			if idx < 0 {
 				continue
 			}
@@ -1091,24 +1092,24 @@ func RestoreCuepoints(sceneCuepointList []BackupSceneCuepoint, inclAllSites bool
 				if len(cuepoints.Cuepoints)+len(found.Cuepoints) > 0 {
 					if len(found.Cuepoints) > 0 {
 						err := db.Delete(&models.SceneCuepoint{}, "scene_id = ?", found.ID).Error
-						//models.SaveWithRetry(db, &del)
+						//models.SaveWithRetry(ctx, db, &del)
 						if err != nil {
-							tlog.Infof("Eror deleteing cuepoints")
+							tlog.InfoContext(ctx, "Eror deleteing cuepoints")
 						}
 					}
 					found.Cuepoints = cuepoints.Cuepoints
-					models.SaveWithRetry(db, &found)
+					models.SaveWithRetry(ctx, db, &found)
 					addedCnt++
 				}
 			}
 		}
 	}
-	tlog.Infof("%v Scenes with cuepoints restored", addedCnt)
+	tlog.InfoContext(ctx, "Scenes with cuepoints restored", "count", addedCnt)
 }
 
-func RestoreSceneFileLinks(backupFileList []BackupFileLink, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring scene matched files")
+func RestoreSceneFileLinks(ctx context.Context, backupFileList []BackupFileLink, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring scene matched files")
 
 	var volumes []models.Volume
 	db.Find(&volumes)
@@ -1116,12 +1117,12 @@ func RestoreSceneFileLinks(backupFileList []BackupFileLink, inclAllSites bool, s
 	addedCnt := 0
 	for cnt, backupSceneFiles := range backupFileList {
 		if cnt%500 == 0 {
-			tlog.Infof("Processing files %v of %v", cnt+1, len(backupFileList))
+			tlog.InfoContext(ctx, "Processing files", "current", cnt+1, "total", len(backupFileList))
 		}
 
 		// check if the scene is for a site we want
 		if !inclAllSites {
-			idx := FindSite(selectedSites, GetScraperId(backupSceneFiles.SceneID, db))
+			idx := FindSite(ctx, selectedSites, GetScraperId(ctx, backupSceneFiles.SceneID, db))
 			if idx < 0 {
 				continue
 			}
@@ -1137,41 +1138,41 @@ func RestoreSceneFileLinks(backupFileList []BackupFileLink, inclAllSites bool, s
 
 			if found.ID == 0 {
 				scenefile.ID = 0
-				voldId := FindNewVolumeId(volumes, scenefile.Path)
+				voldId := FindNewVolumeId(ctx, volumes, scenefile.Path)
 				if voldId == -1 {
-					tlog.Infof("No volume for path %s, skipping", scenefile.Path)
+					tlog.InfoContext(ctx, "No volume for path, skipping", "path", scenefile.Path)
 					continue // no volume, can't add
 				}
 				s := models.Scene{}
 				db.Where(&models.Scene{SceneID: backupSceneFiles.SceneID}).Find(&s)
 				scenefile.SceneID = s.ID
 				scenefile.VolumeID = uint(voldId)
-				models.SaveWithRetry(db, &scenefile)
+				models.SaveWithRetry(ctx, db, &scenefile)
 			} else {
 				if found.SceneID == 0 {
 					s := models.Scene{}
 					db.Where(&models.Scene{SceneID: backupSceneFiles.SceneID}).Find(&s)
 					found.SceneID = s.ID
-					models.SaveWithRetry(db, &found)
+					models.SaveWithRetry(ctx, db, &found)
 				}
 			}
 		}
 	}
-	tlog.Infof("%v Scenes with file links restored", addedCnt)
+	tlog.InfoContext(ctx, "Scenes with file links restored", "count", addedCnt)
 }
 
-func RestoreHistory(sceneHistoryList []BackupSceneHistory, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring scene watch history")
+func RestoreHistory(ctx context.Context, sceneHistoryList []BackupSceneHistory, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring scene watch history")
 
 	addedCnt := 0
 	for cnt, histories := range sceneHistoryList {
 		if cnt%500 == 0 {
-			tlog.Infof("Processing history %v of %v", cnt+1, len(sceneHistoryList))
+			tlog.InfoContext(ctx, "Processing history", "current", cnt+1, "total", len(sceneHistoryList))
 		}
 		// check if the scene is for a site we want
 		if !inclAllSites {
-			idx := FindSite(selectedSites, GetScraperId(histories.SceneID, db))
+			idx := FindSite(ctx, selectedSites, GetScraperId(ctx, histories.SceneID, db))
 			if idx < 0 {
 				continue
 			}
@@ -1191,44 +1192,44 @@ func RestoreHistory(sceneHistoryList []BackupSceneHistory, inclAllSites bool, se
 				if len(histories.History)+len(found.History) > 0 {
 					if len(found.History) > 0 {
 						err := db.Delete(&models.History{}, "scene_id = ?", found.ID).Error
-						//models.SaveWithRetry(db, &del)
+						//models.SaveWithRetry(ctx, db, &del)
 						if err != nil {
-							tlog.Infof("Eror deleteing history")
+							tlog.InfoContext(ctx, "Eror deleteing history")
 						}
 					}
 					found.History = histories.History
-					models.SaveWithRetry(db, &found)
+					models.SaveWithRetry(ctx, db, &found)
 					addedCnt++
 				}
 			} else {
 				for _, historyEntry := range histories.History {
-					cpIdx, _ := CheckHistory(found.History, historyEntry)
+					cpIdx, _ := CheckHistory(ctx, found.History, historyEntry)
 					if cpIdx < 0 {
 						found.History = append(found.History, historyEntry)
 						changed = true
 					}
 				}
 				if changed {
-					models.SaveWithRetry(db, &found)
+					models.SaveWithRetry(ctx, db, &found)
 					addedCnt++
 				}
 			}
 		}
 	}
-	tlog.Infof("%v Scenes with history restored", addedCnt)
+	tlog.InfoContext(ctx, "Scenes with history restored", "count", addedCnt)
 }
-func RestoreActions(sceneActionList []BackupSceneAction, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring scene edits")
+func RestoreActions(ctx context.Context, sceneActionList []BackupSceneAction, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring scene edits")
 
 	addedCnt := 0
 	for cnt, actions := range sceneActionList {
 		if cnt%500 == 0 {
-			tlog.Infof("Processing actions %v of %v", cnt+1, len(sceneActionList))
+			tlog.InfoContext(ctx, "Processing actions", "current", cnt+1, "total", len(sceneActionList))
 		}
 		// check if the scene is for a site we want
 		if !inclAllSites {
-			idx := FindSite(selectedSites, GetScraperId(actions.SceneID, db))
+			idx := FindSite(ctx, selectedSites, GetScraperId(ctx, actions.SceneID, db))
 			if idx < 0 {
 				continue
 			}
@@ -1238,30 +1239,30 @@ func RestoreActions(sceneActionList []BackupSceneAction, inclAllSites bool, sele
 			if len(actions.Actions) > 0 {
 				err := db.Delete(&models.Action{}, "scene_id = ?", actions.SceneID).Error
 				if err != nil {
-					tlog.Infof("Error deleting old actions: %v", err)
+					tlog.InfoContext(ctx, "Error deleting old actions", "error", err)
 				}
 			}
 		} else {
 			var existingAction models.Action
 			db.Where(&models.Action{SceneID: actions.SceneID}).First(&existingAction)
 			if existingAction.ID > 0 {
-				tlog.Infof("Actions already exist for scene %s, cannot add new actions, use Overwrite+New", actions.SceneID)
+				tlog.InfoContext(ctx, "Actions already exist for scene, cannot add new actions, use Overwrite+New", "scene_id", actions.SceneID)
 				continue
 			}
 
 		}
 		for _, action := range actions.Actions {
 			action.ID = 0
-			models.SaveWithRetry(db, &action)
+			models.SaveWithRetry(ctx, db, &action)
 		}
 		addedCnt++
 	}
-	tlog.Infof("%v Scenes with actions restored", addedCnt)
+	tlog.InfoContext(ctx, "Scenes with actions restored", "count", addedCnt)
 }
 
-func RestoreMediaPaths(mediaPaths []models.Volume, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring media paths")
+func RestoreMediaPaths(ctx context.Context, mediaPaths []models.Volume, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring media paths")
 
 	addedCnt := 0
 	for _, mediaPath := range mediaPaths {
@@ -1270,22 +1271,22 @@ func RestoreMediaPaths(mediaPaths []models.Volume, overwrite bool, db *gorm.DB) 
 
 		if found.ID == 0 { // id = 0 is a new record
 			mediaPath.ID = 0 // dont use the id from json
-			models.SaveWithRetry(db, &mediaPath)
+			models.SaveWithRetry(ctx, db, &mediaPath)
 			addedCnt++
 		} else {
 			if overwrite {
 				mediaPath.ID = found.ID // use the Id from the existing db record
-				models.SaveWithRetry(db, &mediaPath)
+				models.SaveWithRetry(ctx, db, &mediaPath)
 				addedCnt++
 			}
 		}
 	}
-	tlog.Infof("%v Media paths restored", addedCnt)
+	tlog.InfoContext(ctx, "Media paths restored", "count", addedCnt)
 }
 
-func RestorePlaylist(playlists []models.Playlist, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring playlists")
+func RestorePlaylist(ctx context.Context, playlists []models.Playlist, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring playlists")
 
 	addedCnt := 0
 	for _, playlist := range playlists {
@@ -1294,22 +1295,22 @@ func RestorePlaylist(playlists []models.Playlist, overwrite bool, db *gorm.DB) {
 
 		if found.ID == 0 { // id = 0 is a new record
 			playlist.ID = 0 // dont use the id from json
-			models.SaveWithRetry(db, &playlist)
+			models.SaveWithRetry(ctx, db, &playlist)
 			addedCnt++
 		} else {
 			if overwrite {
 				playlist.ID = found.ID // use the Id from the existing db record
-				models.SaveWithRetry(db, &playlist)
+				models.SaveWithRetry(ctx, db, &playlist)
 				addedCnt++
 			}
 		}
 	}
-	tlog.Infof("%v Saved Searches restored", addedCnt)
+	tlog.InfoContext(ctx, "Saved Searches restored", "count", addedCnt)
 }
 
-func RestoreSites(sites []models.Site, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring sites")
+func RestoreSites(ctx context.Context, sites []models.Site, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring sites")
 
 	addedCnt := 0
 	for _, site := range sites {
@@ -1322,46 +1323,46 @@ func RestoreSites(sites []models.Site, overwrite bool, db *gorm.DB) {
 			site.AvatarURL = found.AvatarURL
 			site.IsBuiltin = found.IsBuiltin
 			site.LastUpdate = found.LastUpdate
-			models.SaveWithRetry(db, &site)
+			models.SaveWithRetry(ctx, db, &site)
 			addedCnt++
 		}
 		db.Model(&models.Scene{}).Where("scraper_id = ?", site.ID).Update("is_subscribed", site.Subscribed)
 	}
-	tlog.Infof("%v Sites  restored", addedCnt)
+	tlog.InfoContext(ctx, "Sites restored", "count", addedCnt)
 }
 
-func RestoreAkas(akas []models.Aka, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring Actor Akas")
+func RestoreAkas(ctx context.Context, akas []models.Aka, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring Actor Akas")
 
 	addedCnt := 0
 	for _, aka := range akas {
 		var found models.Aka
-		name := aka.AkaNameSortedAlphabetcally()
+		name := aka.AkaNameSortedAlphabetcally(ctx)
 		db.Where(&models.Aka{Name: name}).Preload("AkaActor").First(&found)
 
 		if found.ID == 0 { // id = 0 is a new record
-			CheckActors(&aka, 0, db)
+			CheckActors(ctx, &aka, 0, db)
 			aka.ID = 0 // dont use the id from json
 			aka.Name = name
-			models.SaveWithRetry(db, &aka)
+			models.SaveWithRetry(ctx, db, &aka)
 			addedCnt++
 		} else {
 			if overwrite {
-				CheckActors(&aka, found.AkaActorId, db)
+				CheckActors(ctx, &aka, found.AkaActorId, db)
 				aka.ID = found.ID // use the Id from the existing db record
-				models.SaveWithRetry(db, &aka)
+				models.SaveWithRetry(ctx, db, &aka)
 				addedCnt++
 			}
 		}
 	}
-	tlog.Infof("%v Actor Akas restored", addedCnt)
+	tlog.InfoContext(ctx, "Actor Akas restored", "count", addedCnt)
 }
 
-func CheckActors(aka *models.Aka, aka_actor_id uint, db *gorm.DB) {
+func CheckActors(ctx context.Context, aka *models.Aka, aka_actor_id uint, db *gorm.DB) {
 	// check an aka actor exists
 	if aka_actor_id == 0 {
-		models.SaveWithRetry(db, &aka.AkaActor)
+		models.SaveWithRetry(ctx, db, &aka.AkaActor)
 		aka.AkaActorId = aka.AkaActor.ID
 	} else {
 		aka.AkaActorId = aka_actor_id
@@ -1372,16 +1373,16 @@ func CheckActors(aka *models.Aka, aka_actor_id uint, db *gorm.DB) {
 
 		db.Where(&models.Actor{Name: actor.Name}).First(&found)
 		if found.ID != 0 {
-			//models.SaveWithRetry(db, &found)
+			//models.SaveWithRetry(ctx, db, &found)
 			aka.Akas[idx].ID = found.ID
 		}
 	}
 
 }
 
-func RestoreTagGroups(tagGroups []models.TagGroup, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring Tag Groups")
+func RestoreTagGroups(ctx context.Context, tagGroups []models.TagGroup, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring Tag Groups")
 
 	addedCnt := 0
 	for _, tagGroup := range tagGroups {
@@ -1389,26 +1390,26 @@ func RestoreTagGroups(tagGroups []models.TagGroup, overwrite bool, db *gorm.DB) 
 		db.Where(&models.TagGroup{Name: tagGroup.Name}).Preload("TagGrou").First(&found)
 
 		if found.ID == 0 { // id = 0 is a new record
-			CheckTagGroup(&tagGroup, 0, db)
+			CheckTagGroup(ctx, &tagGroup, 0, db)
 			tagGroup.ID = 0 // dont use the id from json
-			models.SaveWithRetry(db, &tagGroup)
+			models.SaveWithRetry(ctx, db, &tagGroup)
 			addedCnt++
 		} else {
 			if overwrite {
-				CheckTagGroup(&tagGroup, found.TagGroupTagId, db)
+				CheckTagGroup(ctx, &tagGroup, found.TagGroupTagId, db)
 				tagGroup.ID = found.ID // use the Id from the existing db record
-				models.SaveWithRetry(db, &tagGroup)
+				models.SaveWithRetry(ctx, db, &tagGroup)
 				addedCnt++
 			}
 		}
 	}
-	tlog.Infof("%v Tag Groups restored", addedCnt)
+	tlog.InfoContext(ctx, "Tag Groups restored", "count", addedCnt)
 }
 
-func CheckTagGroup(tagGroup *models.TagGroup, tag_group_tag_id uint, db *gorm.DB) {
+func CheckTagGroup(ctx context.Context, tagGroup *models.TagGroup, tag_group_tag_id uint, db *gorm.DB) {
 	// check an tag grouup exists
 	if tag_group_tag_id == 0 {
-		models.SaveWithRetry(db, &tagGroup.TagGroupTag)
+		models.SaveWithRetry(ctx, db, &tagGroup.TagGroupTag)
 		tagGroup.TagGroupTagId = tagGroup.TagGroupTag.ID
 	} else {
 		tagGroup.TagGroupTagId = tag_group_tag_id
@@ -1424,8 +1425,8 @@ func CheckTagGroup(tagGroup *models.TagGroup, tag_group_tag_id uint, db *gorm.DB
 	}
 }
 
-func RenameTags() {
-	db, _ := models.GetDB()
+func RenameTags(ctx context.Context) {
+	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
 	db.Find(&scenes)
@@ -1437,8 +1438,8 @@ func RenameTags() {
 		newTags := make([]models.Tag, 0)
 		for j := range currentTags {
 			nt := models.Tag{}
-			if models.ConvertTag(currentTags[j].Name) != "" {
-				db.Where(&models.Tag{Name: models.ConvertTag(currentTags[j].Name)}).FirstOrCreate(&nt)
+			if models.ConvertTag(ctx, currentTags[j].Name) != "" {
+				db.Where(&models.Tag{Name: models.ConvertTag(ctx, currentTags[j].Name)}).FirstOrCreate(&nt)
 				newTags = append(newTags, nt)
 			}
 		}
@@ -1457,15 +1458,15 @@ func RenameTags() {
 	}
 }
 
-func RestoreExternalRefs(extRefs []models.ExternalReference, overwrite bool, extRefSubset string, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring External References")
+func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference, overwrite bool, extRefSubset string, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring External References")
 
 	addedCnt := 0
 	lastMessage := time.Now()
 	for idx, extRef := range extRefs {
 		if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.Infof("Restored %v of %v External References", idx, len(extRefs))
+			tlog.InfoContext(ctx, "Restored External References", "current", idx, "total", len(extRefs))
 			lastMessage = time.Now()
 		}
 
@@ -1520,7 +1521,7 @@ func RestoreExternalRefs(extRefs []models.ExternalReference, overwrite bool, ext
 					if link.InternalNameId != "deleted" {
 						// if the name is deleted, we don't need the scene id
 						var scene models.Scene
-						scene.GetIfExist(link.InternalNameId)
+						scene.GetIfExist(ctx, link.InternalNameId)
 						if scene.ID == 0 {
 							continue
 						}
@@ -1542,11 +1543,11 @@ func RestoreExternalRefs(extRefs []models.ExternalReference, overwrite bool, ext
 			extRef.XbvrLinks = updatedLinks
 
 			if found.ID == 0 { // id = 0 is a new record
-				models.SaveWithRetry(db, &extRef)
+				models.SaveWithRetry(ctx, db, &extRef)
 				addedCnt++
 			} else {
 				if overwrite {
-					models.SaveWithRetry(db, &extRef)
+					models.SaveWithRetry(ctx, db, &extRef)
 					addedCnt++
 				}
 			}
@@ -1567,7 +1568,7 @@ func RestoreExternalRefs(extRefs []models.ExternalReference, overwrite bool, ext
 						//					extRef.XbvrLinks[idx].InternalDbId = link.InternalNameId
 						case "scenes":
 							var scene models.Scene
-							scene.GetIfExist(newLink.InternalNameId)
+							scene.GetIfExist(ctx, newLink.InternalNameId)
 							if scene.ID == 0 {
 								continue
 							}
@@ -1588,25 +1589,25 @@ func RestoreExternalRefs(extRefs []models.ExternalReference, overwrite bool, ext
 					}
 				}
 				if linksAdded {
-					models.SaveWithRetry(db, &found)
+					models.SaveWithRetry(ctx, db, &found)
 				}
 			}
 		}
 	}
-	externalreference.UpdateAllPerformerData()
-	tlog.Infof("%v External References restored", addedCnt)
+	externalreference.UpdateAllPerformerData(ctx)
+	tlog.InfoContext(ctx, "External References restored", "count", addedCnt)
 }
 
-func RestoreActors(actorList []models.Actor, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring Actors")
+func RestoreActors(ctx context.Context, actorList []models.Actor, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring Actors")
 
 	updatedCnt := 0
 	lastMessage := time.Now()
 
 	for cnt, bundleActor := range actorList {
 		if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.Infof("Processing %v of %v actors", cnt, len(actorList))
+			tlog.InfoContext(ctx, "Processing actors", "current", cnt, "total", len(actorList))
 			lastMessage = time.Now()
 		}
 		var actor models.Actor
@@ -1688,21 +1689,21 @@ func RestoreActors(actorList []models.Actor, overwrite bool, db *gorm.DB) {
 				actor.URLs = bundleActor.URLs
 			}
 			updatedCnt += 1
-			actor.Save()
+			actor.Save(ctx)
 		}
 	}
-	tlog.Infof("Updated %v of %v actors", updatedCnt, len(actorList))
+	tlog.InfoContext(ctx, "Updated actors", "updated", updatedCnt, "total", len(actorList))
 }
 
-func RestoreActionActors(actionActorsList []BackupActionActor, overwrite bool, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring Actor Edits")
+func RestoreActionActors(ctx context.Context, actionActorsList []BackupActionActor, overwrite bool, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring Actor Edits")
 
 	addedCnt := 0
 	lastMessage := time.Now()
 	for cnt, actions := range actionActorsList {
 		if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.Infof("Processing edits for %v of %v actors", cnt, len(actionActorsList))
+			tlog.InfoContext(ctx, "Processing actor edits", "current", cnt, "total", len(actionActorsList))
 			lastMessage = time.Now()
 		}
 
@@ -1710,67 +1711,67 @@ func RestoreActionActors(actionActorsList []BackupActionActor, overwrite bool, d
 			if len(actions.ActionActors) > 0 {
 				err := db.Delete(&models.ActionActor{}, "actor_name = ?", actions.ActorName).Error
 				if err != nil {
-					tlog.Infof("Eror deleteing actor edits")
+					tlog.InfoContext(ctx, "Eror deleteing actor edits")
 				}
 			}
 		} else {
 			var existingAction models.ActionActor
 			var actor models.Actor
-			actor.GetIfExist(actions.ActorName)
+			actor.GetIfExist(ctx, actions.ActorName)
 			db.Where(&models.ActionActor{ActorID: actor.ID}).First(&existingAction)
 			if existingAction.ID > 0 {
-				tlog.Infof("Actions already exist for %s, cannot add new actions, use Overwrite+New", actions.ActorName)
+				tlog.InfoContext(ctx, "Actions already exist, cannot add new actions, use Overwrite+New", "actor", actions.ActorName)
 				continue
 			}
 
 		}
 		for _, action := range actions.ActionActors {
 			var actor models.Actor
-			actor.GetIfExist(actions.ActorName)
+			actor.GetIfExist(ctx, actions.ActorName)
 			action.ID = 0
 			action.ActorID = actor.ID
-			models.SaveWithRetry(db, &action)
+			models.SaveWithRetry(ctx, db, &action)
 		}
 		addedCnt++
 	}
-	tlog.Infof("%v Actors with edits restored", addedCnt)
+	tlog.InfoContext(ctx, "Actors with edits restored", "count", addedCnt)
 }
-func RestoreKvs(kvs []models.KV, bundlePassword string, db *gorm.DB) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Restoring System Config")
+func RestoreKvs(ctx context.Context, kvs []models.KV, bundlePassword string, db *gorm.DB) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Restoring System Config")
 
 	for _, kv := range kvs {
-		if IsEncryptedBundleValue(kv.Value) {
-			plain, err := DecryptBundleSecret(bundlePassword, kv.Value)
+		if IsEncryptedBundleValue(ctx, kv.Value) {
+			plain, err := DecryptBundleSecret(ctx, bundlePassword, kv.Value)
 			if err != nil {
-				tlog.Warnf("Skipping setting %q: %v", kv.Key, err)
+				tlog.WarnContext(ctx, "Skipping setting", "key", kv.Key, "error", err)
 				continue
 			}
 			kv.Value = plain
 		}
 		// unencrypted values restore as-is — unencrypted bundles are
 		// fully supported
-		models.SaveWithRetry(db, &kv)
+		models.SaveWithRetry(ctx, db, &kv)
 	}
 
-	tlog.Infof("System Config Restored ")
+	tlog.InfoContext(ctx, "System Config Restored")
 }
 
 // protectCredentialKVs encrypts credential-bearing KV values with the
 // user-supplied bundle password for export. Credential entries are never
 // dropped and never exported in plaintext: a password is mandatory, and an
 // error is returned when credentials are present but no password was given.
-func protectCredentialKVs(kvs []models.KV, bundlePassword string, tlog *logrus.Entry) ([]models.KV, error) {
+func protectCredentialKVs(ctx context.Context, kvs []models.KV, bundlePassword string) ([]models.KV, error) {
 	out := make([]models.KV, 0, len(kvs))
 	for _, kv := range kvs {
-		if !IsCredentialKVKey(kv.Key) {
+		if !IsCredentialKVKey(ctx, kv.Key) {
 			out = append(out, kv)
 			continue
 		}
 		if bundlePassword == "" {
 			return nil, errors.New("bundle password required to export credential settings")
 		}
-		enc, err := EncryptBundleSecret(bundlePassword, kv.Value)
+		enc, err := EncryptBundleSecret(ctx, bundlePassword, kv.Value)
 		if err != nil {
 			return nil, fmt.Errorf("cannot encrypt credential setting %q: %w", kv.Key, err)
 		}
@@ -1780,15 +1781,15 @@ func protectCredentialKVs(kvs []models.KV, bundlePassword string, tlog *logrus.E
 	return out, nil
 }
 
-func CountTags() {
+func CountTags(ctx context.Context) {
 	var tag models.Tag
-	tag.CountTags()
+	tag.CountTags(ctx)
 
 	var actor models.Actor
-	actor.CountActorTags()
+	actor.CountActorTags(ctx)
 }
 
-func FindSite(sites []models.Site, scraperId string) int {
+func FindSite(ctx context.Context, sites []models.Site, scraperId string) int {
 	for i, site := range sites {
 		if scraperId == site.ID {
 			return i
@@ -1797,13 +1798,13 @@ func FindSite(sites []models.Site, scraperId string) int {
 	return -1
 }
 
-func GetScraperId(sceneId string, db *gorm.DB) string {
+func GetScraperId(ctx context.Context, sceneId string, db *gorm.DB) string {
 	var scene models.Scene
 	db.Where(models.Scene{SceneID: sceneId}).First(&scene)
 	return scene.ScraperId
 }
 
-func CheckCuepoint(cuepoints []models.SceneCuepoint, findCuepoint models.SceneCuepoint) (int, bool) {
+func CheckCuepoint(ctx context.Context, cuepoints []models.SceneCuepoint, findCuepoint models.SceneCuepoint) (int, bool) {
 	for i, cuepoint := range cuepoints {
 		if cuepoint.TimeStart == findCuepoint.TimeStart {
 			if cuepoint.Name == findCuepoint.Name {
@@ -1815,7 +1816,7 @@ func CheckCuepoint(cuepoints []models.SceneCuepoint, findCuepoint models.SceneCu
 	}
 	return -1, false
 }
-func CheckFiles(files []models.File, findFiles models.File) (int, bool) {
+func CheckFiles(ctx context.Context, files []models.File, findFiles models.File) (int, bool) {
 	for i, file := range files {
 		if file.Filename == findFiles.Filename && file.Path == findFiles.Path {
 			return i, true
@@ -1823,7 +1824,7 @@ func CheckFiles(files []models.File, findFiles models.File) (int, bool) {
 	}
 	return -1, false
 }
-func CheckHistory(historyList []models.History, findHistory models.History) (int, bool) {
+func CheckHistory(ctx context.Context, historyList []models.History, findHistory models.History) (int, bool) {
 	for i, historyEntry := range historyList {
 		if historyEntry.TimeStart == findHistory.TimeStart {
 			return i, true
@@ -1831,7 +1832,7 @@ func CheckHistory(historyList []models.History, findHistory models.History) (int
 	}
 	return -1, false
 }
-func FindNewVolumeId(volumes []models.Volume, path string) int {
+func FindNewVolumeId(ctx context.Context, volumes []models.Volume, path string) int {
 	for _, vol := range volumes {
 		if strings.HasPrefix(path, vol.Path) {
 			return int(vol.ID)
@@ -1840,10 +1841,10 @@ func FindNewVolumeId(volumes []models.Volume, path string) int {
 	return -1
 }
 
-func UpdateSceneStatus(db *gorm.DB) {
+func UpdateSceneStatus(ctx context.Context, db *gorm.DB) {
 	// Update scene statuses
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Update status of Scenes")
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Update status of Scenes")
 
 	// iterate IDs and load each scene individually instead of materializing
 	// the entire scenes table at once
@@ -1853,15 +1854,15 @@ func UpdateSceneStatus(db *gorm.DB) {
 	for i, id := range ids {
 		var scene models.Scene
 		if err := db.First(&scene, id).Error; err == nil {
-			scene.UpdateStatus()
+			scene.UpdateStatus(ctx)
 		}
 		if (i % 70) == 0 {
-			tlog.Infof("Update status of Scenes (%v/%v)", i+1, len(ids))
+			tlog.InfoContext(ctx, "Update status of Scenes", "current", i+1, "total", len(ids))
 		}
 	}
 }
 
-func downloadBundle(url string) (string, error) {
+func downloadBundle(ctx context.Context, url string) (string, error) {
 	// Get the response; the SSRF-safe transport re-validates redirect targets
 	client := &http.Client{Timeout: 5 * time.Minute, Transport: common.SSRFSafeTransport{}}
 	resp, err := client.Get(url)

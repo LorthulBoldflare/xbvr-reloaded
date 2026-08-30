@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -82,10 +83,11 @@ func (i ExternalReference) WebService() *restful.WebService {
 }
 
 func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -94,56 +96,58 @@ func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Re
 		// load the link itself, not its parent external reference —
 		// previously this left extreflink zero-valued, so Save() created a
 		// duplicate link instead of editing the existing one
-		commonDb, _ := models.GetCommonDB()
+		commonDb, _ := models.GetCommonDB(ctx)
 		commonDb.First(&extreflink, r.ID)
 		if extreflink.ID == 0 {
 			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
 			return
 		}
 	} else {
-		extreflink.FindByExternaID(r.ExternalSource, r.ExternalId)
+		extreflink.FindByExternaID(ctx, r.ExternalSource, r.ExternalId)
 	}
 	extreflink.InternalTable = r.InternalTable
 	extreflink.InternalDbId = r.InternalDbId
 	extreflink.InternalNameId = r.InternalNameId
 	extreflink.MatchType = r.MatchType
-	extreflink.Save()
+	extreflink.Save(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, extreflink)
 }
 func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	// delete a single external_reference_link
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var extreflink models.ExternalReferenceLink
 	if r.ID > 0 {
-		commonDb, _ := models.GetCommonDB()
+		commonDb, _ := models.GetCommonDB(ctx)
 		commonDb.First(&extreflink, r.ID)
 		if extreflink.ID == 0 {
 			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
 			return
 		}
 	} else {
-		extreflink.FindByExternaID(r.ExternalSource, r.ExternalId)
+		extreflink.FindByExternaID(ctx, r.ExternalSource, r.ExternalId)
 	}
 	// delete only the link; the parent external_reference may be referenced
 	// by other links
-	extreflink.Delete()
+	extreflink.Delete(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, nil)
 }
 func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	// deletes all external_reference_links and external_references for a source
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 
 	commonDb.Where("external_source = ?", r.ExternalSource).Delete(models.ExternalReferenceLink{})
 	commonDb.Where("external_source = ?", r.ExternalSource).Delete(models.ExternalReference{})
@@ -151,27 +155,29 @@ func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restfu
 	resp.WriteHeaderAndEntity(http.StatusOK, nil)
 }
 func (i ExternalReference) deleteExtRefSourceLinks(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	// deletes external_reference_links for a source
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	commonDb.Where("external_source like ?", r.ExternalSource).Delete(models.ExternalReferenceLink{})
 
 	resp.WriteHeaderAndEntity(http.StatusOK, nil)
 }
 func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	// deletes external_reference_links for a source, but keeps links the user has manually set, ie match_type = 99999
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	if r.DeleteDate.IsZero() {
 		db.Where("external_source like ? and match_type not in (99999, -1)", r.ExternalSource).Delete(models.ExternalReferenceLink{})

@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
 	"github.com/gammazero/nexus/v3/client"
@@ -15,7 +16,7 @@ var (
 // GetWampClient returns the shared WAMP client, connecting lazily on first
 // use. PublishWS is called for every log line and every DeoVR loop tick, so
 // connecting per message was significant churn.
-func GetWampClient() (*client.Client, error) {
+func GetWampClient(ctx context.Context) (*client.Client, error) {
 	wampClientMu.Lock()
 	c := wampClient
 	wampClientMu.Unlock()
@@ -26,7 +27,7 @@ func GetWampClient() (*client.Client, error) {
 	// Dial outside the mutex: a slow or unreachable WAMP server must not
 	// serialize every publisher behind one blocked dial. Concurrent dials are
 	// harmless — the winner's client is cached, losers close theirs.
-	nc, err := client.ConnectNet(context.Background(), "ws://"+WsAddr+"/ws", client.Config{Realm: "default"})
+	nc, err := client.ConnectNet(ctx, "ws://"+WsAddr+"/ws", client.Config{Realm: "default"})
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func GetWampClient() (*client.Client, error) {
 
 // ResetWampClient drops the shared client after a publish failure so the
 // next call reconnects.
-func ResetWampClient() {
+func ResetWampClient(ctx context.Context) {
 	wampClientMu.Lock()
 	defer wampClientMu.Unlock()
 	if wampClient != nil {
@@ -54,16 +55,16 @@ func ResetWampClient() {
 	}
 }
 
-func PublishWS(topic string, message map[string]interface{}) error {
-	publisher, err := GetWampClient()
+func PublishWS(ctx context.Context, topic string, message map[string]interface{}) error {
+	publisher, err := GetWampClient(ctx)
 	if err != nil {
 		return err
 	}
 	if EnvConfig.DebugWS {
-		Log.Debugf("Sending WAMP message: %v %v", topic, message)
+		slog.DebugContext(ctx, "Sending WAMP message", "topic", topic, "message", message)
 	}
 	if err := publisher.Publish(topic, nil, nil, message); err != nil {
-		ResetWampClient()
+		ResetWampClient(ctx)
 		return err
 	}
 	return nil

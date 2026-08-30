@@ -1,6 +1,8 @@
 package scrape
 
 import (
+	"context"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strings"
@@ -11,8 +13,8 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func ScrapeJavLibrary(out *[]models.ScrapedScene, queryString string) {
-	sceneCollector := createCollector("www.javlibrary.com")
+func ScrapeJavLibrary(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	sceneCollector := createCollector(ctx, "www.javlibrary.com")
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 		// This html page might be the redirected video details page, or the search results,
@@ -24,7 +26,7 @@ func ScrapeJavLibrary(out *[]models.ScrapedScene, queryString string) {
 			if len(match) > 1 {
 				// Found a search results page
 				searchQuery := strings.ToLower(match[1])
-				log.Printf("Search results page found for %s", searchQuery)
+				slog.InfoContext(ctx, "Search results page found", "query", searchQuery)
 
 				// Try to find exact match in the results
 				videos := e.DOM.Find("div.videos div.video a")
@@ -126,7 +128,7 @@ func ScrapeJavLibrary(out *[]models.ScrapedScene, queryString string) {
 		// Genre
 		videoGenreSel := e.DOM.Find("span.genre")
 		videoGenreSel.Each(func(_ int, s *goquery.Selection) {
-			tag := ProcessJavrTag(s.Text())
+			tag := ProcessJavrTag(ctx, s.Text())
 			if tag != "" {
 				sc.Tags = append(sc.Tags, tag)
 			}
@@ -145,7 +147,7 @@ func ScrapeJavLibrary(out *[]models.ScrapedScene, queryString string) {
 		}
 
 		// Apply post-processing for error-correcting code
-		PostProcessJavScene(&sc, "")
+		PostProcessJavScene(ctx, &sc, "")
 
 		if sc.SceneID != "" {
 			*out = append(*out, sc)

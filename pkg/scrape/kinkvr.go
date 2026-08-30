@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -13,14 +14,14 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func KinkVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func KinkVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "kinkvr"
 	siteID := "KinkVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("www.kink.com", "kink.com")
-	siteCollector := createCollector("www.kink.com", "kink.com")
+	sceneCollector := createCollector(ctx, "www.kink.com", "kink.com")
+	siteCollector := createCollector(ctx, "www.kink.com", "kink.com")
 
 	setAgeGateCookie := func(r *colly.Request) {
 		r.Headers.Set("Cookie", "age_gate_accepted=1")
@@ -146,7 +147,7 @@ func KinkVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 			}
 		}
 		if siteIDStr == "" && sc.Title != "" {
-			if db, err := models.GetCommonDB(); err == nil {
+			if db, err := models.GetCommonDB(ctx); err == nil {
 				var existing models.Scene
 				db.Where("scraper_id = ? AND title = ?", scraperID, sc.Title).First(&existing)
 				if existing.ID != 0 {
@@ -200,12 +201,14 @@ func KinkVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 func init() {
-	registerScraper("kinkvr", "KinkVR", "https://static.rlcontent.com/shared/KINK/skins/web-10/branding/favicon.png", "kink.com", KinkVR)
+	registerScraper("kinkvr", "KinkVR", "https://static.rlcontent.com/shared/KINK/skins/web-10/branding/favicon.png", "kink.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return KinkVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

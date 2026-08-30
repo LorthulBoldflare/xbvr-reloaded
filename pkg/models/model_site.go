@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -23,8 +26,8 @@ type Site struct {
 	SceneCount     int       `gorm:"-" json:"scene_count" xbvrbackup:"-"`
 }
 
-func (i *Site) Save() error {
-	db, _ := GetDB()
+func (i *Site) Save(ctx context.Context) error {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -37,22 +40,23 @@ func (i *Site) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (i *Site) GetIfExist(id string) error {
-	db, _ := GetDB()
+func (i *Site) GetIfExist(ctx context.Context, id string) error {
+	db, _ := GetDB(ctx)
 
 	return db.Where(&Site{ID: id}).First(i).Error
 }
 
-func InitSites() {
-	db, _ := GetDB()
+func InitSites(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
-	scrapers := GetScrapers()
+	scrapers := GetScrapers(ctx)
 	for i := range scrapers {
 		if !strings.HasSuffix(scrapers[i].ID, "-single_scene") {
 			var st Site
@@ -61,7 +65,7 @@ func InitSites() {
 			st.AvatarURL = scrapers[i].AvatarURL
 			st.IsBuiltin = true
 			st.MasterSiteID = scrapers[i].MasterSiteId
-			st.Save()
+			st.Save(ctx)
 		}
 	}
 }

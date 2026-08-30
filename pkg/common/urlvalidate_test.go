@@ -1,6 +1,8 @@
 package common
 
 import (
+	"context"
+
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +33,7 @@ func TestValidateOutboundURL(t *testing.T) {
 		{"", true},
 	}
 	for _, tt := range tests {
-		err := ValidateOutboundURL(tt.url)
+		err := ValidateOutboundURL(context.Background(), tt.url)
 		if (err != nil) != tt.wantErr {
 			t.Errorf("ValidateOutboundURL(%q) err = %v, wantErr %v", tt.url, err, tt.wantErr)
 		}

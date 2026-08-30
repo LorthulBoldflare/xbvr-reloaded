@@ -1,9 +1,11 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -43,15 +45,15 @@ type wetVRReleaseList struct {
 	} `json:"pagination"`
 }
 
-func fetchJSON(url string, target interface{}) error {
-	req, err := http.NewRequest("GET", url, nil)
+func fetchJSON(ctx context.Context, url string, target interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return err
 	}
 
-	httpConfig := GetCoreDomain(url) + "-scraper"
-	log.Debugf("Using Header/Cookies from %s", httpConfig)
-	SetupHtmlRequest(httpConfig, req)
+	httpConfig := GetCoreDomain(ctx, url) + "-scraper"
+	slog.DebugContext(ctx, "Using Header/Cookies from scraper config", "config", httpConfig)
+	SetupHtmlRequest(ctx, httpConfig, req)
 
 	req.Header.Set("x-site", "wetvr.com")
 	resp, err := ScraperHTTPClient.Do(req)
@@ -70,11 +72,11 @@ func fetchJSON(url string, target interface{}) error {
 	return json.Unmarshal(body, target)
 }
 
-func WetVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "wetvr"
 	siteID := "WetVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
 	processScene := func(scene wetVRRelease) {
 		baseURL := "https://wetvr.com"
@@ -150,13 +152,13 @@ func WetVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 		apiURL := fmt.Sprintf("https://wetvr.com/api/releases/%s", slug)
 
 		var scene wetVRRelease
-		if err := fetchJSON(apiURL, &scene); err != nil {
-			log.Error(err)
+		if err := fetchJSON(ctx, apiURL, &scene); err != nil {
+			slog.ErrorContext(ctx, "Failed to fetch scene data", "url", apiURL, "error", err)
 			return err
 		}
 
 		if scene.ID == 0 {
-			log.Errorf("[%s] Failed to get valid scene data for %s", scraperID, apiURL)
+			slog.ErrorContext(ctx, "Failed to get valid scene data", "scraper", scraperID, "url", apiURL)
 			return fmt.Errorf("invalid scene data received")
 		}
 
@@ -170,8 +172,8 @@ func WetVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 			// Skip per-page logging
 
 			var releases wetVRReleaseList
-			if err := fetchJSON(apiURL, &releases); err != nil {
-				log.Error(err)
+			if err := fetchJSON(ctx, apiURL, &releases); err != nil {
+				slog.ErrorContext(ctx, "Failed to fetch release list", "url", apiURL, "error", err)
 				return err
 			}
 
@@ -197,16 +199,18 @@ func WetVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 			page++
 		}
 
-		log.Infof("[%s] Successfully scraped %d new scenes", scraperID, sceneCount)
+		slog.InfoContext(ctx, "Successfully scraped new scenes", "scraper", scraperID, "count", sceneCount)
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 func init() {
-	registerScraper("wetvr", "WetVR", "https://wetvr.com/images/sites/wetvr/wetvr-favicon.ico", "wetvr.com", WetVR)
+	registerScraper("wetvr", "WetVR", "https://wetvr.com/images/sites/wetvr/wetvr-favicon.ico", "wetvr.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return WetVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

@@ -1,6 +1,12 @@
 package models
 
-import "github.com/avast/retry-go/v4"
+import (
+	"context"
+	"log/slog"
+	"os"
+
+	"github.com/avast/retry-go/v4"
+)
 
 type Action struct {
 	ID uint `gorm:"primary_key" json:"id"  xbvrbackup:"-"`
@@ -11,14 +17,14 @@ type Action struct {
 	NewValue      string `json:"new_value" sql:"type:text;" xbvrbackup:"new_value"`
 }
 
-func (a *Action) GetIfExist(id uint) error {
-	db, _ := GetDB()
+func (a *Action) GetIfExist(ctx context.Context, id uint) error {
+	db, _ := GetDB(ctx)
 
 	return db.Where(&Action{ID: id}).First(a).Error
 }
 
-func (a *Action) Save() {
-	db, _ := GetDB()
+func (a *Action) Save(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -31,11 +37,12 @@ func (a *Action) Save() {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 }
 
-func AddAction(sceneID string, actionType string, changedColumn string, newValue string) {
+func AddAction(ctx context.Context, sceneID string, actionType string, changedColumn string, newValue string) {
 	action := Action{
 		SceneID:       sceneID,
 		ActionType:    actionType,
@@ -43,5 +50,5 @@ func AddAction(sceneID string, actionType string, changedColumn string, newValue
 		NewValue:      newValue,
 	}
 
-	action.Save()
+	action.Save(ctx)
 }

@@ -1,8 +1,10 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"path"
 	"strconv"
@@ -17,11 +19,11 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func VRPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
+func VRPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	apiCollector := createCollector("vrporn.com")
+	apiCollector := createCollector(ctx, "vrporn.com")
 
 	page := 1
 	apiCollector.OnResponse(func(r *colly.Response) {
@@ -45,19 +47,19 @@ func VRPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 				// there maybe no site/studio if user is just scraping a scene url
 				studioId := scene.Get("studio.slug").String()
 				// see if we can find the site record, there may not be
-				commonDb, _ := models.GetCommonDB()
+				commonDb, _ := models.GetCommonDB(ctx)
 				var site models.Site
 				commonDb.Where(&models.Site{ID: sc.SiteID}).First(&site)
 
-				site.GetIfExist(studioId)
+				site.GetIfExist(ctx, studioId)
 				if site.Name != "" {
-					log.Infof("no vrporn scraper id using database %s", site.Name)
+					slog.InfoContext(ctx, "No vrporn scraper id, using database site name", "siteName", site.Name)
 					// the user has setup a custom site, use the name they specified
 					sc.Studio = site.Name
 				} else {
 					// the user has not setup a custom site, use the name from the api
 					sc.Studio = scene.Get("studio.name").String()
-					log.Infof("no vrporn scraper id using api %s", sc.Studio)
+					slog.InfoContext(ctx, "No vrporn scraper id, using api studio name", "studio", sc.Studio)
 				}
 			}
 
@@ -144,7 +146,7 @@ func VRPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 				page++
 				slug := strings.TrimSuffix(strings.ReplaceAll(siteURL, "https://vrporn.com/studio/", ""), "/")
 				url := "https://vrporn.com/proxy/api/content/v1/videos/studio/" + slug + "?page=" + strconv.Itoa(page) + "&limit=32&sort=new&is-ar=true"
-				WaitBeforeVisit("vrporn.com", apiCollector.Visit, url)
+				WaitBeforeVisit(ctx, "vrporn.com", apiCollector.Visit, url)
 			}
 		}
 	})
@@ -156,13 +158,13 @@ func VRPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		slug := strings.TrimSuffix(strings.ReplaceAll(siteURL, "https://vrporn.com/studio/", ""), "/")
 		//url:="https://vrporn.com/proxy/api/content/v1/videos/studio/"+slug+"?page=1&limit=32&sort=new&is-toys=true&is-ar=true"
 		url := "https://vrporn.com/proxy/api/content/v1/videos/studio/" + slug + "?page=" + strconv.Itoa(page) + "&limit=32&sort=new&is-ar=true"
-		WaitBeforeVisit("vrporn.com", apiCollector.Visit, url)
+		WaitBeforeVisit(ctx, "vrporn.com", apiCollector.Visit, url)
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
@@ -180,23 +182,23 @@ func addVRPornScraper(id string, name string, company string, avatarURL string, 
 	}
 
 	if masterSiteId == "" {
-		registerScraper(id, suffixedName, avatarURL, "vrporn.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return VRPorn(wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, "")
+		registerScraper(id, suffixedName, avatarURL, "vrporn.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return VRPorn(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, "")
 		})
 	} else {
-		registerAlternateScraper(id, suffixedName, avatarURL, "vrporn.com", masterSiteId, func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return VRPorn(wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, masterSiteId)
+		registerAlternateScraper(id, suffixedName, avatarURL, "vrporn.com", masterSiteId, func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return VRPorn(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, masterSiteId)
 		})
 	}
 }
 
 func init() {
-	registerScraper("vrporn-single_scene", "VRPorn - Other Studios", "", "vrporn.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-		return VRPorn(wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, "")
+	registerScraper("vrporn-single_scene", "VRPorn - Other Studios", "", "vrporn.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return VRPorn(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, "")
 	})
 
 	var scrapers config.ScraperList
-	scrapers.Load()
+	scrapers.Load(context.Background())
 	for _, scraper := range scrapers.XbvrScrapers.VrpornScrapers {
 		addVRPornScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, scraper.MasterSiteId)
 	}
@@ -205,26 +207,26 @@ func init() {
 	}
 }
 
-func VRPornTrailer(trailerConfig string) models.VideoSourceResponse {
+func VRPornTrailer(ctx context.Context, trailerConfig string) models.VideoSourceResponse {
 	var videolist models.VideoSourceResponse
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(trailerConfig), &params)
 
 	// setup a request and get cookies/headers
 	client := &http.Client{}
-	req, err := http.NewRequest("GET", params.SceneUrl, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", params.SceneUrl, nil)
 	if err != nil {
-		log.Infof("Error getting trailer info for %s, error %s", params.SceneUrl, err)
+		slog.InfoContext(ctx, "Error getting trailer info", "sceneUrl", params.SceneUrl, "error", err)
 		return videolist
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	SetupHtmlRequest(params.KVHttpConfig, req)
+	SetupHtmlRequest(ctx, params.KVHttpConfig, req)
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Infof("Error getting trailer info for %s, error %s", params.SceneUrl, err)
+		slog.InfoContext(ctx, "Error getting trailer info", "sceneUrl", params.SceneUrl, "error", err)
 		return videolist
 	}
 	defer resp.Body.Close()

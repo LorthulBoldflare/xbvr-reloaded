@@ -1,6 +1,7 @@
 package common
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,7 +18,7 @@ type SSRFSafeTransport struct {
 }
 
 func (t SSRFSafeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := ValidateOutboundURL(r.URL.String()); err != nil {
+	if err := ValidateOutboundURL(r.Context(), r.URL.String()); err != nil {
 		return nil, fmt.Errorf("outbound request blocked: %v", err)
 	}
 	base := t.Base
@@ -33,7 +34,7 @@ func (t SSRFSafeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // be loopback, link-local, private, unspecified or multicast. This blocks
 // SSRF against internal services (cloud metadata, localhost admin panels,
 // LAN devices).
-func ValidateOutboundURL(raw string) error {
+func ValidateOutboundURL(ctx context.Context, raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return fmt.Errorf("invalid URL: %v", err)

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func TestRestoreActionsOverwritePreservesHistory(t *testing.T) {
 			},
 		},
 	}
-	RestoreActions(bundle, true, nil, true, db)
+	RestoreActions(context.Background(), bundle, true, nil, true, db)
 
 	// history preserved
 	var historyCount int
@@ -123,7 +124,7 @@ func TestValidateBundle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateBundle(tc.data)
+			err := ValidateBundle(context.Background(), tc.data)
 			if tc.wantErr && err == nil {
 				t.Fatalf("expected error, got nil")
 			}

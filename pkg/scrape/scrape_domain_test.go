@@ -1,6 +1,9 @@
 package scrape
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestGetCoreDomain(t *testing.T) {
 	tests := []struct{ in, want string }{
@@ -16,8 +19,8 @@ func TestGetCoreDomain(t *testing.T) {
 		{"localhost", "localhost"},
 	}
 	for _, tt := range tests {
-		if got := GetCoreDomain(tt.in); got != tt.want {
-			t.Errorf("GetCoreDomain(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := GetCoreDomain(context.Background(), tt.in); got != tt.want {
+			t.Errorf("GetCoreDomain(context.Background(), %q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

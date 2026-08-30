@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -17,7 +18,7 @@ import (
 )
 
 // Helper function to get video name from URL
-func getVideoName(fileUrl string) (string, error) {
+func getVideoName(ctx context.Context, fileUrl string) (string, error) {
 	u, err := url.Parse(fileUrl)
 	if err != nil {
 		return "", err
@@ -29,12 +30,12 @@ func getVideoName(fileUrl string) (string, error) {
 	return filename, nil
 }
 
-func VRPHub(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, callback func(e *colly.HTMLElement, sc *models.ScrapedScene)) error {
+func VRPHub(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("vrphub.com")
-	siteCollector := createCollector("vrphub.com")
+	sceneCollector := createCollector(ctx, "vrphub.com")
+	siteCollector := createCollector(ctx, "vrphub.com")
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 		sc := e.Request.Ctx.GetAny("scene").(*models.ScrapedScene)
@@ -49,7 +50,7 @@ func VRPHub(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 				sc.Studio = strings.TrimSpace(e.Text)
 				sc.Site = sc.Studio
 				// see if we can find the site record, there may not be
-				db, _ := models.GetDB()
+				db, _ := models.GetDB(ctx)
 				var site models.Site
 				db.Where("name like ?", sc.Studio+"%VRPHub) or id = ?", sc.Studio, studioId).First(&site)
 				if site.ID != "" {
@@ -153,14 +154,14 @@ func VRPHub(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		// both places
 		filenames := map[string]bool{}
 		e.ForEach(`div.td-post-featured-video dl8-video source`, func(id int, e *colly.HTMLElement) {
-			filename, err := getVideoName(e.Attr("src"))
+			filename, err := getVideoName(ctx, e.Attr("src"))
 			if err != nil {
 				return
 			}
 			filenames[filename] = true
 		})
 		e.ForEach(`div.td-ss-main-content a.maxbutton:not(.maxbutton-get-the-full-video-now)`, func(id int, e *colly.HTMLElement) {
-			filename, err := getVideoName(e.Attr("href"))
+			filename, err := getVideoName(ctx, e.Attr("href"))
 			if err != nil {
 				return
 			}
@@ -171,7 +172,7 @@ func VRPHub(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 			sc.Filenames = append(sc.Filenames, filename)
 		}
 
-		callback(e, sc)
+		callback(ctx, e, sc)
 		out <- *sc
 	})
 
@@ -200,35 +201,35 @@ func VRPHub(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 				sc.Covers = append(sc.Covers, cover)
 			})
 
-			ctx := colly.NewContext()
-			ctx.Put("scene", &sc)
+			collyCtx := colly.NewContext()
+			collyCtx.Put("scene", &sc)
 
-			ScraperRateLimiterWait("vrphub.com")
-			err := sceneCollector.Request("GET", sceneURL, nil, ctx, nil)
-			ScraperRateLimiterCheckErrors("vrphub.com", err)
+			ScraperRateLimiterWait(ctx, "vrphub.com")
+			err := sceneCollector.Request("GET", sceneURL, nil, collyCtx, nil)
+			ScraperRateLimiterCheckErrors(ctx, "vrphub.com", err)
 		}
 	})
 
 	if singleSceneURL != "" {
 		sc := models.ScrapedScene{}
-		ctx := colly.NewContext()
-		ctx.Put("scene", &sc)
-		sceneCollector.Request("GET", singleSceneURL, nil, ctx, nil)
+		collyCtx := colly.NewContext()
+		collyCtx.Put("scene", &sc)
+		sceneCollector.Request("GET", singleSceneURL, nil, collyCtx, nil)
 	} else {
-		WaitBeforeVisit("vrphub.com", siteCollector.Visit, siteURL)
+		WaitBeforeVisit(ctx, "vrphub.com", siteCollector.Visit, siteURL)
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 // We can pass this noop callback for studios that require no modifications
-func noop(e *colly.HTMLElement, sc *models.ScrapedScene) {}
+func noop(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {}
 
-func vrhushCallback(e *colly.HTMLElement, sc *models.ScrapedScene) {
+func vrhushCallback(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {
 	// Scene ID - get from videos
 	var tmpVideoUrls []string
 	e.ForEach(`div.td-post-featured-video dl8-video`, func(id int, e *colly.HTMLElement) {
@@ -254,14 +255,14 @@ func vrhushCallback(e *colly.HTMLElement, sc *models.ScrapedScene) {
 	}
 }
 
-func stripzvrCallback(e *colly.HTMLElement, sc *models.ScrapedScene) {
+func stripzvrCallback(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {
 	// Remove prefix for StripzVR trailers
 	for i := range sc.Filenames {
 		sc.Filenames[i] = strings.TrimPrefix(sc.Filenames[i], "StripzVR-SAMPLE-")
 	}
 }
 
-func addVRPHubScraper(id string, name string, company string, avatarURL string, custom bool, siteURL string, callback func(e *colly.HTMLElement, sc *models.ScrapedScene)) {
+func addVRPHubScraper(ctx context.Context, id string, name string, company string, avatarURL string, custom bool, siteURL string, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) {
 	suffixedName := name + " (VRP Hub)"
 	siteNameSuffix := name
 	if custom {
@@ -273,27 +274,27 @@ func addVRPHubScraper(id string, name string, company string, avatarURL string, 
 		avatarURL = "https://cdn.vrphub.com/wp-content/uploads/2016/08/vrphubnew.png"
 	}
 
-	registerScraper(id, suffixedName, avatarURL, "vrphub.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-		return VRPHub(wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, callback)
+	registerScraper(id, suffixedName, avatarURL, "vrphub.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return VRPHub(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, siteNameSuffix, company, siteURL, singeScrapeAdditionalInfo, limitScraping, callback)
 	})
 }
 
 func init() {
-	registerScraper("vrphub-single_scene", "VRPHub - Other Studios", "", "vrphub.com", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-		return VRPHub(wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, noop)
+	registerScraper("vrphub-single_scene", "VRPHub - Other Studios", "", "vrphub.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return VRPHub(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "", "", "", "", singeScrapeAdditionalInfo, limitScraping, noop)
 	})
 	var scrapers config.ScraperList
-	scrapers.Load()
+	scrapers.Load(context.Background())
 	for _, scraper := range scrapers.XbvrScrapers.VrphubScrapers {
 		switch scraper.ID {
 		case "vr-hush-vrphub":
-			addVRPHubScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, vrhushCallback)
+			addVRPHubScraper(context.Background(), scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, vrhushCallback)
 		case "stripzvr-vrphub":
-			addVRPHubScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, stripzvrCallback)
+			addVRPHubScraper(context.Background(), scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, stripzvrCallback)
 		}
-		addVRPHubScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, noop)
+		addVRPHubScraper(context.Background(), scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, false, scraper.URL, noop)
 	}
 	for _, scraper := range scrapers.CustomScrapers.VrphubScrapers {
-		addVRPHubScraper(scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, true, scraper.URL, noop)
+		addVRPHubScraper(context.Background(), scraper.ID, scraper.Name, scraper.Company, scraper.AvatarUrl, true, scraper.URL, noop)
 	}
 }

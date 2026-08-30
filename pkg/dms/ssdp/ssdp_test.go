@@ -1,6 +1,7 @@
 package ssdp
 
 import (
+	"context"
 	"fmt"
 	"math/rand"
 	"net"
@@ -25,7 +26,7 @@ func TestParseMX(t *testing.T) {
 		{"", 0, true},
 	}
 	for _, tt := range tests {
-		got, err := parseMX(tt.in)
+		got, err := parseMX(context.Background(), tt.in)
 		if (err != nil) != tt.wantErr {
 			t.Errorf("parseMX(%q) err = %v, wantErr %v", tt.in, err, tt.wantErr)
 			continue
@@ -41,7 +42,7 @@ func TestMXDelayNeverPanics(t *testing.T) {
 	// huge MX values, panicking rand.Int63n in a per-packet goroutine and
 	// killing the whole process
 	for _, mxHeader := range []string{"1", "5", "1000000", "999999999999"} {
-		mx, err := parseMX(mxHeader)
+		mx, err := parseMX(context.Background(), mxHeader)
 		if err != nil {
 			t.Fatalf("parseMX(%q): %v", mxHeader, err)
 		}
@@ -89,7 +90,7 @@ func TestHandleFuzzedMSearch(t *testing.T) {
 	for _, mx := range mxValues {
 		t.Run(fmt.Sprintf("mx=%s", mx), func(t *testing.T) {
 			pkt := fmt.Sprintf("M-SEARCH * HTTP/1.1\r\nHost: %s\r\nMan: \"ssdp:discover\"\r\nMx: %s\r\nSt: ssdp:all\r\n\r\n", AddrString, mx)
-			srv.handle([]byte(pkt), sender) // must not panic
+			srv.handle(context.Background(), []byte(pkt), sender) // must not panic
 		})
 	}
 }

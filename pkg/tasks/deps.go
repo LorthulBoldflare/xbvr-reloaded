@@ -2,10 +2,12 @@ package tasks
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,34 +30,36 @@ var depsOnce sync.Once
 // on the system PATH take precedence over the application-local binaries; only
 // tools missing from both locations are downloaded. It runs at most once per
 // process and concurrent callers block until the first run completes.
-func CheckDependencies() {
-	depsOnce.Do(checkDependencies)
+func CheckDependencies(ctx context.Context) {
+	depsOnce.Do(func() {
+		checkDependencies(ctx)
+	})
 }
 
-func checkDependencies() {
+func checkDependencies(ctx context.Context) {
 	for _, tool := range []string{"ffprobe", "ffmpeg"} {
-		if path, found := findSystemBinary(tool); found {
-			log.Infof("Using %s from %s", tool, path)
+		if path, found := findSystemBinary(ctx, tool); found {
+			slog.InfoContext(ctx, "Using binary from system PATH", "tool", tool, "path", path)
 			continue
 		}
-		if _, err := os.Stat(getLocalBinPath(tool)); err == nil {
+		if _, err := os.Stat(getLocalBinPath(ctx, tool)); err == nil {
 			continue
 		}
-		log.Infof("%s not installed, downloading now...", tool)
-		if err := downloadFfbinaries(tool); err != nil {
-			log.Warnf("Failed to download %s: %v", tool, err)
+		slog.InfoContext(ctx, "Binary not installed, downloading now", "tool", tool)
+		if err := downloadFfbinaries(ctx, tool); err != nil {
+			slog.WarnContext(ctx, "Failed to download binary", "tool", tool, "error", err)
 		}
 	}
 
 	// Set path for go-ffprobe
-	ffprobe.SetFFProbeBinPath(GetBinPath("ffprobe"))
+	ffprobe.SetFFProbeBinPath(ctx, GetBinPath(ctx, "ffprobe"))
 }
 
 // resolveBinary ensures dependencies are set up and returns the path to the
 // requested tool, preferring PATH over the application-local binary.
-func resolveBinary(tool string) (string, error) {
-	CheckDependencies()
-	path := GetBinPath(tool)
+func resolveBinary(ctx context.Context, tool string) (string, error) {
+	CheckDependencies(ctx)
+	path := GetBinPath(ctx, tool)
 	if _, err := os.Stat(path); err != nil {
 		return "", errors.Wrapf(err, "%s not found in PATH or %s", tool, common.BinDir)
 	}
@@ -64,17 +68,17 @@ func resolveBinary(tool string) (string, error) {
 
 // GetBinPath resolves a tool from PATH first, then well-known system bin
 // directories, falling back to the application-local binary in common.BinDir.
-func GetBinPath(tool string) string {
-	if path, found := findSystemBinary(tool); found {
+func GetBinPath(ctx context.Context, tool string) string {
+	if path, found := findSystemBinary(ctx, tool); found {
 		return path
 	}
-	return getLocalBinPath(tool)
+	return getLocalBinPath(ctx, tool)
 }
 
 // findSystemBinary looks for a tool on PATH and in well-known bin
 // directories. Symlinks are accepted: os.Stat follows them, and the symlink
 // path itself is returned so the indirection is preserved.
-func findSystemBinary(tool string) (string, bool) {
+func findSystemBinary(ctx context.Context, tool string) (string, bool) {
 	if path, err := exec.LookPath(tool); err == nil {
 		return path, true
 	}
@@ -110,7 +114,7 @@ var binSearchDirs = func() []string {
 	return dirs
 }
 
-func getLocalBinPath(tool string) string {
+func getLocalBinPath(ctx context.Context, tool string) string {
 	path := filepath.Join(common.BinDir, tool)
 	if runtime.GOOS == "windows" {
 		path = path + ".exe"
@@ -140,7 +144,7 @@ var ffbinariesSHA256 = map[string]string{
 }
 
 // verifySHA256 checks the file at path against an expected hex SHA-256.
-func verifySHA256(path, expectedHex string) error {
+func verifySHA256(ctx context.Context, path, expectedHex string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -160,7 +164,7 @@ func verifySHA256(path, expectedHex string) error {
 // extractZipSafe extracts a zip archive into destDir, rejecting entries that
 // would escape the destination (ZipSlip). Replaces mholt/archiver v3, which
 // predates the ZipSlip fix.
-func extractZipSafe(zipPath, destDir string) error {
+func extractZipSafe(ctx context.Context, zipPath, destDir string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -211,7 +215,7 @@ func extractZipSafe(zipPath, destDir string) error {
 	return nil
 }
 
-func downloadFfbinaries(tool string) error {
+func downloadFfbinaries(ctx context.Context, tool string) error {
 	var platformId = ""
 	if runtime.GOOS == "windows" {
 		switch runtime.GOARCH {
@@ -258,26 +262,30 @@ func downloadFfbinaries(tool string) error {
 	url := gjson.Get(resp.String(), "bin."+platformId+"."+tool)
 
 	zipPath := filepath.Join(common.BinDir, tool+".zip")
-	err = downloadFile(url.String(), zipPath)
+	err = downloadFile(ctx, url.String(), zipPath)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(zipPath)
 
-	if err := verifySHA256(zipPath, expectedHash); err != nil {
+	if err := verifySHA256(ctx, zipPath, expectedHash); err != nil {
 		return err
 	}
 
-	if err := extractZipSafe(zipPath, common.BinDir); err != nil {
+	if err := extractZipSafe(ctx, zipPath, common.BinDir); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func downloadFile(url, destPath string) error {
+func downloadFile(ctx context.Context, url, destPath string) error {
 	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

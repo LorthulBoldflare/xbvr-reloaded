@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -14,15 +15,15 @@ import (
 	"golang.org/x/text/language"
 )
 
-func CariVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func CariVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "caribbeancomvr"
 	siteID := "CaribbeanCom VR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("en.caribbeancom.com", "www.caribbeancom.com")
-	siteCollector := createCollector("en.caribbeancom.com", "www.caribbeancom.com")
-	sceneCollectorJap := cloneCollector(sceneCollector)
+	sceneCollector := createCollector(ctx, "en.caribbeancom.com", "www.caribbeancom.com")
+	siteCollector := createCollector(ctx, "en.caribbeancom.com", "www.caribbeancom.com")
+	sceneCollectorJap := cloneCollector(ctx, sceneCollector)
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 
@@ -99,10 +100,10 @@ func CariVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		})
 
 		sceneURLJap := strings.Replace(strings.Replace(sc.HomepageURL, "eng/", "", 1), "en.", "www.", 1)
-		ctx := colly.NewContext()
-		ctx.Put("scene", sc)
+		reqCtx := colly.NewContext()
+		reqCtx.Put("scene", sc)
 
-		sceneCollectorJap.Request("GET", sceneURLJap, nil, ctx, nil)
+		sceneCollectorJap.Request("GET", sceneURLJap, nil, reqCtx, nil)
 	})
 
 	// Synopsis - Pull from Japanese site & translate
@@ -138,9 +139,9 @@ func CariVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 

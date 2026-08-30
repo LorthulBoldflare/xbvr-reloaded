@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/fcjr/aia-transport-go"
@@ -65,7 +66,7 @@ func (w *CacheHeaderResponseWriter) WriteHeader(statusCode int) {
 	w.ResponseWriter.WriteHeader(statusCode)
 }
 
-func ForceShortCacheHandler(next http.Handler) http.Handler {
+func ForceShortCacheHandler(ctx context.Context, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(&CacheHeaderResponseWriter{w}, r)
 	})

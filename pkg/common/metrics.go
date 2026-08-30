@@ -1,6 +1,7 @@
 package common
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"time"
@@ -8,7 +9,7 @@ import (
 	"github.com/lomik/go-whisper"
 )
 
-func GetMetric(name string) (*whisper.Whisper, error) {
+func GetMetric(ctx context.Context, name string) (*whisper.Whisper, error) {
 	retentions, _ := whisper.ParseRetentionDefs("1m:1d,1h:60d,12h:20y")
 	path := filepath.Join(MetricsDir, name+".wsp")
 
@@ -29,8 +30,8 @@ func GetMetric(name string) (*whisper.Whisper, error) {
 	return wsp, nil
 }
 
-func AddMetricPoint(name string, value float64) error {
-	db, err := GetMetric(name)
+func AddMetricPoint(ctx context.Context, name string, value float64) error {
+	db, err := GetMetric(ctx, name)
 	if err != nil {
 		return err
 	}

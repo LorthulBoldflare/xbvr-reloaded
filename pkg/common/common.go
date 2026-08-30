@@ -1,6 +1,9 @@
 package common
 
 import (
+	"log/slog"
+	"os"
+
 	"github.com/joho/godotenv"
 	"github.com/kelseyhightower/envconfig"
 )
@@ -37,6 +40,8 @@ func init() {
 
 	err := envconfig.Process("", &EnvConfig)
 	if err != nil {
-		Log.Fatal(err.Error())
+		// pre-main: no operation context exists yet
+		slog.Error(err.Error())
+		os.Exit(1)
 	}
 }

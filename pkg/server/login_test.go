@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -41,7 +42,7 @@ func TestIsPlayerClient(t *testing.T) {
 			if tt.rw != "" {
 				req.Header.Set("X-Requested-With", tt.rw)
 			}
-			if got := isPlayerClient(req); got != tt.want {
+			if got := isPlayerClient(context.Background(), req); got != tt.want {
 				t.Fatalf("isPlayerClient(ua=%q rw=%q) = %v, want %v", tt.ua, tt.rw, got, tt.want)
 			}
 		})
@@ -120,7 +121,7 @@ func TestLoginHandler(t *testing.T) {
 		if c == nil {
 			t.Fatal("expected xbvr_player_session cookie to be set")
 		}
-		if c.Value != config.PlayerSessionToken() {
+		if c.Value != config.PlayerSessionToken(context.Background()) {
 			t.Fatal("cookie value does not match PlayerSessionToken()")
 		}
 	})
@@ -160,7 +161,7 @@ func TestLoginHandler(t *testing.T) {
 	t.Run("GET with valid session cookie redirects straight to /web/", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://xbvr.local/login", nil)
 		req.Header.Set("User-Agent", deoUA)
-		req.AddCookie(&http.Cookie{Name: config.PlayerSessionCookieName, Value: config.PlayerSessionToken()})
+		req.AddCookie(&http.Cookie{Name: config.PlayerSessionCookieName, Value: config.PlayerSessionToken(context.Background())})
 		rec := httptest.NewRecorder()
 		loginHandler(rec, req)
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/web/" {

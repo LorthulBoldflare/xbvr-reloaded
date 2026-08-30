@@ -2,12 +2,13 @@ package dms
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -47,7 +48,7 @@ const (
 type transcodeSpec struct {
 	mimeType        string
 	DLNAProfileName string
-	Transcode       func(path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error)
+	Transcode       func(ctx context.Context, path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error)
 }
 
 var transcodes = map[string]transcodeSpec{
@@ -60,13 +61,14 @@ var transcodes = map[string]transcodeSpec{
 	"chromecast": {mimeType: "video/mp4", Transcode: transcode.ChromecastTranscode},
 }
 
-func makeDeviceUuid(unique string) string {
+func makeDeviceUuid(ctx context.Context, unique string) string {
 	h := md5.New()
 	if _, err := io.WriteString(h, unique); err != nil {
-		log.Panicf("makeDeviceUuid write failed: %s", err)
+		slog.ErrorContext(ctx, "makeDeviceUuid write failed", "error", err)
+		panic(err)
 	}
 	buf := h.Sum(nil)
-	return upnp.FormatUUID(buf)
+	return upnp.FormatUUID(ctx, buf)
 }
 
 // Groups the service definition with its XML description.
@@ -101,13 +103,13 @@ func init() {
 	}
 }
 
-func devices() []string {
+func devices(ctx context.Context) []string {
 	return []string{
 		"urn:schemas-upnp-org:device:MediaServer:1",
 	}
 }
 
-func serviceTypes() (ret []string) {
+func serviceTypes(ctx context.Context) (ret []string) {
 	for _, s := range services {
 		ret = append(ret, s.ServiceType)
 	}
@@ -120,7 +122,7 @@ func (me *Server) httpPort() int {
 // clientIPAllowed reports whether the remote address is permitted to use the
 // DLNA server. When Interfaces.DLNA.AllowedIP is empty all clients are
 // allowed (previous behavior); otherwise the client IP must be listed.
-func clientIPAllowed(remoteAddr string) bool {
+func clientIPAllowed(ctx context.Context, remoteAddr string) bool {
 	if len(config.Config.Interfaces.DLNA.AllowedIP) == 0 {
 		return true
 	}
@@ -135,14 +137,15 @@ func clientIPAllowed(remoteAddr string) bool {
 	return funk.ContainsString(config.Config.Interfaces.DLNA.AllowedIP, ip.String())
 }
 
-func (me *Server) serveHTTP() error {
+func (me *Server) serveHTTP(ctx context.Context) error {
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
 			// Enforce the DLNA IP allowlist on every endpoint (/res media,
 			// /icon, /rootDesc.xml, /scpd/*, /ctl, eventing) — previously only
 			// /ctl (SOAP control) was checked.
-			if !clientIPAllowed(r.RemoteAddr) {
-				log.Printf("not allowed client %s, %+v", r.RemoteAddr, config.Config.Interfaces.DLNA.AllowedIP)
+			if !clientIPAllowed(ctx, r.RemoteAddr) {
+				slog.WarnContext(ctx, "client not allowed", "remoteAddr", r.RemoteAddr, "allowedIPs", config.Config.Interfaces.DLNA.AllowedIP)
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
@@ -171,7 +174,7 @@ func (me *Server) serveHTTP() error {
 // An interface with these flags should be valid for SSDP.
 const ssdpInterfaceFlags = net.FlagUp | net.FlagMulticast
 
-func (me *Server) doSSDP() {
+func (me *Server) doSSDP(ctx context.Context) {
 	active := 0
 	stopped := make(chan struct{})
 	for _, if_ := range me.Interfaces {
@@ -180,7 +183,7 @@ func (me *Server) doSSDP() {
 			defer func() {
 				stopped <- struct{}{}
 			}()
-			me.ssdpInterface(if_)
+			me.ssdpInterface(ctx, if_)
 		}(if_)
 	}
 	for active > 0 {
@@ -190,11 +193,11 @@ func (me *Server) doSSDP() {
 }
 
 // Run SSDP server on an interface.
-func (me *Server) ssdpInterface(if_ net.Interface) {
+func (me *Server) ssdpInterface(ctx context.Context, if_ net.Interface) {
 	s := ssdp.Server{
 		Interface: if_,
-		Devices:   devices(),
-		Services:  serviceTypes(),
+		Devices:   devices(ctx),
+		Services:  serviceTypes(ctx),
 		Location: func(ip net.IP) string {
 			return me.location(ip)
 		},
@@ -202,7 +205,7 @@ func (me *Server) ssdpInterface(if_ net.Interface) {
 		UUID:           me.rootDeviceUUID,
 		NotifyInterval: me.NotifyInterval,
 	}
-	if err := s.Init(); err != nil {
+	if err := s.Init(ctx); err != nil {
 		if if_.Flags&ssdpInterfaceFlags != ssdpInterfaceFlags {
 			// Didn't expect it to work anyway.
 			return
@@ -213,16 +216,16 @@ func (me *Server) ssdpInterface(if_ net.Interface) {
 			// good.
 			return
 		}
-		log.Printf("error creating ssdp server on %s: %s", if_.Name, err)
+		slog.ErrorContext(ctx, "error creating ssdp server", "interface", if_.Name, "error", err)
 		return
 	}
-	defer s.Close()
-	log.Println("started SSDP on", if_.Name)
+	defer s.Close(ctx)
+	slog.InfoContext(ctx, "started SSDP", "interface", if_.Name)
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		if err := s.Serve(); err != nil {
-			log.Printf("%q: %q\n", if_.Name, err)
+		if err := s.Serve(ctx); err != nil {
+			slog.ErrorContext(ctx, "ssdp serve error", "interface", if_.Name, "error", err)
 		}
 	}()
 	select {
@@ -274,9 +277,9 @@ type Server struct {
 
 // UPnP SOAP service.
 type UPnPService interface {
-	Handle(action string, argsXML []byte, r *http.Request) (respArgs map[string]string, err error)
-	Subscribe(callback []*url.URL, timeoutSeconds int) (sid string, actualTimeout int, err error)
-	Unsubscribe(sid string) error
+	Handle(ctx context.Context, action string, argsXML []byte, r *http.Request) (respArgs map[string]string, err error)
+	Subscribe(ctx context.Context, callback []*url.URL, timeoutSeconds int) (sid string, actualTimeout int, err error)
+	Unsubscribe(ctx context.Context, sid string) error
 }
 
 type Cache interface {
@@ -300,7 +303,7 @@ type FfprobeCacheItem struct {
 
 // update the UPnP object fields from ffprobe data
 // priority is given the format section, and then the streams sequentially
-func itemExtra(item *upnpav.Object, info *ffprobe.Info) {
+func itemExtra(ctx context.Context, item *upnpav.Object, info *ffprobe.Info) {
 	setFromTags := func(m map[string]interface{}) {
 		for key, val := range m {
 			setIfUnset := func(s *string) {
@@ -329,7 +332,7 @@ type ffmpegInfoCacheKey struct {
 	ModTime int64
 }
 
-func transcodeResources(host, path, resolution, duration string) (ret []upnpav.Resource) {
+func transcodeResources(ctx context.Context, host, path, resolution, duration string) (ret []upnpav.Resource) {
 	ret = make([]upnpav.Resource, 0, len(transcodes))
 	for k, v := range transcodes {
 		ret = append(ret, upnpav.Resource{
@@ -337,7 +340,7 @@ func transcodeResources(host, path, resolution, duration string) (ret []upnpav.R
 				SupportTimeSeek: true,
 				Transcoded:      true,
 				ProfileName:     v.DLNAProfileName,
-			}.String()),
+			}.String(ctx)),
 			URL: (&url.URL{
 				Scheme: "http",
 				Host:   host,
@@ -354,12 +357,12 @@ func transcodeResources(host, path, resolution, duration string) (ret []upnpav.R
 	return
 }
 
-func parseDLNARangeHeader(val string) (ret dlna.NPTRange, err error) {
+func parseDLNARangeHeader(ctx context.Context, val string) (ret dlna.NPTRange, err error) {
 	if !strings.HasPrefix(val, "npt=") {
 		err = errors.New("bad prefix")
 		return
 	}
-	ret, err = dlna.ParseNPTRange(val[len("npt="):])
+	ret, err = dlna.ParseNPTRange(ctx, val[len("npt="):])
 	if err != nil {
 		return
 	}
@@ -369,14 +372,14 @@ func parseDLNARangeHeader(val string) (ret dlna.NPTRange, err error) {
 // Determines the time-based range to transcode, and sets the appropriate
 // headers. Returns !ok if there was an error and the caller should stop
 // handling the request.
-func handleDLNARange(w http.ResponseWriter, hs http.Header) (r dlna.NPTRange, partialResponse, ok bool) {
+func handleDLNARange(ctx context.Context, w http.ResponseWriter, hs http.Header) (r dlna.NPTRange, partialResponse, ok bool) {
 	if len(hs[http.CanonicalHeaderKey(dlna.TimeSeekRangeDomain)]) == 0 {
 		ok = true
 		return
 	}
 	partialResponse = true
 	h := hs.Get(dlna.TimeSeekRangeDomain)
-	r, err := parseDLNARangeHeader(h)
+	r, err := parseDLNARangeHeader(ctx, h)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -390,17 +393,17 @@ func handleDLNARange(w http.ResponseWriter, hs http.Header) (r dlna.NPTRange, pa
 	return
 }
 
-func (me *Server) serveDLNATranscode(w http.ResponseWriter, r *http.Request, path_ string, ts transcodeSpec, tsname string) {
+func (me *Server) serveDLNATranscode(ctx context.Context, w http.ResponseWriter, r *http.Request, path_ string, ts transcodeSpec, tsname string) {
 	w.Header().Set(dlna.TransferModeDomain, "Streaming")
 	w.Header().Set("content-type", ts.mimeType)
 	w.Header().Set(dlna.ContentFeaturesDomain, (dlna.ContentFeatures{
 		Transcoded:      true,
 		SupportTimeSeek: true,
-	}).String())
+	}).String(ctx))
 	// If a range of any kind is given, we have to respond with 206 if we're
 	// interpreting that range. Since only the DLNA range is handled in this
 	// function, it alone determines if we'll give a partial response.
-	range_, partialResponse, ok := handleDLNARange(w, r.Header)
+	range_, partialResponse, ok := handleDLNARange(ctx, w, r.Header)
 	if !ok {
 		return
 	}
@@ -419,12 +422,12 @@ func (me *Server) serveDLNATranscode(w http.ResponseWriter, r *http.Request, pat
 	os.MkdirAll(filepath.Dir(stderrPath), 0750)
 	logFile, err := os.Create(stderrPath)
 	if err != nil {
-		log.Printf("couldn't create transcode log file: %s", err)
+		slog.WarnContext(ctx, "couldn't create transcode log file", "error", err)
 	} else {
 		defer logFile.Close()
-		log.Printf("logging transcode to %q", stderrPath)
+		slog.InfoContext(ctx, "logging transcode", "path", stderrPath)
 	}
-	p, err := ts.Transcode(path_, range_.Start, range_.End-range_.Start, logFile)
+	p, err := ts.Transcode(ctx, path_, range_.Start, range_.End-range_.Start, logFile)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -448,14 +451,15 @@ func init() {
 	startTime = time.Now()
 }
 
-func getDefaultFriendlyName() string {
+func getDefaultFriendlyName(ctx context.Context) string {
 	return config.Config.Interfaces.DLNA.ServiceName
 }
 
-func xmlMarshalOrPanic(value interface{}) []byte {
+func xmlMarshalOrPanic(ctx context.Context, value interface{}) []byte {
 	ret, err := xml.MarshalIndent(value, "", "  ")
 	if err != nil {
-		log.Panicf("xmlMarshalOrPanic failed to marshal %v: %s", value, err)
+		slog.ErrorContext(ctx, "xmlMarshalOrPanic failed to marshal value", "error", err)
+		panic(err)
 	}
 	return ret
 }
@@ -504,7 +508,7 @@ func init() {
 }
 
 // Install handlers to serve SCPD for each UPnP service.
-func handleSCPDs(mux *http.ServeMux) {
+func handleSCPDs(ctx context.Context, mux *http.ServeMux) {
 	for _, s := range services {
 		mux.HandleFunc(s.SCPDURL, func(serviceDesc string) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) {
@@ -516,7 +520,7 @@ func handleSCPDs(mux *http.ServeMux) {
 }
 
 // Marshal SOAP response arguments into a response XML snippet.
-func marshalSOAPResponse(sa upnp.SoapAction, args map[string]string) []byte {
+func marshalSOAPResponse(ctx context.Context, sa upnp.SoapAction, args map[string]string) []byte {
 	soapArgs := make([]soap.Arg, 0, len(args))
 	for argName, value := range args {
 		soapArgs = append(soapArgs, soap.Arg{
@@ -524,21 +528,22 @@ func marshalSOAPResponse(sa upnp.SoapAction, args map[string]string) []byte {
 			Value:   value,
 		})
 	}
-	return []byte(fmt.Sprintf(`<u:%[1]sResponse xmlns:u="%[2]s">%[3]s</u:%[1]sResponse>`, sa.Action, sa.ServiceURN.String(), xmlMarshalOrPanic(soapArgs)))
+	return []byte(fmt.Sprintf(`<u:%[1]sResponse xmlns:u="%[2]s">%[3]s</u:%[1]sResponse>`, sa.Action, sa.ServiceURN.String(), xmlMarshalOrPanic(ctx, soapArgs)))
 }
 
 // Handle a SOAP request and return the response arguments or UPnP error.
-func (me *Server) soapActionResponse(sa upnp.SoapAction, actionRequestXML []byte, r *http.Request) (map[string]string, error) {
+func (me *Server) soapActionResponse(ctx context.Context, sa upnp.SoapAction, actionRequestXML []byte, r *http.Request) (map[string]string, error) {
 	service, ok := me.services[sa.Type]
 	if !ok {
 		// TODO: What's the invalid service error?!
 		return nil, upnp.Errorf(upnp.InvalidActionErrorCode, "Invalid service: %s", sa.Type)
 	}
-	return service.Handle(sa.Action, actionRequestXML, r)
+	return service.Handle(ctx, sa.Action, actionRequestXML, r)
 }
 
 // Handle a service control HTTP request.
 func (me *Server) serviceControlHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	clientIp, _, _ := net.SplitHostPort(r.RemoteAddr)
 	// Add IP to recents
 	isKnownIp := funk.ContainsString(config.RecentIPAddresses, net.ParseIP(clientIp).String())
@@ -550,7 +555,7 @@ func (me *Server) serviceControlHandler(w http.ResponseWriter, r *http.Request) 
 	// DMS endpoints.
 
 	soapActionString := r.Header.Get("SOAPACTION")
-	soapAction, err := upnp.ParseActionHTTPHeader(soapActionString)
+	soapAction, err := upnp.ParseActionHTTPHeader(ctx, soapActionString)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -561,41 +566,42 @@ func (me *Server) serviceControlHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// AwoX/1.1 UPnP/1.0 DLNADOC/1.50
-	// log.Println(r.UserAgent())
+	// slog.DebugContext(ctx, "SOAP request user agent", "userAgent", r.UserAgent())
 	w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
 	w.Header().Set("Ext", "")
 	w.Header().Set("Server", serverField)
 	soapRespXML, code := func() ([]byte, int) {
-		respArgs, err := me.soapActionResponse(soapAction, env.Body.Action, r)
+		respArgs, err := me.soapActionResponse(ctx, soapAction, env.Body.Action, r)
 		if err != nil {
-			upnpErr := upnp.ConvertError(err)
-			return xmlMarshalOrPanic(soap.NewFault("UPnPError", upnpErr)), 500
+			upnpErr := upnp.ConvertError(ctx, err)
+			return xmlMarshalOrPanic(ctx, soap.NewFault(ctx, "UPnPError", upnpErr)), 500
 		}
-		return marshalSOAPResponse(soapAction, respArgs), 200
+		return marshalSOAPResponse(ctx, soapAction, respArgs), 200
 	}()
 	bodyStr := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" standalone="yes"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>%s</s:Body></s:Envelope>`, soapRespXML)
 	w.WriteHeader(code)
 	if _, err := w.Write([]byte(bodyStr)); err != nil {
-		log.Print(err)
+		slog.ErrorContext(ctx, "error writing SOAP response", "error", err)
 	}
 }
 
-func safeFilePath(root, given string) string {
+func safeFilePath(ctx context.Context, root, given string) string {
 	return filepath.Join(root, filepath.FromSlash(path.Clean("/" + given))[1:])
 }
 
-func (s *Server) filePath(_path string) string {
-	return safeFilePath(s.RootObjectPath, _path)
+func (s *Server) filePath(ctx context.Context, _path string) string {
+	return safeFilePath(ctx, s.RootObjectPath, _path)
 }
 
 func (me *Server) serveIcon(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	sceneId := r.URL.Query().Get("scene")
 	if sceneId == "" {
 		return
 	}
 
 	var scene models.Scene
-	scene.GetIfExist(sceneId)
+	scene.GetIfExist(ctx, sceneId)
 
 	baseURL := "http://127.0.0.1:" + strconv.Itoa(config.Config.Server.Port) + "/img/scene-" + scene.SceneID + "/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
 	iconHTTPClient := &http.Client{Timeout: 10 * time.Second}
@@ -613,8 +619,8 @@ func (me *Server) serveIcon(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Now(), bytes.NewReader(bodyBytes))
 }
 
-func (server *Server) contentDirectoryInitialEvent(urls []*url.URL, sid string) {
-	body := xmlMarshalOrPanic(upnp.PropertySet{
+func (server *Server) contentDirectoryInitialEvent(ctx context.Context, urls []*url.URL, sid string) {
+	body := xmlMarshalOrPanic(ctx, upnp.PropertySet{
 		Properties: []upnp.Property{
 			{
 				Variable: upnp.Variable{
@@ -642,12 +648,12 @@ func (server *Server) contentDirectoryInitialEvent(urls []*url.URL, sid string) 
 		Space: "urn:schemas-upnp-org:event-1-0",
 	})
 	body = append([]byte(`<?xml version="1.0"?>`+"\n"), body...)
-	eventingLogger.Print(string(body))
+	slog.DebugContext(ctx, "initial event", "body", string(body))
 	for _, _url := range urls {
 		bodyReader := bytes.NewReader(body)
 		req, err := http.NewRequest("NOTIFY", _url.String(), bodyReader)
 		if err != nil {
-			log.Printf("Could not create a request to notify %s: %s", _url.String(), err)
+			slog.ErrorContext(ctx, "could not create a request to notify subscriber", "url", _url.String(), "error", err)
 			continue
 		}
 		req.Header["CONTENT-TYPE"] = []string{`text/xml; charset="utf-8"`}
@@ -657,17 +663,17 @@ func (server *Server) contentDirectoryInitialEvent(urls []*url.URL, sid string) 
 		req.Header["SEQ"] = []string{"0"}
 		// req.Header["TRANSFER-ENCODING"] = []string{"chunked"}
 		// req.ContentLength = int64(bodyReader.Len())
-		eventingLogger.Print(req.Header)
-		eventingLogger.Print("starting notify")
+		slog.DebugContext(ctx, "notify request", "headers", req.Header)
+		slog.DebugContext(ctx, "starting notify")
 		resp, err := eventNotifyHTTPClient.Do(req)
-		eventingLogger.Print("finished notify")
+		slog.DebugContext(ctx, "finished notify")
 		if err != nil {
-			log.Printf("Could not notify %s: %s", _url.String(), err)
+			slog.ErrorContext(ctx, "could not notify subscriber", "url", _url.String(), "error", err)
 			continue
 		}
-		eventingLogger.Print(resp)
+		slog.DebugContext(ctx, "notify response", "response", resp)
 		b, _ := io.ReadAll(resp.Body)
-		eventingLogger.Println(string(b))
+		slog.DebugContext(ctx, "notify response body", "body", string(b))
 		resp.Body.Close()
 	}
 }
@@ -679,9 +685,8 @@ func (server *Server) contentDirectoryInitialEvent(urls []*url.URL, sid string) 
 // itself in ValidCallbackURLs), which the SSRF guard would reject.
 var eventNotifyHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
-var eventingLogger = log.New(io.Discard, "", 0)
-
 func (server *Server) contentDirectoryEventSubHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if server.StallEventSubscribe {
 		// I have an LG TV that doesn't like my eventing implementation.
 		// Returning unimplemented (501?) errors, results in repeat subscribe
@@ -699,23 +704,23 @@ func (server *Server) contentDirectoryEventSubHandler(w http.ResponseWriter, r *
 		// TODO: Get eventing to work with the problematic TV.
 		t := time.Now()
 		<-w.(http.CloseNotifier).CloseNotify()
-		eventingLogger.Printf("stalled subscribe connection went away after %s", time.Since(t))
+		slog.DebugContext(ctx, "stalled subscribe connection went away", "elapsed", time.Since(t))
 		return
 	}
 	// The following code is a work in progress. It partially implements
 	// the spec on eventing but hasn't been completed as I have nothing to
 	// test it with.
-	eventingLogger.Print(r.Header)
+	slog.DebugContext(ctx, "event sub request", "headers", r.Header)
 	service := server.services["ContentDirectory"]
-	eventingLogger.Println(r.RemoteAddr, r.Method, r.Header.Get("SID"))
+	slog.DebugContext(ctx, "event sub request", "remoteAddr", r.RemoteAddr, "method", r.Method, "sid", r.Header.Get("SID"))
 	if r.Method == "SUBSCRIBE" && r.Header.Get("SID") == "" {
-		urls := upnp.ParseCallbackURLs(r.Header.Get("CALLBACK"))
-		eventingLogger.Println(urls)
+		urls := upnp.ParseCallbackURLs(ctx, r.Header.Get("CALLBACK"))
+		slog.DebugContext(ctx, "callback urls", "urls", urls)
 
 		// SSRF protection: only accept callback URLs that point back at the
 		// subscribing control point itself
 		subscriberHost, _, _ := net.SplitHostPort(r.RemoteAddr)
-		urls = upnp.ValidCallbackURLs(urls, net.ParseIP(subscriberHost))
+		urls = upnp.ValidCallbackURLs(ctx, urls, net.ParseIP(subscriberHost))
 		if len(urls) == 0 {
 			http.Error(w, "no acceptable callback URL", http.StatusPreconditionFailed)
 			return
@@ -723,15 +728,15 @@ func (server *Server) contentDirectoryEventSubHandler(w http.ResponseWriter, r *
 
 		var timeout int
 		fmt.Sscanf(r.Header.Get("TIMEOUT"), "Second-%d", &timeout)
-		eventingLogger.Println(timeout, r.Header.Get("TIMEOUT"))
-		sid, timeout, _ := service.Subscribe(urls, timeout)
+		slog.DebugContext(ctx, "subscribe timeout", "timeout", timeout, "header", r.Header.Get("TIMEOUT"))
+		sid, timeout, _ := service.Subscribe(ctx, urls, timeout)
 		w.Header()["SID"] = []string{sid}
 		w.Header()["TIMEOUT"] = []string{fmt.Sprintf("Second-%d", timeout)}
 		// TODO: Shouldn't have to do this to get headers logged.
 		w.WriteHeader(http.StatusOK)
 		go func() {
 			time.Sleep(100 * time.Millisecond)
-			server.contentDirectoryInitialEvent(urls, sid)
+			server.contentDirectoryInitialEvent(ctx, urls, sid)
 		}()
 	} else if r.Method == "UNSUBSCRIBE" {
 		sid := r.Header.Get("SID")
@@ -739,7 +744,7 @@ func (server *Server) contentDirectoryEventSubHandler(w http.ResponseWriter, r *
 			http.Error(w, "missing SID", http.StatusPreconditionFailed)
 			return
 		}
-		if err := service.Unsubscribe(sid); err != nil {
+		if err := service.Unsubscribe(ctx, sid); err != nil {
 			http.Error(w, err.Error(), http.StatusPreconditionFailed)
 			return
 		}
@@ -747,12 +752,13 @@ func (server *Server) contentDirectoryEventSubHandler(w http.ResponseWriter, r *
 	} else if r.Method == "SUBSCRIBE" {
 		http.Error(w, "meh", http.StatusPreconditionFailed)
 	} else {
-		eventingLogger.Printf("unhandled event method: %s", r.Method)
+		slog.DebugContext(ctx, "unhandled event method", "method", r.Method)
 	}
 }
 
-func (server *Server) initMux(mux *http.ServeMux) {
+func (server *Server) initMux(ctx context.Context, mux *http.ServeMux) {
 	mux.HandleFunc("/", func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
 		resp.Header().Set("content-type", "text/html")
 		err := rootTmpl.Execute(resp, struct {
 			Readonly bool
@@ -762,12 +768,13 @@ func (server *Server) initMux(mux *http.ServeMux) {
 			server.RootObjectPath,
 		})
 		if err != nil {
-			log.Println(err)
+			slog.ErrorContext(ctx, "error executing root template", "error", err)
 		}
 	})
 	mux.HandleFunc(contentDirectoryEventSubURL, server.contentDirectoryEventSubHandler)
 	mux.HandleFunc(iconPath, server.serveIcon)
 	mux.HandleFunc(resPath, func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		sceneId := r.URL.Query().Get("scene")
 		fileId, err := strconv.Atoi(r.URL.Query().Get("file"))
 		if err != nil {
@@ -778,9 +785,9 @@ func (server *Server) initMux(mux *http.ServeMux) {
 
 		if sceneId != "" {
 			var scene models.Scene
-			scene.GetIfExist(sceneId)
+			scene.GetIfExist(ctx, sceneId)
 
-			videoFiles, err := scene.GetVideoFiles()
+			videoFiles, err := scene.GetVideoFiles(ctx)
 			if err != nil || len(videoFiles) == 0 {
 				return
 			}
@@ -789,13 +796,13 @@ func (server *Server) initMux(mux *http.ServeMux) {
 
 		if fileId != 0 {
 			var file models.File
-			file.GetIfExistByPK(uint(fileId))
+			file.GetIfExistByPK(ctx, uint(fileId))
 
 			filePath = filepath.Join(file.Path, file.Filename)
 		}
 
 		if filePath != "" {
-			mimeType, err := MimeTypeByPath(filePath)
+			mimeType, err := MimeTypeByPath(r.Context(), filePath)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -841,7 +848,7 @@ func (server *Server) initMux(mux *http.ServeMux) {
 		w.Header().Set("server", serverField)
 		w.Write(server.rootDescXML)
 	})
-	handleSCPDs(mux)
+	handleSCPDs(ctx, mux)
 	mux.HandleFunc(serviceControlURL, server.serviceControlHandler)
 	for i, di := range server.Icons {
 		mux.HandleFunc(fmt.Sprintf("%s/%d", deviceIconPath, i), func(w http.ResponseWriter, r *http.Request) {
@@ -851,8 +858,8 @@ func (server *Server) initMux(mux *http.ServeMux) {
 	}
 }
 
-func (s *Server) initServices() (err error) {
-	urn, err := upnp.ParseServiceType(services[0].ServiceType)
+func (s *Server) initServices(ctx context.Context) (err error) {
+	urn, err := upnp.ParseServiceType(ctx, services[0].ServiceType)
 	if err != nil {
 		return
 	}
@@ -864,12 +871,12 @@ func (s *Server) initServices() (err error) {
 	return
 }
 
-func (srv *Server) Serve() (err error) {
-	if err = srv.initServices(); err != nil {
+func (srv *Server) Serve(ctx context.Context) (err error) {
+	if err = srv.initServices(ctx); err != nil {
 		return
 	}
 	srv.closed = make(chan struct{})
-	srv.FriendlyName = getDefaultFriendlyName()
+	srv.FriendlyName = getDefaultFriendlyName(ctx)
 	if srv.HTTPConn == nil {
 		srv.HTTPConn, err = net.Listen("tcp", "")
 		if err != nil {
@@ -879,7 +886,7 @@ func (srv *Server) Serve() (err error) {
 	if srv.Interfaces == nil {
 		ifs, err := net.Interfaces()
 		if err != nil {
-			log.Print(err)
+			slog.ErrorContext(ctx, "error listing network interfaces", "error", err)
 		}
 		var tmp []net.Interface
 		for _, if_ := range ifs {
@@ -894,7 +901,7 @@ func (srv *Server) Serve() (err error) {
 		srv.FFProbeCache = dummyFFProbeCache{}
 	}
 	srv.httpServeMux = http.NewServeMux()
-	srv.rootDeviceUUID = makeDeviceUuid(srv.FriendlyName)
+	srv.rootDeviceUUID = makeDeviceUuid(ctx, srv.FriendlyName)
 	srv.rootDescXML, err = xml.MarshalIndent(
 		upnp.DeviceDesc{
 			SpecVersion: upnp.SpecVersion{Major: 1, Minor: 0},
@@ -929,24 +936,24 @@ func (srv *Server) Serve() (err error) {
 		return
 	}
 	srv.rootDescXML = append([]byte(`<?xml version="1.0"?>`), srv.rootDescXML...)
-	log.Println("HTTP srv on", srv.HTTPConn.Addr())
-	srv.initMux(srv.httpServeMux)
+	slog.InfoContext(ctx, "HTTP server listening", "addr", srv.HTTPConn.Addr())
+	srv.initMux(ctx, srv.httpServeMux)
 	srv.ssdpStopped = make(chan struct{})
 	go func() {
-		srv.doSSDP()
+		srv.doSSDP(ctx)
 		close(srv.ssdpStopped)
 	}()
-	return srv.serveHTTP()
+	return srv.serveHTTP(ctx)
 }
 
-func (srv *Server) Close() (err error) {
+func (srv *Server) Close(ctx context.Context) (err error) {
 	close(srv.closed)
 	err = srv.HTTPConn.Close()
 	<-srv.ssdpStopped
 	return
 }
 
-func didl_lite(chardata string) string {
+func didl_lite(ctx context.Context, chardata string) string {
 	return `<DIDL-Lite` +
 		` xmlns:dc="http://purl.org/dc/elements/1.1/"` +
 		` xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"` +
@@ -969,30 +976,30 @@ func (me *Server) location(ip net.IP) string {
 }
 
 // IgnorePath detects if a file/directory should be ignored.
-func (server *Server) IgnorePath(path string) (bool, error) {
+func (server *Server) IgnorePath(ctx context.Context, path string) (bool, error) {
 	if !filepath.IsAbs(path) {
 		return false, fmt.Errorf("Path must be absolute: %s", path)
 	}
 	if server.IgnoreHidden {
-		if hidden, err := isHiddenPath(path); err != nil {
+		if hidden, err := isHiddenPath(ctx, path); err != nil {
 			return false, err
 		} else if hidden {
-			log.Print(path, " ignored: hidden")
+			slog.InfoContext(ctx, "path ignored", "path", path, "reason", "hidden")
 			return true, nil
 		}
 	}
 	if server.IgnoreUnreadable {
-		if readable, err := isReadablePath(path); err != nil {
+		if readable, err := isReadablePath(ctx, path); err != nil {
 			return false, err
 		} else if !readable {
-			log.Print(path, " ignored: unreadable")
+			slog.InfoContext(ctx, "path ignored", "path", path, "reason", "unreadable")
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func tryToOpenPath(path string) (bool, error) {
+func tryToOpenPath(ctx context.Context, path string) (bool, error) {
 	// Ugly but portable way to check if we can open a file/directory
 	if fh, err := os.Open(path); err == nil {
 		fh.Close()

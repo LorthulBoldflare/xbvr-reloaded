@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -39,7 +40,7 @@ func TestExtractZipSafe(t *testing.T) {
 	t.Run("extracts regular entries", func(t *testing.T) {
 		zipPath := makeZip(t, map[string]string{"ffmpeg": "#!/bin/fake\n"})
 		dest := t.TempDir()
-		if err := extractZipSafe(zipPath, dest); err != nil {
+		if err := extractZipSafe(context.Background(), zipPath, dest); err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(filepath.Join(dest, "ffmpeg"))
@@ -54,7 +55,7 @@ func TestExtractZipSafe(t *testing.T) {
 	t.Run("rejects traversal entries", func(t *testing.T) {
 		zipPath := makeZip(t, map[string]string{"../evil.sh": "pwned"})
 		dest := t.TempDir()
-		if err := extractZipSafe(zipPath, dest); err == nil {
+		if err := extractZipSafe(context.Background(), zipPath, dest); err == nil {
 			t.Fatal("expected traversal entry to be rejected")
 		}
 		if _, err := os.Stat(filepath.Join(dest, "..", "evil.sh")); err == nil {
@@ -71,11 +72,11 @@ func TestVerifySHA256(t *testing.T) {
 	}
 
 	sum := sha256.Sum256(content)
-	if err := verifySHA256(path, hex.EncodeToString(sum[:])); err != nil {
+	if err := verifySHA256(context.Background(), path, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatalf("expected valid hash to pass, got %v", err)
 	}
 
-	if err := verifySHA256(path, "0000000000000000000000000000000000000000000000000000000000000000"); err == nil {
+	if err := verifySHA256(context.Background(), path, "0000000000000000000000000000000000000000000000000000000000000000"); err == nil {
 		t.Fatal("expected hash mismatch to be rejected")
 	}
 }

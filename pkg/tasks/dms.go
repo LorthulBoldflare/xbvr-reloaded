@@ -2,9 +2,11 @@ package tasks
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/png"
 	"io"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"time"
@@ -32,7 +34,7 @@ type dmsConfig struct {
 var dmsServer *dms.Server
 var dmsStarted bool
 
-func initDMS() error {
+func initDMS(ctx context.Context) error {
 	var dmsConfig = &dmsConfig{
 		Path:           "",
 		IfName:         "",
@@ -60,7 +62,7 @@ func initDMS() error {
 				}
 			}
 			if err != nil {
-				log.Error(err)
+				slog.ErrorContext(ctx, "Error listing interfaces", "error", err)
 			}
 			var tmp []net.Interface
 			for _, if_ := range ifs {
@@ -84,14 +86,14 @@ func initDMS() error {
 				Height:     48,
 				Depth:      8,
 				Mimetype:   "image/png",
-				ReadSeeker: readIcon(config.Config.Interfaces.DLNA.ServiceImage, 48),
+				ReadSeeker: readIcon(ctx, config.Config.Interfaces.DLNA.ServiceImage, 48),
 			},
 			{
 				Width:      128,
 				Height:     128,
 				Depth:      8,
 				Mimetype:   "image/png",
-				ReadSeeker: readIcon(config.Config.Interfaces.DLNA.ServiceImage, 128),
+				ReadSeeker: readIcon(ctx, config.Config.Interfaces.DLNA.ServiceImage, 128),
 			},
 		},
 		StallEventSubscribe: dmsConfig.StallEventSubscribe,
@@ -102,55 +104,55 @@ func initDMS() error {
 	return nil
 }
 
-func getIconReader(fn string) (io.Reader, error) {
+func getIconReader(ctx context.Context, fn string) (io.Reader, error) {
 	b, err := ui.Assets.ReadFile("dist/dlna/" + fn + ".png")
 	return bytes.NewReader(b), err
 }
 
-func readIcon(path string, size uint) *bytes.Reader {
-	r, err := getIconReader(path)
+func readIcon(ctx context.Context, path string, size uint) *bytes.Reader {
+	r, err := getIconReader(ctx, path)
 	if err != nil {
-		log.Errorf("Cannot read DLNA icon %s: %v", path, err)
+		slog.ErrorContext(ctx, "Cannot read DLNA icon", "path", path, "error", err)
 		return bytes.NewReader(nil)
 	}
 	imageData, _, err := image.Decode(r)
 	if err != nil {
-		log.Errorf("Cannot decode DLNA icon %s: %v", path, err)
+		slog.ErrorContext(ctx, "Cannot decode DLNA icon", "path", path, "error", err)
 		return bytes.NewReader(nil)
 	}
-	return resizeImage(imageData, size)
+	return resizeImage(ctx, imageData, size)
 }
 
-func resizeImage(imageData image.Image, size uint) *bytes.Reader {
+func resizeImage(ctx context.Context, imageData image.Image, size uint) *bytes.Reader {
 	img := resize.Resize(size, size, imageData, resize.Lanczos3)
 	var buff bytes.Buffer
 	png.Encode(&buff, img)
 	return bytes.NewReader(buff.Bytes())
 }
 
-func StartDMS() {
-	if err := initDMS(); err != nil {
-		log.Errorf("DLNA server not started: %v", err)
+func StartDMS(ctx context.Context) {
+	if err := initDMS(ctx); err != nil {
+		slog.ErrorContext(ctx, "DLNA server not started", "error", err)
 		return
 	}
 	go func() {
-		log.Info("Starting DLNA")
-		if err := dmsServer.Serve(); err != nil {
-			log.Errorf("DLNA server stopped with error: %v", err)
+		slog.InfoContext(ctx, "Starting DLNA")
+		if err := dmsServer.Serve(ctx); err != nil {
+			slog.ErrorContext(ctx, "DLNA server stopped with error", "error", err)
 		}
 	}()
 	dmsStarted = true
 }
 
-func StopDMS() {
-	log.Info("Stopping DLNA")
-	err := dmsServer.Close()
+func StopDMS(ctx context.Context) {
+	slog.InfoContext(ctx, "Stopping DLNA")
+	err := dmsServer.Close(ctx)
 	if err != nil {
-		log.Errorf("Error stopping DLNA server: %v", err)
+		slog.ErrorContext(ctx, "Error stopping DLNA server", "error", err)
 	}
 	dmsStarted = false
 }
 
-func IsDMSStarted() bool {
+func IsDMSStarted(ctx context.Context) bool {
 	return dmsStarted
 }

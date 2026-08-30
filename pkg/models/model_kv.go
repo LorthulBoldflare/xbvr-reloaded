@@ -1,14 +1,20 @@
 package models
 
-import "github.com/avast/retry-go/v4"
+import (
+	"context"
+	"log/slog"
+	"os"
+
+	"github.com/avast/retry-go/v4"
+)
 
 type KV struct {
 	Key   string `json:"key" gorm:"primary_key"`
 	Value string `json:"value" sql:"type:text;"`
 }
 
-func (o *KV) Save() {
-	db, _ := GetDB()
+func (o *KV) Save(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -21,11 +27,12 @@ func (o *KV) Save() {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 }
 
-func (o *KV) Delete() {
-	db, _ := GetDB()
+func (o *KV) Delete(ctx context.Context) {
+	db, _ := GetDB(ctx)
 	db.Delete(&o)
 }

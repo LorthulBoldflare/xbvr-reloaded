@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -34,7 +35,7 @@ func onExit() {
 
 func onReady() {
 	go func() {
-		server.StartServer(version, commit, branch, date)
+		server.StartServer(context.Background(), version, commit, branch, date)
 	}()
 
 	if runtime.GOOS == "windows" {

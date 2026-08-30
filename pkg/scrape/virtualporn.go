@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,15 +15,15 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func Project1ServiceAPI(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, siteData *siteMetaData, limitScraping bool) error {
+func Project1ServiceAPI(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, siteData *siteMetaData, limitScraping bool) error {
 
 	// this scraper is non-standard in that it gathers info via an api rather than scraping html pages
 	defer wg.Done()
 
-	logScrapeStart(siteData.scraperID, siteData.siteID)
+	logScrapeStart(ctx, siteData.scraperID, siteData.siteID)
 	nextApiUrl := ""
-	siteCollector := createCollector(siteData.baseURL)
-	apiCollector := createCollector("site-api.project1service.com")
+	siteCollector := createCollector(ctx, siteData.baseURL)
+	apiCollector := createCollector(ctx, "site-api.project1service.com")
 	offset := 0
 	apiCollector.OnResponse(func(r *colly.Response) {
 		sceneListJson := gjson.ParseBytes(r.Body)
@@ -168,9 +170,9 @@ func Project1ServiceAPI(wg *models.ScrapeWG, updateSite bool, knownScenes []stri
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(siteData.scraperID)
+		updateSiteLastUpdate(ctx, siteData.scraperID)
 	}
-	logScrapeFinished(siteData.scraperID, siteData.siteID)
+	logScrapeFinished(ctx, siteData.scraperID, siteData.siteID)
 	return nil
 }
 
@@ -184,7 +186,7 @@ type siteMetaData struct {
 	studio      string
 }
 
-func VirtualPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func VirtualPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	bvrMetaData := siteMetaData{
 		scraperID:   "bvr",
 		siteID:      "VirtualPorn",
@@ -194,10 +196,10 @@ func VirtualPorn(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 		membersURL:  `https://site-ma.virtualporn.com/`,
 		studio:      "BangBros",
 	}
-	return Project1ServiceAPI(wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, &bvrMetaData, limitScraping)
+	return Project1ServiceAPI(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, &bvrMetaData, limitScraping)
 }
 
-func BrazzersVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func BrazzersVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	zzvrMetaData := siteMetaData{
 		scraperID:   "zzvr",
 		siteID:      "BrazzersVR",
@@ -207,7 +209,7 @@ func BrazzersVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 		membersURL:  `https://site-ma.brazzersvr.com/`,
 		studio:      "Brazzers",
 	}
-	return Project1ServiceAPI(wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, &zzvrMetaData, limitScraping)
+	return Project1ServiceAPI(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, &zzvrMetaData, limitScraping)
 }
 
 func init() {
@@ -216,9 +218,9 @@ func init() {
 }
 
 // one off conversion routine called by migrations.go
-func UpdateVirtualPornIds() {
-	collector := createCollector("virtualporn.com")
-	apiCollector := createCollector("site-api.project1service.com")
+func UpdateVirtualPornIds(ctx context.Context) {
+	collector := createCollector(ctx, "virtualporn.com")
+	apiCollector := createCollector(ctx, "site-api.project1service.com")
 	offset := 0
 	sceneCnt := 0
 
@@ -238,7 +240,7 @@ func UpdateVirtualPornIds() {
 	})
 
 	apiCollector.OnResponse(func(r *colly.Response) {
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		sceneListJson := gjson.ParseBytes(r.Body)
 		sceneCnt = int(sceneListJson.Get("meta.total").Int())
@@ -249,7 +251,7 @@ func UpdateVirtualPornIds() {
 			dateParts := strings.Split(apiScene.Get("dateReleased").String(), "T")
 			releasedDate := dateParts[0]
 			var scene models.Scene
-			scene.GetIfExist("bvr-" + id)
+			scene.GetIfExist(ctx, "bvr-"+id)
 			if scene.ID > 0 {
 				// get the next record, this one already matches the new id
 				return true
@@ -257,20 +259,20 @@ func UpdateVirtualPornIds() {
 			db.Where("scraper_id = ? and release_date_text = ?", "bvr", releasedDate).Find(&scene)
 			if scene.ID > 0 {
 				oldSceneId := scene.SceneID
-				log.Infof("Updating SceneId %s to %s ", oldSceneId, "bvr-"+id)
+				slog.InfoContext(ctx, "Updating SceneId", "oldSceneId", oldSceneId, "newSceneId", "bvr-"+id)
 				scene.LegacySceneID = scene.SceneID
 				scene.SceneID = "bvr-" + id
 				scene.SceneURL = "https://virtualporn.com/video/" + id + "/" + slugify.Slugify(strings.ReplaceAll(title, "'", ""))
 				scene.MemberURL = "https://site-ma.virtualporn.com/scene/" + id + "/" + slugify.Slugify(strings.ReplaceAll(title, "'", ""))
 
-				scene.Save()
+				scene.Save(ctx)
 				result := db.Model(&models.Action{}).Where("scene_id = ?", oldSceneId).Update("scene_id", scene.SceneID)
 				if result.Error != nil {
-					log.Infof("Converting Actions for VirtualPorn Scene %s to %s failed, %s", oldSceneId, scene.SceneID, result.Error)
+					slog.InfoContext(ctx, "Converting Actions for VirtualPorn scene failed", "oldSceneId", oldSceneId, "newSceneId", scene.SceneID, "error", result.Error)
 				}
 				result = db.Model(&models.ExternalReferenceLink{}).Where("internal_table = 'scenes' and internal_name_id = ?", oldSceneId).Update("internal_name_id", scene.SceneID)
 				if result.Error != nil {
-					log.Infof("Converting External Reference Links for VirtualPorn Scene %s to %s failed, %s", oldSceneId, scene.SceneID, result.Error)
+					slog.InfoContext(ctx, "Converting External Reference Links for VirtualPorn scene failed", "oldSceneId", oldSceneId, "newSceneId", scene.SceneID, "error", result.Error)
 				}
 			}
 			return true
@@ -284,7 +286,7 @@ func UpdateVirtualPornIds() {
 	collector.Visit("https://virtualporn.com/videos")
 
 	if sceneCnt == 0 {
-		log.Info("Unable to access VirtualPorn scenes, existing scenes could not be upgraded with new Scene Ids")
+		slog.InfoContext(ctx, "Unable to access VirtualPorn scenes, existing scenes could not be upgraded with new Scene Ids")
 	}
 
 }

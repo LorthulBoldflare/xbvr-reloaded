@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -71,13 +73,14 @@ func (i AkaResource) WebService() *restful.WebService {
 }
 
 func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -117,41 +120,42 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 			// create an actor to represent the aka group
 			akaActor.ID = 0
 			akaActor.Name = "aka:" + strings.Join(names, ",")
-			akaActor.Save()
+			akaActor.Save(ctx)
 
 			aka.ID = 0
 			aka.AkaActor = akaActor
 			aka.Akas = akaActorList
-			aka.Name = aka.AkaNameSortedAlphabetcally()
-			aka.Save()
+			aka.Name = aka.AkaNameSortedAlphabetcally(ctx)
+			aka.Save(ctx)
 		}
 	} else {
 		createResp := &ResponseAka{
 			Status: strings.Join(errors, ","),
 			Aka:    aka,
 		}
-		RefreshAka(&aka)
+		RefreshAka(ctx, &aka)
 		resp.WriteHeaderAndEntity(ret, createResp)
 		return
 	}
 
-	RefreshAka(&aka)
+	RefreshAka(ctx, &aka)
 	createResp := &ResponseAka{
 		Status: strings.Join(errors, ","),
 		Aka:    aka,
 	}
 
-	externalreference.LinkOnXbvrAkaGroups()
+	externalreference.LinkOnXbvrAkaGroups(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
 }
 
 func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteAka
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -170,7 +174,7 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 	}
 
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		resp.WriteHeaderAndEntity(http.StatusNotFound, nil)
 		return
 	}
@@ -183,39 +187,41 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 	akaActor.ID = aka.AkaActorId
 	db.Model(&akaActor).Association("Scenes").Clear() // delete scene links with aka
 	db.Delete(&akaActor)                              // delete aka actor
-	aka.UpdateAkaSceneCastRecords()
+	aka.UpdateAkaSceneCastRecords(ctx)
 }
 
 func (i AkaResource) getAkas(req *restful.Request, resp *restful.Response) {
-
+	ctx := req.Request.Context()
 	var akas []models.Aka
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	db.Preload("Actors").Find(&akas)
 	resp.WriteHeaderAndEntity(http.StatusOK, akas)
 }
 
 func (i AkaResource) getAka(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("aka-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var aka models.Aka
-	_ = aka.GetIfExistByPK(uint(sceneId))
+	_ = aka.GetIfExistByPK(ctx, uint(sceneId))
 
 	resp.WriteHeaderAndEntity(http.StatusOK, aka)
 }
 
 func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -245,7 +251,7 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 		}
 	}
 	if remainActorCount < 2 {
-		RefreshAka(&aka)
+		RefreshAka(ctx, &aka)
 		createResp := &ResponseAka{
 			Status: "A Group needs at least 2 actors. Delete the group instead",
 			Aka:    aka,
@@ -269,10 +275,10 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 		}
 	}
 
-	aka.Name = aka.AkaNameSortedAlphabetcally()
-	aka.Save()
+	aka.Name = aka.AkaNameSortedAlphabetcally(ctx)
+	aka.Save(ctx)
 
-	RefreshAka(&aka)
+	RefreshAka(ctx, &aka)
 	if len(errors) > 0 {
 		createResp := &ResponseAka{
 			Status: strings.Join(errors, ","),
@@ -291,13 +297,14 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 }
 
 func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -351,11 +358,11 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 	}
 
 	if actorCnt > 0 {
-		aka.Name = aka.AkaNameSortedAlphabetcally()
-		aka.Save()
+		aka.Name = aka.AkaNameSortedAlphabetcally(ctx)
+		aka.Save(ctx)
 	}
 
-	RefreshAka(&aka)
+	RefreshAka(ctx, &aka)
 	if len(errors) > 0 {
 		createResp := &ResponseAka{
 			Status: strings.Join(errors, ","),
@@ -372,9 +379,9 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
 
 }
-func RefreshAka(aka *models.Aka) {
-	db, _ := models.GetDB()
+func RefreshAka(ctx context.Context, aka *models.Aka) {
+	db, _ := models.GetDB(ctx)
 
-	aka.UpdateAkaSceneCastRecords()
+	aka.UpdateAkaSceneCastRecords(ctx)
 	db.Preload("AkaActor").Preload("Akas").Find(&aka)
 }

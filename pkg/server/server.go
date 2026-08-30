@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,12 +18,12 @@ import (
 	"github.com/gammazero/nexus/v3/wamp"
 	"github.com/go-openapi/spec"
 	"github.com/gorilla/mux"
-	wwwlog "github.com/gowww/log"
 	"github.com/gregjones/httpcache/diskcache"
 	"github.com/koding/websocketproxy"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/peterbourgon/diskv"
 	"github.com/rs/cors"
+	"log"
 	"willnorris.com/go/imageproxy"
 
 	"github.com/xbapps/xbvr/pkg/api"
@@ -37,10 +40,9 @@ import (
 
 var (
 	wsAddr = common.WsAddr
-	log    = &common.Log
 )
 
-func authHandle(pattern string, authEnabled bool, authSecret auth.SecretProvider, handler http.Handler) {
+func authHandle(ctx context.Context, pattern string, authEnabled bool, authSecret auth.SecretProvider, handler http.Handler) {
 	if authEnabled {
 		authenticator := auth.NewBasicAuthenticator("default", authSecret)
 		basicWrapped := authenticator.Wrap(func(res http.ResponseWriter, req *auth.AuthenticatedRequest) {
@@ -50,10 +52,11 @@ func authHandle(pattern string, authEnabled bool, authSecret auth.SecretProvider
 		// login) is accepted as an alternative to Basic Auth, so the headset
 		// browser reaches the Web UI without a second login.
 		http.HandleFunc(pattern, func(res http.ResponseWriter, req *http.Request) {
-			e := authlog.Start("ui", req, nil)
+			reqCtx := req.Context()
+			e := authlog.Start(reqCtx, "ui", req, nil)
 			defer e.Done()
-			markPresented(e, req)
-			if hasValidPlayerSession(req) {
+			markPresented(reqCtx, e, req)
+			if hasValidPlayerSession(reqCtx, req) {
 				e.AuthMethod = "cookie"
 				e.AuthResult = "accepted"
 				http.StripPrefix(pattern, handler).ServeHTTP(res, req)
@@ -62,11 +65,11 @@ func authHandle(pattern string, authEnabled bool, authSecret auth.SecretProvider
 			// The player credential pair (DeoVR/HereSphere) is accepted as an
 			// alternative to the UI credentials, and mints the session cookie
 			// so the Basic prompt does not reappear for every asset.
-			if user, password, ok := req.BasicAuth(); ok && checkPlayerBasicAuth(user, password) {
+			if user, password, ok := req.BasicAuth(); ok && checkPlayerBasicAuth(reqCtx, user, password) {
 				e.AuthMethod = "basic-player"
 				e.AuthUser = user
 				e.AuthResult = "success"
-				setPlayerSessionCookie(e, res)
+				setPlayerSessionCookie(reqCtx, e, res)
 				http.StripPrefix(pattern, handler).ServeHTTP(res, req)
 				return
 			}
@@ -78,29 +81,29 @@ func authHandle(pattern string, authEnabled bool, authSecret auth.SecretProvider
 	}
 }
 
-func StartServer(version, commit, branch, date string) {
+func StartServer(ctx context.Context, version, commit, branch, date string) {
 	common.CurrentVersion = version
 
-	config.LoadConfig()
-	common.CopyXbvrData()
+	config.LoadConfig(ctx)
+	common.CopyXbvrData(ctx)
 
 	// Remove old locks
-	models.RemoveAllLocks()
+	models.RemoveAllLocks(ctx)
 
-	migrations.Migrate("0024-drop-actions-old")
+	migrations.Migrate(ctx, "0024-drop-actions-old")
 
 	// Run migrations in background
 	go func() {
-		config.UpdateMigrationStatus("", 0, 0, "Starting database migrations...")
-		migrations.ProcessCustomSceneRemappingFiles()
-		migrations.Migrate("")
-		config.CompleteMigration()
+		config.UpdateMigrationStatus(ctx, "", 0, 0, "Starting database migrations...")
+		migrations.ProcessCustomSceneRemappingFiles(ctx)
+		migrations.Migrate(ctx, "")
+		config.CompleteMigration(ctx)
 	}()
 
-	go tasks.CheckDependencies()
-	models.CheckVolumes()
+	go tasks.CheckDependencies(ctx)
+	models.CheckVolumes(ctx)
 
-	models.InitSites()
+	models.InitSites(ctx)
 
 	restful.DefaultContainer.EnableContentEncoding(true)
 	restful.DefaultContainer.Filter(apiAuthFilter)
@@ -110,8 +113,8 @@ func StartServer(version, commit, branch, date string) {
 	ws.Route(ws.GET("/").To(func(req *restful.Request, resp *restful.Response) {
 		// Everyone lands on the login page first; a valid session cookie
 		// there forwards straight to the Web UI.
-		e := authlog.Start("root", req.Request, nil)
-		e.PlayerClient = isPlayerClient(req.Request)
+		e := authlog.Start(req.Request.Context(), "root", req.Request, nil)
+		e.PlayerClient = isPlayerClient(req.Request.Context(), req.Request)
 		e.RedirectTo = "/login"
 		e.Done()
 		resp.AddHeader("Location", "/login")
@@ -174,9 +177,9 @@ func StartServer(version, commit, branch, date string) {
 	restful.Add(restfulspec.NewOpenAPIService(restConfig))
 
 	// Static files
-	authHandle("/ui/", common.IsUIAuthEnabled(), common.GetUISecret, http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))
+	authHandle(ctx, "/ui/", common.IsUIAuthEnabled(ctx), common.GetUISecret, http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))
 	// New SPA (React), same auth semantics as /ui/.
-	authHandle("/web/", common.IsUIAuthEnabled(), common.GetUISecret, web.GetHandler(common.EnvConfig.Debug))
+	authHandle(ctx, "/web/", common.IsUIAuthEnabled(ctx), common.GetUISecret, web.GetHandler(common.EnvConfig.Debug))
 
 	// Login page (issues the xbvr_player_session cookie). Standalone
 	// handler: reachable without prior auth, open to all clients.
@@ -186,9 +189,9 @@ func StartServer(version, commit, branch, date string) {
 	// cache for attributed requests, and a NopCache for zero-id (unattributed,
 	// transient) requests. See ImageProxyContextHandler for the routing rule.
 	r := mux.NewRouter()
-	cachingProxy, noCacheProxy := newImageProxyBackends(filepath.Join(common.AppDir, "imageproxy"), false)
-	r.PathPrefix("/img/").Handler(newImageProxyHandler(cachingProxy, noCacheProxy))
-	hmp := NewHeatmapThumbnailProxy(cachingProxy, diskCache(filepath.Join(common.AppDir, "heatmapthumbnailproxy")))
+	cachingProxy, noCacheProxy := newImageProxyBackends(ctx, filepath.Join(common.AppDir, "imageproxy"), false)
+	r.PathPrefix("/img/").Handler(newImageProxyHandler(ctx, cachingProxy, noCacheProxy))
+	hmp := NewHeatmapThumbnailProxy(cachingProxy, diskCache(ctx, filepath.Join(common.AppDir, "heatmapthumbnailproxy")))
 	r.PathPrefix("/imghm/").Handler(http.StripPrefix("/imghm", hmp))
 	downloadhandler := DownloadHandler{}
 	r.PathPrefix("/download/").Handler(http.StripPrefix("/download/", downloadhandler))
@@ -213,9 +216,10 @@ func StartServer(version, commit, branch, date string) {
 		},
 	}
 
-	wampRouter, err := router.NewRouter(routerConfig, log)
+	wampRouter, err := router.NewRouter(routerConfig, log.Default())
 	if err != nil {
-		log.Fatal(err)
+		slog.ErrorContext(ctx, "Failed to create WAMP router", "error", err)
+		os.Exit(1)
 	}
 	defer wampRouter.Close()
 
@@ -224,14 +228,16 @@ func StartServer(version, commit, branch, date string) {
 	wss := router.NewWebsocketServer(wampRouter)
 	wsCloser, err := wss.ListenAndServe(wsAddr)
 	if err != nil {
-		log.Fatal(err)
+		slog.ErrorContext(ctx, "Failed to start websocket server", "error", err)
+		os.Exit(1)
 	}
 	defer wsCloser.Close()
 
 	// Proxy websocket
 	wsURL, err := url.Parse("ws://" + wsAddr)
 	if err != nil {
-		log.Fatal(err)
+		slog.ErrorContext(ctx, "Failed to parse websocket URL", "error", err)
+		os.Exit(1)
 	}
 
 	http.HandleFunc("/ws/", func(w http.ResponseWriter, req *http.Request) {
@@ -241,16 +247,17 @@ func StartServer(version, commit, branch, date string) {
 		// cross-origin (e.g. DNS-rebinding) page cannot authenticate. A valid
 		// player-session cookie (attached by the browser to the same-origin
 		// handshake) is accepted as an alternative credential.
-		e := authlog.Start("ws", req, nil)
-		markPresented(e, req)
-		if common.IsUIAuthEnabled() {
-			if hasValidPlayerSession(req) {
+		e := authlog.Start(req.Context(), "ws", req, nil)
+		reqCtx := req.Context()
+		markPresented(reqCtx, e, req)
+		if common.IsUIAuthEnabled(reqCtx) {
+			if hasValidPlayerSession(reqCtx, req) {
 				e.AuthMethod = "cookie"
 				e.AuthResult = "accepted"
 			} else {
 				user, password, ok := req.BasicAuth()
-				uiOK := ok && user == common.EnvConfig.UIUsername && checkUIPassword(password)
-				playerOK := !uiOK && checkPlayerBasicAuth(user, password)
+				uiOK := ok && user == common.EnvConfig.UIUsername && checkUIPassword(reqCtx, password)
+				playerOK := !uiOK && checkPlayerBasicAuth(reqCtx, user, password)
 				if !uiOK && !playerOK {
 					if ok {
 						e.AuthMethod = "basic"
@@ -282,9 +289,9 @@ func StartServer(version, commit, branch, date string) {
 		// browsers whose Origin headers cannot be relied upon, so a mismatch
 		// is logged but the request is allowed. Non-browser clients without
 		// an Origin header are unaffected.
-		if !wsOriginAllowed(req) {
-			log.Warnf("websocket request with non-matching Origin %q (Host %q) — allowing (non-standard browser)",
-				req.Header.Get("Origin"), req.Host)
+		if !wsOriginAllowed(reqCtx, req) {
+			slog.WarnContext(req.Context(), "websocket request with non-matching Origin — allowing (non-standard browser)",
+				"origin", req.Header.Get("Origin"), "host", req.Host)
 			e.Note("origin mismatch on handshake (allowed): Origin %q vs Host %q",
 				req.Header.Get("Origin"), req.Host)
 		}
@@ -302,28 +309,27 @@ func StartServer(version, commit, branch, date string) {
 	// without UI credentials there would be no bearer token to protect it,
 	// so the route is not registered at all (requests fall through to 404).
 	// See mcpAuthMiddleware for the token check.
-	if common.IsUIAuthEnabled() {
-		mcpServer := newMCPServer(version)
-		http.Handle("/mcp", mcpAuthMiddleware(mcp.NewStreamableHTTPHandler(
+	if common.IsUIAuthEnabled(ctx) {
+		mcpServer := newMCPServer(ctx, version)
+		http.Handle("/mcp", mcpAuthMiddleware(ctx, mcp.NewStreamableHTTPHandler(
 			func(r *http.Request) *mcp.Server { return mcpServer }, nil)))
 	}
 
-	// Attach logrus hook
-	wampHook := common.NewWampHook()
-	log.AddHook(wampHook)
+	// WAMP publishing of log lines is handled by the slog fanout handler
+	// installed in common.InitLogging (replaces the former logrus WampHook).
 
-	log.Infof("XBVR %v (build date %v) starting...", version, date)
+	slog.InfoContext(ctx, "XBVR starting", "version", version, "build_date", date)
 
 	// DMS
 	if config.Config.Interfaces.DLNA.Enabled {
-		go tasks.StartDMS()
+		go tasks.StartDMS(ctx)
 	}
 
 	// DeoVR remote
-	go session.DeoRemote()
+	go session.DeoRemote(ctx)
 
 	// Cron
-	SetupCron()
+	SetupCron(ctx)
 
 	// List binding addresses
 	addrs, _ := net.InterfaceAddrs()
@@ -336,24 +342,24 @@ func StartServer(version, commit, branch, date string) {
 	}
 
 	// Prepare state
-	tasks.UpdateState()
+	tasks.UpdateState(ctx)
 	config.State.Server.BoundIP = ips
-	config.SaveState()
+	config.SaveState(ctx)
 
-	log.Infof("Web UI available at %s", strings.Join(ips, ", "))
-	if common.IsUIAuthEnabled() {
-		log.Infof("MCP endpoint available at /mcp (Streamable HTTP)")
+	slog.InfoContext(ctx, "Web UI available", "addresses", strings.Join(ips, ", "))
+	if common.IsUIAuthEnabled(ctx) {
+		slog.InfoContext(ctx, "MCP endpoint available at /mcp (Streamable HTTP)")
 	} else {
-		log.Infof("MCP endpoint disabled (set UI_USERNAME/UI_PASSWORD to enable)")
+		slog.InfoContext(ctx, "MCP endpoint disabled (set UI_USERNAME/UI_PASSWORD to enable)")
 	}
-	log.Infof("Web UI Authentication enabled: %v", common.IsUIAuthEnabled())
-	log.Infof("Using database: %s", common.DATABASE_URL)
+	slog.InfoContext(ctx, "Web UI Authentication enabled", "enabled", common.IsUIAuthEnabled(ctx))
+	slog.InfoContext(ctx, "Using database", "database_url", common.DATABASE_URL)
 
 	httpAddr := fmt.Sprintf("%v:%v", config.Config.Server.BindAddress, config.Config.Server.Port)
 	if common.EnvConfig.DebugRequests {
-		log.Fatal(http.ListenAndServe(httpAddr, wwwlog.Handle(handler, &wwwlog.Options{Color: true})))
+		slog.ErrorContext(ctx, "HTTP server failed", "error", http.ListenAndServe(httpAddr, requestLogMiddleware(ctx, handler)))
 	} else {
-		log.Fatal(http.ListenAndServe(httpAddr, handler))
+		slog.ErrorContext(ctx, "HTTP server failed", "error", http.ListenAndServe(httpAddr, handler))
 	}
 }
 
@@ -368,9 +374,9 @@ func StartServer(version, commit, branch, date string) {
 // set it true: the DenyHosts list and the SSRF-safe transport wrapper are
 // then omitted (both block loopback by design), while the cache-header
 // forcing — the part of the transport that is xbvr code — stays in place.
-func newImageProxyBackends(cachePath string, skipBlocklist bool) (caching, noCache *imageproxy.Proxy) {
+func newImageProxyBackends(ctx context.Context, cachePath string, skipBlocklist bool) (caching, noCache *imageproxy.Proxy) {
 	transport := NewForceCacheTransport(skipBlocklist)
-	caching = imageproxy.NewProxy(transport, diskCache(cachePath))
+	caching = imageproxy.NewProxy(transport, diskCache(ctx, cachePath))
 	caching.ForceCache = true
 	noCache = imageproxy.NewProxy(transport, imageproxy.NopCache)
 	for _, p := range []*imageproxy.Proxy{caching, noCache} {
@@ -393,14 +399,23 @@ func newImageProxyBackends(cachePath string, skipBlocklist bool) (caching, noCac
 // newImageProxyHandler assembles the full /img handler chain: context
 // parsing, recording and cache routing, wrapped in the outgoing short
 // client-cache header override.
-func newImageProxyHandler(caching, noCache http.Handler) http.Handler {
-	return ForceShortCacheHandler(NewImageProxyContextHandler(caching, noCache))
+func newImageProxyHandler(ctx context.Context, caching, noCache http.Handler) http.Handler {
+	return ForceShortCacheHandler(ctx, NewImageProxyContextHandler(caching, noCache))
 }
 
-func diskCache(path string) *diskcache.Cache {
+func diskCache(ctx context.Context, path string) *diskcache.Cache {
 	d := diskv.New(diskv.Options{
 		BasePath:  path,
 		Transform: func(s string) []string { return []string{s[0:2], s[2:4]} },
 	})
 	return diskcache.NewWithDiskv(d)
+}
+
+// requestLogMiddleware logs each request at Debug level; it replaces the
+// former third-party gowww/log DebugRequests middleware.
+func requestLogMiddleware(ctx context.Context, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.DebugContext(r.Context(), "request", "method", r.Method, "path", r.URL.RequestURI(), "remote", r.RemoteAddr)
+		next.ServeHTTP(w, r)
+	})
 }

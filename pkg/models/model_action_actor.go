@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -17,14 +20,14 @@ type ActionActor struct {
 	NewValue      string `json:"new_value" sql:"type:text;" xbvrbackup:"new_value"`
 }
 
-func (a *ActionActor) GetIfExist(id uint) error {
-	db, _ := GetDB()
+func (a *ActionActor) GetIfExist(ctx context.Context, id uint) error {
+	db, _ := GetDB(ctx)
 
 	return db.Where(&ActionActor{ID: id}).First(a).Error
 }
 
-func (a *ActionActor) Save() {
-	db, _ := GetDB()
+func (a *ActionActor) Save(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -37,11 +40,12 @@ func (a *ActionActor) Save() {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 }
 
-func AddActionActor(actorId uint, source string, actionType string, changedColumn string, newValue string) {
+func AddActionActor(ctx context.Context, actorId uint, source string, actionType string, changedColumn string, newValue string) {
 	action := ActionActor{
 		ActorID:       actorId,
 		Source:        source,
@@ -50,11 +54,11 @@ func AddActionActor(actorId uint, source string, actionType string, changedColum
 		NewValue:      newValue,
 	}
 
-	action.Save()
+	action.Save(ctx)
 }
 
-func Find(actorName string, actionType string, source string, changed_column string, newValue string) []ActionActor {
-	db, _ := GetDB()
+func Find(ctx context.Context, actorName string, actionType string, source string, changed_column string, newValue string) []ActionActor {
+	db, _ := GetDB(ctx)
 
 	tx := db.Model(&ActionActor{})
 	if actorName != "" {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,7 +31,7 @@ func TestServeFileFromDir(t *testing.T) {
 	serve := func(target string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		rec := httptest.NewRecorder()
-		serveFileFromDir(rec, req, baseDir, false)
+		serveFileFromDir(context.Background(), rec, req, baseDir, false)
 		return rec
 	}
 

@@ -1,10 +1,11 @@
 package dms
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,7 +37,7 @@ type contentDirectoryService struct {
 	upnp.Eventing
 }
 
-func FormatDurationSexagesimal(d time.Duration) string {
+func FormatDurationSexagesimal(ctx context.Context, d time.Duration) string {
 	ns := d % time.Second
 	d /= time.Second
 	s := d % 60
@@ -56,9 +57,9 @@ func (cds *contentDirectoryService) updateIDString() string {
 
 // Turns the given entry and DMS host into a UPnP object. A nil object is
 // returned if the entry is not of interest.
-func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fileInfo os.FileInfo, host, userAgent string) (ret interface{}, err error) {
+func (me *contentDirectoryService) cdsObjectToUpnpavObject(ctx context.Context, cdsObject object, fileInfo os.FileInfo, host, userAgent string) (ret interface{}, err error) {
 	entryFilePath := cdsObject.FilePath()
-	ignored, err := me.IgnorePath(entryFilePath)
+	ignored, err := me.IgnorePath(ctx, entryFilePath)
 	if err != nil {
 		return
 	}
@@ -66,9 +67,9 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fil
 		return
 	}
 	obj := upnpav.Object{
-		ID:         cdsObject.ID(),
+		ID:         cdsObject.ID(ctx),
 		Restricted: 1,
-		ParentID:   cdsObject.ParentID(),
+		ParentID:   cdsObject.ParentID(ctx),
 	}
 	if fileInfo.IsDir() {
 		obj.Class = "object.container.storageFolder"
@@ -77,16 +78,16 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fil
 		return
 	}
 	if !fileInfo.Mode().IsRegular() {
-		// log.Printf("%s ignored: non-regular file", cdsObject.FilePath())
+		// slog.DebugContext(ctx, "path ignored: non-regular file", "path", cdsObject.FilePath())
 		return
 	}
-	mimeType, err := MimeTypeByPath(entryFilePath)
+	mimeType, err := MimeTypeByPath(ctx, entryFilePath)
 	if err != nil {
 		return
 	}
 	// Use IsMedia() below if images should be shown
 	if !mimeType.IsVideo() {
-		// log.Printf("%s ignored: non-media file (%s)", cdsObject.FilePath(), mimeType)
+		// slog.DebugContext(ctx, "path ignored: non-media file", "path", cdsObject.FilePath(), "mimeType", mimeType)
 		return
 	}
 	iconURI := (&url.URL{
@@ -139,7 +140,7 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fil
 		}).String(),
 		ProtocolInfo: fmt.Sprintf("http-get:*:%s:%s", mimeType, dlna.ContentFeatures{
 			SupportRange: true,
-		}.String()),
+		}.String(ctx)),
 		Bitrate:    nativeBitrate,
 		Duration:   resDuration,
 		Size:       uint64(fileInfo.Size()),
@@ -147,7 +148,7 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fil
 	})
 	if mimeType.IsVideo() {
 		if !me.NoTranscode {
-			item.Res = append(item.Res, transcodeResources(host, cdsObject.Path, resolution, resDuration)...)
+			item.Res = append(item.Res, transcodeResources(ctx, host, cdsObject.Path, resolution, resDuration)...)
 		}
 	}
 	if mimeType.IsVideo() || mimeType.IsImage() {
@@ -168,7 +169,7 @@ func (me *contentDirectoryService) cdsObjectToUpnpavObject(cdsObject object, fil
 	return
 }
 
-func (me *contentDirectoryService) xbaseFileToContainer(file models.File, parent string, host string) interface{} {
+func (me *contentDirectoryService) xbaseFileToContainer(ctx context.Context, file models.File, parent string, host string) interface{} {
 	obj := upnpav.Object{
 		ID:         fmt.Sprintf("file-%v", file.ID),
 		Restricted: 1,
@@ -194,7 +195,7 @@ func (me *contentDirectoryService) xbaseFileToContainer(file models.File, parent
 		}).String(),
 		ProtocolInfo: fmt.Sprintf("http-get:*:%s:%s", mimeType, dlna.ContentFeatures{
 			SupportRange: true,
-		}.String()),
+		}.String(ctx)),
 		Bitrate: uint(file.VideoBitRate),
 		// Duration:   resDuration,
 		Size: uint64(file.Size),
@@ -207,7 +208,7 @@ func (me *contentDirectoryService) xbaseFileToContainer(file models.File, parent
 // sceneToContainerWithFiles builds the container using preloaded video files,
 // so browse loops can batch-load files for all scenes at once instead of one
 // query per scene.
-func (me *contentDirectoryService) sceneToContainerWithFiles(scene models.Scene, parent string, host string, videoFiles []models.File) interface{} {
+func (me *contentDirectoryService) sceneToContainerWithFiles(ctx context.Context, scene models.Scene, parent string, host string, videoFiles []models.File) interface{} {
 	c := make([]string, 0)
 	for i := range scene.Cast {
 		c = append(c, scene.Cast[i].Name)
@@ -257,7 +258,7 @@ func (me *contentDirectoryService) sceneToContainerWithFiles(scene models.Scene,
 		}).String(),
 		ProtocolInfo: fmt.Sprintf("http-get:*:%s:%s", mimeType, dlna.ContentFeatures{
 			SupportRange: true,
-		}.String()),
+		}.String(ctx)),
 		Bitrate: uint(file.VideoBitRate),
 		// Duration:   resDuration,
 		Size: uint64(file.Size),
@@ -273,7 +274,7 @@ func (me *contentDirectoryService) sceneToContainerWithFiles(scene models.Scene,
 }
 
 // Returns all the upnpav objects in a directory.
-func (me *contentDirectoryService) readContainer(o object, host, userAgent string) (ret []interface{}, err error) {
+func (me *contentDirectoryService) readContainer(ctx context.Context, o object, host, userAgent string) (ret []interface{}, err error) {
 	sfis := sortableFileInfoSlice{
 		// TODO(anacrolix): Dig up why this special cast was added.
 		FoldersLast: strings.Contains(userAgent, `AwoX/1.1`),
@@ -285,9 +286,9 @@ func (me *contentDirectoryService) readContainer(o object, host, userAgent strin
 	sort.Sort(sfis)
 	for _, fi := range sfis.fileInfoSlice {
 		child := object{path.Join(o.Path, fi.Name()), me.RootObjectPath}
-		obj, err := me.cdsObjectToUpnpavObject(child, fi, host, userAgent)
+		obj, err := me.cdsObjectToUpnpavObject(ctx, child, fi, host, userAgent)
 		if err != nil {
-			log.Printf("error with %s: %s", child.FilePath(), err)
+			slog.ErrorContext(ctx, "error with object", "path", child.FilePath(), "error", err)
 			continue
 		}
 		if obj != nil {
@@ -298,7 +299,7 @@ func (me *contentDirectoryService) readContainer(o object, host, userAgent strin
 }
 
 // ContentDirectory object from ObjectID.
-func (me *contentDirectoryService) objectFromID(id string) (o object, err error) {
+func (me *contentDirectoryService) objectFromID(ctx context.Context, id string) (o object, err error) {
 	o.Path, err = url.QueryUnescape(id)
 	if err != nil {
 		return
@@ -316,7 +317,7 @@ func (me *contentDirectoryService) objectFromID(id string) (o object, err error)
 	return
 }
 
-func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http.Request) (map[string]string, error) {
+func (me *contentDirectoryService) Handle(ctx context.Context, action string, argsXML []byte, r *http.Request) (map[string]string, error) {
 	host := r.Host
 	// userAgent := r.UserAgent()
 	switch action {
@@ -334,7 +335,7 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 			return nil, err
 		}
 
-		obj, err := me.objectFromID(browse.ObjectID)
+		obj, err := me.objectFromID(ctx, browse.ObjectID)
 		if err != nil {
 			return nil, upnp.Errorf(upnpav.NoSuchObjectErrorCode, "%s", err.Error())
 		}
@@ -409,22 +410,22 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 			if obj.Path == "all" {
 				var r models.RequestSceneList
 				r.IsAccessible = optional.NewBool(true)
-				data := models.QueryScenesFull(r)
+				data := models.QueryScenesFull(ctx, r)
 
 				sceneIDs := make([]uint, 0, len(data.Scenes))
 				for i := range data.Scenes {
 					sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 				}
-				filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+				filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 				for i := range data.Scenes {
-					objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "all", host, filesByScene[data.Scenes[i].ID]))
+					objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "all", host, filesByScene[data.Scenes[i].ID]))
 				}
 			}
 
 			// Saved searches
 			if obj.Path == "saved-searches" {
 				var savedPlaylists []models.Playlist
-				db, _ := models.GetDB()
+				db, _ := models.GetDB(ctx)
 				db.Where("is_deo_enabled = ?", true).Order("ordering asc").Find(&savedPlaylists)
 
 				for _, playlist := range savedPlaylists {
@@ -442,29 +443,29 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				id := strings.Split(obj.Path, "/")
 
 				var savedPlaylist models.Playlist
-				db, _ := models.GetDB()
+				db, _ := models.GetDB(ctx)
 				db.Where("id = ?", id[1]).First(&savedPlaylist)
 
 				var r models.RequestSceneList
 				if err := json.Unmarshal([]byte(savedPlaylist.SearchParams), &r); err == nil {
 					r.IsAccessible = optional.NewBool(true)
 					r.IsAvailable = optional.NewBool(true)
-					data := models.QueryScenesFull(r)
+					data := models.QueryScenesFull(ctx, r)
 
 					sceneIDs := make([]uint, 0, len(data.Scenes))
 					for i := range data.Scenes {
 						sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 					}
-					filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+					filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 					for i := range data.Scenes {
-						objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "sites/"+id[1], host, filesByScene[data.Scenes[i].ID]))
+						objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "sites/"+id[1], host, filesByScene[data.Scenes[i].ID]))
 					}
 				}
 			}
 
 			// Sites
 			if obj.Path == "sites" {
-				data := models.GetDMSData()
+				data := models.GetDMSData(ctx)
 
 				for i := range data.Sites {
 					objs = append(objs, upnpav.Container{Object: upnpav.Object{
@@ -483,21 +484,21 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				var r models.RequestSceneList
 				r.IsAccessible = optional.NewBool(true)
 				r.Sites = []optional.String{optional.NewString(id[1])}
-				data := models.QueryScenesFull(r)
+				data := models.QueryScenesFull(ctx, r)
 
 				sceneIDs := make([]uint, 0, len(data.Scenes))
 				for i := range data.Scenes {
 					sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 				}
-				filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+				filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 				for i := range data.Scenes {
-					objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "sites/"+id[1], host, filesByScene[data.Scenes[i].ID]))
+					objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "sites/"+id[1], host, filesByScene[data.Scenes[i].ID]))
 				}
 			}
 
 			// Tags
 			if obj.Path == "tags" {
-				data := models.GetDMSData()
+				data := models.GetDMSData(ctx)
 
 				for i := range data.Tags {
 					objs = append(objs, upnpav.Container{Object: upnpav.Object{
@@ -516,21 +517,21 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				var r models.RequestSceneList
 				r.IsAccessible = optional.NewBool(true)
 				r.Tags = []optional.String{optional.NewString(id[1])}
-				data := models.QueryScenesFull(r)
+				data := models.QueryScenesFull(ctx, r)
 
 				sceneIDs := make([]uint, 0, len(data.Scenes))
 				for i := range data.Scenes {
 					sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 				}
-				filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+				filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 				for i := range data.Scenes {
-					objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "tags/"+id[1], host, filesByScene[data.Scenes[i].ID]))
+					objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "tags/"+id[1], host, filesByScene[data.Scenes[i].ID]))
 				}
 			}
 
 			// Actors
 			if obj.Path == "actors" {
-				data := models.GetDMSData()
+				data := models.GetDMSData(ctx)
 
 				for i := range data.Actors {
 					objs = append(objs, upnpav.Container{Object: upnpav.Object{
@@ -549,21 +550,21 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				var r models.RequestSceneList
 				r.IsAccessible = optional.NewBool(true)
 				r.Cast = []optional.String{optional.NewString(id[1])}
-				data := models.QueryScenesFull(r)
+				data := models.QueryScenesFull(ctx, r)
 
 				sceneIDs := make([]uint, 0, len(data.Scenes))
 				for i := range data.Scenes {
 					sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 				}
-				filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+				filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 				for i := range data.Scenes {
-					objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "actors/"+id[1], host, filesByScene[data.Scenes[i].ID]))
+					objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "actors/"+id[1], host, filesByScene[data.Scenes[i].ID]))
 				}
 			}
 
 			// Release date
 			if obj.Path == "released" {
-				data := models.GetDMSData()
+				data := models.GetDMSData(ctx)
 
 				for i := range data.ReleaseGroup {
 					objs = append(objs, upnpav.Container{Object: upnpav.Object{
@@ -582,27 +583,27 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				var r models.RequestSceneList
 				r.IsAccessible = optional.NewBool(true)
 				r.Released = optional.NewString(id[1])
-				data := models.QueryScenesFull(r)
+				data := models.QueryScenesFull(ctx, r)
 
 				sceneIDs := make([]uint, 0, len(data.Scenes))
 				for i := range data.Scenes {
 					sceneIDs = append(sceneIDs, data.Scenes[i].ID)
 				}
-				filesByScene, _ := models.GetVideoFilesForScenes(sceneIDs)
+				filesByScene, _ := models.GetVideoFilesForScenes(ctx, sceneIDs)
 				for i := range data.Scenes {
-					objs = append(objs, me.sceneToContainerWithFiles(data.Scenes[i], "released/"+id[1], host, filesByScene[data.Scenes[i].ID]))
+					objs = append(objs, me.sceneToContainerWithFiles(ctx, data.Scenes[i], "released/"+id[1], host, filesByScene[data.Scenes[i].ID]))
 				}
 			}
 
 			// Unmatched
 			if obj.Path == "not-matched" {
 				var files []models.File
-				db, _ := models.GetDB()
+				db, _ := models.GetDB(ctx)
 				db.Model(&files).Where("files.scene_id = 0").Find(&files)
 
 				for i := range files {
 					if _, err := os.Stat(filepath.Join(files[i].Path, files[i].Filename)); err == nil {
-						objs = append(objs, me.xbaseFileToContainer(files[i], "unmatched", host))
+						objs = append(objs, me.xbaseFileToContainer(ctx, files[i], "unmatched", host))
 					}
 				}
 			}
@@ -628,7 +629,7 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 			return map[string]string{
 				"TotalMatches":   fmt.Sprint(totalMatches),
 				"NumberReturned": fmt.Sprint(len(objs)),
-				"Result":         didl_lite(string(result)),
+				"Result":         didl_lite(ctx, string(result)),
 				"UpdateID":       me.updateIDString(),
 			}, nil
 		// case "BrowseMetadata":
@@ -669,16 +670,16 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 }
 
 // Returns the number of children this object has, such as for a container.
-func (cds *contentDirectoryService) objectChildCount(me object) int {
-	objs, err := cds.readContainer(me, "", "")
+func (cds *contentDirectoryService) objectChildCount(ctx context.Context, me object) int {
+	objs, err := cds.readContainer(ctx, me, "", "")
 	if err != nil {
-		log.Printf("error reading container: %s", err)
+		slog.ErrorContext(ctx, "error reading container", "error", err)
 	}
 	return len(objs)
 }
 
-func (cds *contentDirectoryService) objectHasChildren(obj object) bool {
-	return cds.objectChildCount(obj) != 0
+func (cds *contentDirectoryService) objectHasChildren(ctx context.Context, obj object) bool {
+	return cds.objectChildCount(ctx, obj) != 0
 }
 
 // Represents a ContentDirectory object.
@@ -693,9 +694,10 @@ func (o *object) FilePath() string {
 }
 
 // Returns the ObjectID for the object. This is used in various ContentDirectory actions.
-func (o object) ID() string {
+func (o object) ID(ctx context.Context) string {
 	if !path.IsAbs(o.Path) {
-		log.Panicf("Relative object path: %s", o.Path)
+		slog.ErrorContext(ctx, "relative object path", "path", o.Path)
+		panic(o.Path)
 	}
 	if len(o.Path) == 1 {
 		return "0"
@@ -709,12 +711,12 @@ func (o *object) IsRoot() bool {
 
 // Returns the object's parent ObjectID. Fortunately it can be deduced from the
 // ObjectID (for now).
-func (o object) ParentID() string {
+func (o object) ParentID(ctx context.Context) string {
 	if o.IsRoot() {
 		return "-1"
 	}
 	o.Path = path.Dir(o.Path)
-	return o.ID()
+	return o.ID(ctx)
 }
 
 // This function exists rather than just calling os.(*File).Readdir because I

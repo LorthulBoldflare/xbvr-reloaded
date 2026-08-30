@@ -3,6 +3,7 @@
 package dms
 
 import (
+	"context"
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
@@ -10,7 +11,7 @@ import (
 
 const hiddenAttributes = windows.FILE_ATTRIBUTE_HIDDEN | windows.FILE_ATTRIBUTE_SYSTEM
 
-func isHiddenPath(path string) (hidden bool, err error) {
+func isHiddenPath(ctx context.Context, path string) (hidden bool, err error) {
 	if path == filepath.VolumeName(path)+"\\" {
 		// Volumes always have the "SYSTEM" flag, so do not even test them
 		return false, nil
@@ -27,9 +28,9 @@ func isHiddenPath(path string) (hidden bool, err error) {
 		hidden = true
 		return
 	}
-	return isHiddenPath(filepath.Dir(path))
+	return isHiddenPath(ctx, filepath.Dir(path))
 }
 
-func isReadablePath(path string) (bool, error) {
-	return tryToOpenPath(path)
+func isReadablePath(ctx context.Context, path string) (bool, error) {
+	return tryToOpenPath(ctx, path)
 }

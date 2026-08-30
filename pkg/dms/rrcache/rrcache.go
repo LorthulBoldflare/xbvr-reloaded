@@ -4,6 +4,7 @@
 package rrcache
 
 import (
+	"context"
 	"math/rand"
 	"sync"
 )
@@ -22,7 +23,7 @@ type entry struct {
 	value interface{}
 }
 
-func New(capacity int64) *RRCache {
+func New(ctx context.Context, capacity int64) *RRCache {
 	return &RRCache{
 		capacity: capacity,
 		table:    make(map[interface{}]*entry),
@@ -30,13 +31,13 @@ func New(capacity int64) *RRCache {
 }
 
 // Returns the sum size of all items currently in the cache.
-func (c *RRCache) Size() int64 {
+func (c *RRCache) Size(ctx context.Context) int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.size
 }
 
-func (c *RRCache) Set(key interface{}, value interface{}, size int64) {
+func (c *RRCache) Set(ctx context.Context, key interface{}, value interface{}, size int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if size > c.capacity {
@@ -62,7 +63,7 @@ func (c *RRCache) Set(key interface{}, value interface{}, size int64) {
 	}
 }
 
-func (c *RRCache) Get(key interface{}) (value interface{}, ok bool) {
+func (c *RRCache) Get(ctx context.Context, key interface{}) (value interface{}, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.table[key]
@@ -79,7 +80,7 @@ type Item struct {
 
 // Return all items currently in the cache. This is made available for
 // serialization purposes.
-func (c *RRCache) Items() (itens []Item) {
+func (c *RRCache) Items(ctx context.Context) (itens []Item) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for k, e := range c.table {

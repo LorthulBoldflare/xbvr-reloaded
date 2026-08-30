@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 	"strconv"
@@ -25,14 +26,22 @@ type ffmpegCapabilities struct {
 	filters  string
 }
 
-func (c *ffmpegCapabilities) hasHwaccel(name string) bool { return hasToken(c.hwaccels, name) }
-func (c *ffmpegCapabilities) hasDecoder(name string) bool { return hasToken(c.decoders, name) }
-func (c *ffmpegCapabilities) hasEncoder(name string) bool { return hasToken(c.encoders, name) }
-func (c *ffmpegCapabilities) hasFilter(name string) bool  { return hasToken(c.filters, name) }
+func (c *ffmpegCapabilities) hasHwaccel(ctx context.Context, name string) bool {
+	return hasToken(ctx, c.hwaccels, name)
+}
+func (c *ffmpegCapabilities) hasDecoder(ctx context.Context, name string) bool {
+	return hasToken(ctx, c.decoders, name)
+}
+func (c *ffmpegCapabilities) hasEncoder(ctx context.Context, name string) bool {
+	return hasToken(ctx, c.encoders, name)
+}
+func (c *ffmpegCapabilities) hasFilter(ctx context.Context, name string) bool {
+	return hasToken(ctx, c.filters, name)
+}
 
 // hasToken reports whether name occurs as a whitespace-separated token in the
 // given ffmpeg listing output.
-func hasToken(output, name string) bool {
+func hasToken(ctx context.Context, output, name string) bool {
 	for _, field := range strings.Fields(output) {
 		if field == name {
 			return true
@@ -43,8 +52,8 @@ func hasToken(output, name string) bool {
 
 // queryFFmpeg runs an ffmpeg information command and returns its combined
 // output. It is a variable so tests can inject fixture output.
-var queryFFmpeg = func(path string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+var queryFFmpeg = func(ctx context.Context, path string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := buildCmdContext(ctx, path, args...)
 	var out bytes.Buffer
@@ -63,7 +72,7 @@ var (
 
 // detectFFmpegCapabilities inspects the given ffmpeg binary once per path and
 // caches the result.
-func detectFFmpegCapabilities(path string) (*ffmpegCapabilities, error) {
+func detectFFmpegCapabilities(ctx context.Context, path string) (*ffmpegCapabilities, error) {
 	capsMu.Lock()
 	defer capsMu.Unlock()
 
@@ -82,7 +91,7 @@ func detectFFmpegCapabilities(path string) (*ffmpegCapabilities, error) {
 		{[]string{"-hide_banner", "-filters"}, &caps.filters},
 	}
 	for _, q := range queries {
-		out, err := queryFFmpeg(path, q.args...)
+		out, err := queryFFmpeg(ctx, path, q.args...)
 		if err != nil {
 			return nil, err
 		}
@@ -102,8 +111,8 @@ const ffmpegSnippetTimeout = 5 * time.Minute
 // including a bounded stderr tail on failure. It is a variable so tests can
 // inject failures. The process is killed when it exceeds
 // ffmpegSnippetTimeout or when the user requests the preview queue to stop.
-var runFFmpeg = func(path string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), ffmpegSnippetTimeout)
+var runFFmpeg = func(ctx context.Context, path string, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, ffmpegSnippetTimeout)
 	defer cancel()
 
 	// Cancel early when the user stops preview generation, so a running
@@ -120,7 +129,7 @@ var runFFmpeg = func(path string, args ...string) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if previewStopRequested() {
+				if previewStopRequested(ctx) {
 					cancel()
 					return
 				}
@@ -135,20 +144,20 @@ var runFFmpeg = func(path string, args ...string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("ffmpeg failed to start: %w", err)
 	}
-	lowerProcessPriority(cmd)
+	lowerProcessPriority(ctx, cmd)
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("ffmpeg timed out after %v: %s", ffmpegSnippetTimeout, tailString(stderr.String(), 500))
+			return fmt.Errorf("ffmpeg timed out after %v: %s", ffmpegSnippetTimeout, tailString(ctx, stderr.String(), 500))
 		}
 		if ctx.Err() == context.Canceled {
 			return fmt.Errorf("ffmpeg stopped by user request")
 		}
-		return fmt.Errorf("ffmpeg failed: %w: %s", err, tailString(stderr.String(), 500))
+		return fmt.Errorf("ffmpeg failed: %w: %s", err, tailString(ctx, stderr.String(), 500))
 	}
 	return nil
 }
 
-func tailString(s string, max int) string {
+func tailString(ctx context.Context, s string, max int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > max {
 		return "..." + s[len(s)-max:]
@@ -184,7 +193,7 @@ type backendDef struct {
 	fullFilter    func(t *previewTranscoder) string
 }
 
-func (b backendDef) supportsCodec(codec string) bool {
+func (b backendDef) supportsCodec(ctx context.Context, codec string) bool {
 	for _, c := range b.codecs {
 		if c == codec {
 			return true
@@ -311,7 +320,7 @@ var (
 )
 
 // platformBackends returns backends in platform-native priority order.
-func platformBackends() []backendDef {
+func platformBackends(ctx context.Context) []backendDef {
 	switch runtime.GOOS {
 	case "darwin":
 		return []backendDef{videoToolboxBackend, cudaBackend, vulkanBackend}
@@ -341,7 +350,7 @@ type previewTranscoder struct {
 	current       int
 }
 
-func newPreviewTranscoder(ffmpegPath, inputFile, codec, pixFmt string, width, height int, flat bool, crop string, rect cropRect, resolution int, snippetLength float64, startTime int) (*previewTranscoder, error) {
+func newPreviewTranscoder(ctx context.Context, ffmpegPath, inputFile, codec, pixFmt string, width, height int, flat bool, crop string, rect cropRect, resolution int, snippetLength float64, startTime int) (*previewTranscoder, error) {
 	t := &previewTranscoder{
 		ffmpegPath:    ffmpegPath,
 		inputFile:     inputFile,
@@ -357,65 +366,70 @@ func newPreviewTranscoder(ffmpegPath, inputFile, codec, pixFmt string, width, he
 		startTime:     startTime,
 	}
 
-	caps, err := detectFFmpegCapabilities(ffmpegPath)
+	caps, err := detectFFmpegCapabilities(ctx, ffmpegPath)
 	if err != nil {
-		log.Warnf("FFmpeg capability detection failed, using software encoding: %v", err)
+		slog.WarnContext(ctx, "FFmpeg capability detection failed, using software encoding", "error", err)
 		caps = &ffmpegCapabilities{path: ffmpegPath}
 	}
 
-	t.candidates = t.buildCandidates(caps)
+	t.candidates = t.buildCandidates(ctx, caps)
 
 	validated := make([]previewCandidate, 0, len(t.candidates))
 	for _, c := range t.candidates {
-		if t.probe(c) {
+		if t.probe(ctx, c) {
 			validated = append(validated, c)
 		} else {
-			log.Debugf("Preview pipeline %s failed validation", c.name)
+			slog.DebugContext(ctx, "Preview pipeline failed validation", "pipeline", c.name)
 		}
 	}
 	if len(validated) == 0 {
 		return nil, fmt.Errorf("no working transcode pipeline found for %s with %s", inputFile, ffmpegPath)
 	}
 	t.candidates = validated
-	log.Infof("Preview pipeline for %s: %s (ffmpeg: %s)", inputFile, t.candidates[0].name, ffmpegPath)
+	slog.InfoContext(ctx, "Preview pipeline selected", "input", inputFile, "pipeline", t.candidates[0].name, "ffmpeg", ffmpegPath)
 	return t, nil
 }
 
 // buildCandidates returns all candidate pipelines in priority order, gated by
 // the advertised capabilities of the selected ffmpeg binary. The software
 // pipeline is always the final candidate.
-func (t *previewTranscoder) buildCandidates(caps *ffmpegCapabilities) []previewCandidate {
+func (t *previewTranscoder) buildCandidates(ctx context.Context, caps *ffmpegCapabilities) []previewCandidate {
 	var out []previewCandidate
 
 	// Most hardware encoders require even dimensions; use software for odd ones.
 	if t.resolution%2 == 0 {
-		for _, b := range platformBackends() {
-			out = append(out, t.backendCandidates(b, caps)...)
+		for _, b := range platformBackends(ctx) {
+			out = append(out, t.backendCandidates(ctx, b, caps)...)
 		}
 	}
 
-	out = append(out, previewCandidate{name: "software", build: t.softwareArgs})
+	out = append(out, previewCandidate{
+		name: "software",
+		build: func(start time.Duration, dest string) []string {
+			return t.softwareArgs(ctx, start, dest)
+		},
+	})
 	return out
 }
 
-func (t *previewTranscoder) backendCandidates(b backendDef, caps *ffmpegCapabilities) []previewCandidate {
-	if b.optInEnv != "" && !envEnabled(b.optInEnv) {
+func (t *previewTranscoder) backendCandidates(ctx context.Context, b backendDef, caps *ffmpegCapabilities) []previewCandidate {
+	if b.optInEnv != "" && !envEnabled(ctx, b.optInEnv) {
 		return nil
 	}
-	if !caps.hasEncoder(b.encoder) {
+	if !caps.hasEncoder(ctx, b.encoder) {
 		return nil
 	}
-	decode := caps.hasHwaccel(b.hwaccel) && b.supportsCodec(t.codec)
+	decode := caps.hasHwaccel(ctx, b.hwaccel) && b.supportsCodec(ctx, t.codec)
 
 	outputOpts := append([]string{"-c:v", b.encoder}, b.outputOpts...)
 
 	var out []previewCandidate
-	if decode && caps.hasFilter(b.filter) && (!b.fullFlatOnly || t.flat) {
+	if decode && caps.hasFilter(ctx, b.filter) && (!b.fullFlatOnly || t.flat) {
 		inputOpts := append(b.fullInputArgs(t), b.inputOpts...)
 		out = append(out, previewCandidate{
 			name: b.name + "-full",
 			build: func(start time.Duration, dest string) []string {
-				return t.snippetArgs(inputOpts, b.fullFilter(t), outputOpts, start, dest)
+				return t.snippetArgs(ctx, inputOpts, b.fullFilter(t), outputOpts, start, dest)
 			},
 		})
 	}
@@ -424,14 +438,14 @@ func (t *previewTranscoder) backendCandidates(b backendDef, caps *ffmpegCapabili
 		out = append(out, previewCandidate{
 			name: b.name + "-partial",
 			build: func(start time.Duration, dest string) []string {
-				return t.snippetArgs(inputOpts, t.cpuFilter(b.partialPixFmt), outputOpts, start, dest)
+				return t.snippetArgs(ctx, inputOpts, t.cpuFilter(ctx, b.partialPixFmt), outputOpts, start, dest)
 			},
 		})
 	}
 	out = append(out, previewCandidate{
 		name: b.name + "-encode",
 		build: func(start time.Duration, dest string) []string {
-			return t.snippetArgs(b.inputOpts, t.cpuFilter(b.partialPixFmt), outputOpts, start, dest)
+			return t.snippetArgs(ctx, b.inputOpts, t.cpuFilter(ctx, b.partialPixFmt), outputOpts, start, dest)
 		},
 	})
 	return out
@@ -439,25 +453,25 @@ func (t *previewTranscoder) backendCandidates(b backendDef, caps *ffmpegCapabili
 
 // envEnabled reports whether an opt-in environment variable is set to a
 // truthy value ("1", "true", ...).
-func envEnabled(name string) bool {
+func envEnabled(ctx context.Context, name string) bool {
 	v, err := strconv.ParseBool(os.Getenv(name))
 	return err == nil && v
 }
 
-func (t *previewTranscoder) cpuFilter(pixFmt string) string {
+func (t *previewTranscoder) cpuFilter(ctx context.Context, pixFmt string) string {
 	return fmt.Sprintf("crop=%s,scale=%d:%d,format=%s", t.crop, t.resolution, t.resolution, pixFmt)
 }
 
-func (t *previewTranscoder) softwareArgs(start time.Duration, dest string) []string {
-	return t.snippetArgs(nil, fmt.Sprintf("crop=%s,scale=%d:%d", t.crop, t.resolution, t.resolution), []string{"-pix_fmt", "yuv420p"}, start, dest)
+func (t *previewTranscoder) softwareArgs(ctx context.Context, start time.Duration, dest string) []string {
+	return t.snippetArgs(ctx, nil, fmt.Sprintf("crop=%s,scale=%d:%d", t.crop, t.resolution, t.resolution), []string{"-pix_fmt", "yuv420p"}, start, dest)
 }
 
 // snippetArgs assembles a full ffmpeg command line. inputOpts must be input
 // options (before -i); outputOpts are output options.
-func (t *previewTranscoder) snippetArgs(inputOpts []string, filter string, outputOpts []string, start time.Duration, dest string) []string {
+func (t *previewTranscoder) snippetArgs(ctx context.Context, inputOpts []string, filter string, outputOpts []string, start time.Duration, dest string) []string {
 	args := []string{"-y"}
 	args = append(args, inputOpts...)
-	args = append(args, "-ss", seekString(start), "-i", t.inputFile)
+	args = append(args, "-ss", seekString(ctx, start), "-i", t.inputFile)
 	if filter != "" {
 		args = append(args, "-vf", filter)
 	}
@@ -466,7 +480,7 @@ func (t *previewTranscoder) snippetArgs(inputOpts []string, filter string, outpu
 	return args
 }
 
-func seekString(start time.Duration) string {
+func seekString(ctx context.Context, start time.Duration) string {
 	return strings.TrimSuffix(timecode.New(start, timecode.IdentityRate).String(), ":00")
 }
 
@@ -482,7 +496,7 @@ var probeCache sync.Map
 
 // probe validates a candidate by running it briefly against the real input
 // with the null muxer.
-func (t *previewTranscoder) probe(c previewCandidate) bool {
+func (t *previewTranscoder) probe(ctx context.Context, c previewCandidate) bool {
 	if c.name == "software" {
 		return true
 	}
@@ -495,8 +509,8 @@ func (t *previewTranscoder) probe(c previewCandidate) bool {
 	args := c.build(time.Duration(t.startTime)*time.Second, "-")
 	// Replace the output destination with the null muxer.
 	args = append(args[:len(args)-1], "-f", "null", "-")
-	if err := runFFmpeg(t.ffmpegPath, args...); err != nil {
-		log.Debugf("Preview pipeline %s probe failed: %v", c.name, err)
+	if err := runFFmpeg(ctx, t.ffmpegPath, args...); err != nil {
+		slog.DebugContext(ctx, "Preview pipeline probe failed", "pipeline", c.name, "error", err)
 		return false
 	}
 
@@ -507,13 +521,13 @@ func (t *previewTranscoder) probe(c previewCandidate) bool {
 // renderSnippet renders one snippet, retrying with the next validated
 // candidate on failure. The successful candidate is used for the remaining
 // snippets of this scene to keep stream parameters concat-compatible.
-func (t *previewTranscoder) renderSnippet(start time.Duration, dest string) error {
+func (t *previewTranscoder) renderSnippet(ctx context.Context, start time.Duration, dest string) error {
 	var lastErr error
 	for t.current < len(t.candidates) {
 		c := t.candidates[t.current]
-		if err := runFFmpeg(t.ffmpegPath, c.build(start, dest)...); err != nil {
+		if err := runFFmpeg(ctx, t.ffmpegPath, c.build(start, dest)...); err != nil {
 			_ = os.Remove(dest)
-			log.Warnf("Preview snippet via %s failed, trying next pipeline: %v", c.name, err)
+			slog.WarnContext(ctx, "Preview snippet failed, trying next pipeline", "pipeline", c.name, "error", err)
 			lastErr = err
 			t.current++
 			continue

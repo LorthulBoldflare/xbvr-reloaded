@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,7 +24,7 @@ func TestGetBinPathPrefersPath(t *testing.T) {
 
 	common.BinDir = filepath.Join(dir, "appbin")
 
-	if got := GetBinPath("xbvr-test-tool"); got != fakeTool {
+	if got := GetBinPath(context.Background(), "xbvr-test-tool"); got != fakeTool {
 		t.Errorf("GetBinPath should prefer PATH, got %q want %q", got, fakeTool)
 	}
 }
@@ -44,7 +45,7 @@ func TestGetBinPathSearchesWellKnownDirs(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // not on PATH
 	common.BinDir = filepath.Join(dir, "appbin")
 
-	if got := GetBinPath("xbvr-wellknown-tool"); got != tool {
+	if got := GetBinPath(context.Background(), "xbvr-wellknown-tool"); got != tool {
 		t.Errorf("GetBinPath should find well-known dir, got %q want %q", got, tool)
 	}
 }
@@ -71,7 +72,7 @@ func TestGetBinPathAcceptsSymlink(t *testing.T) {
 	common.BinDir = filepath.Join(linkDir, "appbin")
 
 	// The symlink path itself is returned, preserving the indirection.
-	if got := GetBinPath("xbvr-link-tool"); got != linkTool {
+	if got := GetBinPath(context.Background(), "xbvr-link-tool"); got != linkTool {
 		t.Errorf("GetBinPath should accept symlink, got %q want %q", got, linkTool)
 	}
 }
@@ -96,8 +97,8 @@ func TestGetBinPathRejectsDanglingSymlinkAndNonExecutable(t *testing.T) {
 
 	for _, tool := range []string{"xbvr-dangling-tool", "xbvr-noexec-tool"} {
 		want := filepath.Join(common.BinDir, tool)
-		if got := GetBinPath(tool); got != want {
-			t.Errorf("GetBinPath(%q) should fall back to BinDir, got %q want %q", tool, got, want)
+		if got := GetBinPath(context.Background(), tool); got != want {
+			t.Errorf("GetBinPath(context.Background(), %q) should fall back to BinDir, got %q want %q", tool, got, want)
 		}
 	}
 }
@@ -112,7 +113,7 @@ func TestGetBinPathFallsBackToLocalBin(t *testing.T) {
 		want += ".exe"
 	}
 
-	if got := GetBinPath(tool); got != want {
+	if got := GetBinPath(context.Background(), tool); got != want {
 		t.Errorf("GetBinPath should fall back to BinDir, got %q want %q", got, want)
 	}
 }

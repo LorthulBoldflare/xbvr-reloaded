@@ -1,6 +1,8 @@
 package migrations
 
 import (
+	"context"
+
 	"encoding/json"
 	"testing"
 )
@@ -21,7 +23,7 @@ func TestReleaseMigrationsEmbedded(t *testing.T) {
 		if e.IsDir() {
 			continue
 		}
-		b, err := readReleaseMigrationFile(e.Name())
+		b, err := readReleaseMigrationFile(context.Background(), e.Name())
 		if err != nil {
 			t.Errorf("cannot read embedded migration file %s: %v", e.Name(), err)
 			continue
@@ -42,7 +44,7 @@ func TestReleaseMigrationsEmbedded(t *testing.T) {
 // TestReadReleaseMigrationFileMissing ensures unknown files report an error
 // instead of silently returning empty data.
 func TestReadReleaseMigrationFileMissing(t *testing.T) {
-	if _, err := readReleaseMigrationFile("does-not-exist.json"); err == nil {
+	if _, err := readReleaseMigrationFile(context.Background(), "does-not-exist.json"); err == nil {
 		t.Error("expected error for missing embedded migration file")
 	}
 }

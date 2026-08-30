@@ -1,6 +1,7 @@
 package common
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,7 +9,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func IsUIAuthEnabled() bool {
+func IsUIAuthEnabled(ctx context.Context) bool {
 	if EnvConfig.UIUsername != "" && EnvConfig.UIPassword != "" {
 		return true
 	} else {
@@ -22,8 +23,8 @@ func IsUIAuthEnabled() bool {
 // either changes, and (unlike the raw password) is safe to store in MCP
 // client configs: leaking it does not reveal the UI password. Returns ""
 // when UI auth is disabled (in which case /mcp is not served at all).
-func MCPToken() string {
-	if !IsUIAuthEnabled() {
+func MCPToken(ctx context.Context) string {
+	if !IsUIAuthEnabled(ctx) {
 		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(EnvConfig.UIPassword))

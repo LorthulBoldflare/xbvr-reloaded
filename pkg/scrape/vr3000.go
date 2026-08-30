@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -13,13 +14,13 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func VR3000(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func VR3000(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "vr3000"
 	siteID := "VR3000"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	siteCollector := createCollector("vr3000.com", "www.vr3000.com")
+	siteCollector := createCollector(ctx, "vr3000.com", "www.vr3000.com")
 
 	siteCollector.OnHTML(`.row.no-gutter`, func(e *colly.HTMLElement) {
 		sc := models.ScrapedScene{}
@@ -40,10 +41,10 @@ func VR3000(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 			sc.SiteID = tmp[len(tmp)-2]
 			sc.SceneID = slugify.Slugify(sc.Site) + "-" + sc.SiteID
 
-			comments := findComments(e.DOM.ChildrenFiltered("div"))
+			comments := findComments(ctx, e.DOM.ChildrenFiltered("div"))
 
 			// Release Date: 30 Sep 2016
-			tmpDate := strings.Split(getTextFromHTMLWithSelector(comments[0], "div"), ": ")[1]
+			tmpDate := strings.Split(getTextFromHTMLWithSelector(ctx, comments[0], "div"), ": ")[1]
 			releaseDate, _ := goment.New(strings.TrimSpace(tmpDate), "DD MMM YYYY")
 			sc.Released = releaseDate.Format("YYYY-MM-DD")
 
@@ -75,7 +76,7 @@ func VR3000(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 
 			downloadURLs := e.ChildAttrs(`div.welldescription ul.dropdown-menu a`, "href")
 			funk.ForEach(downloadURLs, func(u string) {
-				f := strings.Replace(getFilenameFromURL(u), "_TR", "", 1)
+				f := strings.Replace(getFilenameFromURL(ctx, u), "_TR", "", 1)
 				// VR3000 only started adding real links for newer scenes
 				if f != "join" {
 					sc.Filenames = append(sc.Filenames, f)
@@ -125,9 +126,9 @@ func VR3000(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 

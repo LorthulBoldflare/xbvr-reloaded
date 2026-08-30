@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestMigrationStatePublishesProgressAndCompletion(t *testing.T) {
 	originalState := State
@@ -15,12 +18,12 @@ func TestMigrationStatePublishesProgressAndCompletion(t *testing.T) {
 		message map[string]interface{}
 	}
 	var publications []publication
-	dispatchMigrationWS = func(topic string, message map[string]interface{}) {
+	dispatchMigrationWS = func(ctx context.Context, topic string, message map[string]interface{}) {
 		publications = append(publications, publication{topic: topic, message: message})
 	}
 
-	UpdateMigrationStatus("0088-indexes", 4, 10, "Adding indexes")
-	CompleteMigration()
+	UpdateMigrationStatus(context.Background(), "0088-indexes", 4, 10, "Adding indexes")
+	CompleteMigration(context.Background())
 
 	if len(publications) != 2 {
 		t.Fatalf("expected 2 publications, got %d", len(publications))

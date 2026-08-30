@@ -3,16 +3,17 @@
 package dms
 
 import (
+	"context"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-func isHiddenPath(path string) (bool, error) {
+func isHiddenPath(ctx context.Context, path string) (bool, error) {
 	return strings.Contains(path, "/."), nil
 }
 
-func isReadablePath(path string) (bool, error) {
+func isReadablePath(ctx context.Context, path string) (bool, error) {
 	err := unix.Access(path, unix.R_OK)
 	switch err {
 	case nil:

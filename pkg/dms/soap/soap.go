@@ -1,6 +1,7 @@
 package soap
 
 import (
+	"context"
 	"encoding/xml"
 )
 
@@ -41,7 +42,7 @@ type Fault struct {
 	Detail      FaultDetail `xml:"detail"`
 }
 
-func NewFault(s string, detail interface{}) *Fault {
+func NewFault(ctx context.Context, s string, detail interface{}) *Fault {
 	return &Fault{
 		FaultCode:   EnvelopeNS + ":Client",
 		FaultString: s,
@@ -59,7 +60,7 @@ type Envelope struct {
 
 /* XML marshalling of nested namespaces is broken.
 
-func NewEnvelope(action []byte) Envelope {
+func NewEnvelope(ctx context.Context, action []byte) Envelope {
 	return Envelope{
 		EncodingStyle: EncodingStyle,
 		Body:          Body{action},

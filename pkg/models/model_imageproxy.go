@@ -1,8 +1,10 @@
 package models
 
 import (
+	"context"
 	"crypto/md5" //nolint:gosec // dedupe hash only, not security-relevant (httpcache uses md5 the same way)
 	"encoding/hex"
+	"log/slog"
 	"time"
 
 	"github.com/jinzhu/gorm"
@@ -28,7 +30,7 @@ type ImageProxyEntry struct {
 
 // ImageProxyURLHash derives the dedupe hash for a remote URL + options pair.
 // Kept out of the URL column so the unique index stays small enough for MySQL.
-func ImageProxyURLHash(url, options string) string {
+func ImageProxyURLHash(ctx context.Context, url, options string) string {
 	sum := md5.Sum([]byte(url + "\x1f" + options))
 	return hex.EncodeToString(sum[:])
 }
@@ -36,14 +38,14 @@ func ImageProxyURLHash(url, options string) string {
 // RecordImageProxyEntry best-effort records an image<->entity association.
 // Errors are logged at debug level and swallowed: recording must never affect
 // serving the image.
-func RecordImageProxyEntry(db *gorm.DB, context, url, options string) {
+func RecordImageProxyEntry(ctx context.Context, db *gorm.DB, context, url, options string) {
 	if db == nil || context == "" || url == "" {
 		return
 	}
 
 	entry := ImageProxyEntry{
 		Context: context,
-		URLHash: ImageProxyURLHash(url, options),
+		URLHash: ImageProxyURLHash(ctx, url, options),
 		URL:     url,
 		Options: options,
 	}
@@ -51,6 +53,6 @@ func RecordImageProxyEntry(db *gorm.DB, context, url, options string) {
 		Attrs(ImageProxyEntry{URL: url, Options: options}).
 		FirstOrCreate(&entry).Error
 	if err != nil {
-		log.Debugf("imageproxy: failed to record entry for context %q: %v", context, err)
+		slog.DebugContext(ctx, "imageproxy: failed to record entry", "context", context, "error", err)
 	}
 }

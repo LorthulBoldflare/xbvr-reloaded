@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -173,20 +175,21 @@ func (i SceneResource) WebService() *restful.WebService {
 }
 
 func (i SceneResource) createCustomScene(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	// Get request data
 	var r RequestCustomScene
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	// Get scene id
 	currentTime := time.Now()
 	if r.SceneID == "" {
-		log.Info("SceneID missing from request!")
+		slog.InfoContext(ctx, "SceneID missing from request")
 		r.SceneID = "Custom-" + currentTime.Format("2006010215040506")
 	}
 	r.SceneID = slugify.Slugify(r.SceneID)
@@ -205,47 +208,48 @@ func (i SceneResource) createCustomScene(req *restful.Request, resp *restful.Res
 		scene.Filenames = append(scene.Filenames, r.Filename)
 	}
 
-	log.Infof("Creating custom scene: \"%v\" \"%v\"", scene.SceneID, scene.Title)
+	slog.InfoContext(ctx, "Creating custom scene", "scene_id", scene.SceneID, "title", scene.Title)
 
 	// Create custom scene
-	models.SceneCreateUpdateFromExternal(db, scene)
+	models.SceneCreateUpdateFromExternal(ctx, db, scene)
 
 	// Return resulting scene
 	var resultingScene models.Scene
-	err = resultingScene.GetIfExist(scene.SceneID)
+	err = resultingScene.GetIfExist(ctx, scene.SceneID)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get scene", "error", err)
 		return
 	}
 
 	// Update search index with new scene
 	scenes := []models.Scene{resultingScene}
-	tasks.IndexScenes(&scenes)
+	tasks.IndexScenes(ctx, &scenes)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, resultingScene)
 }
 
 func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteScene
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	var scene models.Scene
 	err = db.First(&scene, r.SceneID).Error
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to find scene", "error", err)
 		return
 	}
 
-	files, _ := scene.GetFiles()
+	files, _ := scene.GetFiles(ctx)
 	for _, file := range files {
 		file.SceneID = 0
-		file.Save()
+		file.Save(ctx)
 	}
 	db.Delete(&scene)
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
@@ -255,7 +259,7 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 // months (YYYY-MM) across scenes matching the optional availability filters.
 // It uses DISTINCT/aggregate queries instead of preloading full scene rows
 // with all associations.
-func queryFilters(db *gorm.DB, isAvailable, isAccessible *bool) (outSites, outTags, outCast, outRelease []string) {
+func queryFilters(ctx context.Context, db *gorm.DB, isAvailable, isAccessible *bool) (outSites, outTags, outCast, outRelease []string) {
 	availabilityFilter := func(q *gorm.DB) *gorm.DB {
 		// Table("scenes") bypasses gorm's soft-delete scope, so exclude
 		// deleted scenes explicitly — otherwise filter lists include
@@ -305,7 +309,8 @@ func queryFilters(db *gorm.DB, isAvailable, isAccessible *bool) (outSites, outTa
 }
 
 func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var isAvailable, isAccessible *bool
 	if v := req.QueryParameter("is_available"); v != "" {
@@ -319,7 +324,7 @@ func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) 
 		}
 	}
 
-	outSites, outTags, outCast, outRelease := queryFilters(db, isAvailable, isAccessible)
+	outSites, outTags, outCast, outRelease := queryFilters(ctx, db, isAvailable, isAccessible)
 
 	// Volumes
 	var outVolumes []models.Volume
@@ -465,75 +470,79 @@ func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) 
 }
 
 func (i SceneResource) getScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var scene models.Scene
 
 	if strings.Contains(req.PathParameter("scene-id"), "-") {
-		scene.GetIfExist(req.PathParameter("scene-id"))
+		scene.GetIfExist(ctx, req.PathParameter("scene-id"))
 	} else {
 		id, err := strconv.Atoi(req.PathParameter("scene-id"))
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 			return
 		}
-		_ = scene.GetIfExistByPK(uint(id))
+		_ = scene.GetIfExistByPK(ctx, uint(id))
 	}
 
 	// Per-scene DeoVR deeplink token for the scene page's "Open in DeoVR"
 	// link. Empty (and omitted from JSON) when player auth is disabled.
 	if scene.ID != 0 {
-		scene.DeoVRDeeplinkToken = config.DeoVRDeeplinkToken(scene.ID)
+		scene.DeoVRDeeplinkToken = config.DeoVRDeeplinkToken(ctx, scene.ID)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) deleteScenePreview(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var scene models.Scene
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	id, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		resp.WriteError(http.StatusBadRequest, err)
 		return
 	}
 
 	if err := db.First(&scene, id).Error; err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to find scene", "error", err)
 		resp.WriteError(http.StatusNotFound, err)
 		return
 	}
 
 	previewFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
 	if err := os.Remove(previewFile); err != nil && !os.IsNotExist(err) {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to remove preview file", "error", err)
 		resp.WriteError(http.StatusInternalServerError, err)
 		return
 	}
 
 	scene.HasVideoPreview = false
-	scene.Save()
+	scene.Save(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) getScenes(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r models.RequestSceneList
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
-	out := models.QueryScenes(r, true)
+	out := models.QueryScenes(ctx, r, true)
 	resp.WriteHeaderAndEntity(http.StatusOK, out)
 }
 
 func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestToggleList
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -542,9 +551,9 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 	}
 
 	var scene models.Scene
-	err = scene.GetIfExist(r.SceneID)
+	err = scene.GetIfExist(ctx, r.SceneID)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get scene", "error", err)
 		return
 	}
 
@@ -576,22 +585,23 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 		scene.Wishlist = !scene.Wishlist
 	}
 
-	scene.Save()
+	scene.Save(ctx)
 }
 
 func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	q := req.QueryParameter("q")
 	var results []ResponseSceneSearchValue
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
-	if models.CheckLock("index") {
+	if models.CheckLock(ctx, "index") {
 		results = append(results, ResponseSceneSearchValue{"Error", "Search indexes locked - reindex in progress"})
 		resp.WriteHeaderAndEntity(http.StatusOK, results)
 		return
 	}
 
-	idx, err := tasks.GetSharedIndex("scenes")
+	idx, err := tasks.GetSharedIndex(ctx, "scenes")
 	if err != nil {
 		results = append(results, ResponseSceneSearchValue{"Error opening indexs", err.Error()})
 		resp.WriteHeaderAndEntity(http.StatusOK, results)
@@ -603,11 +613,11 @@ func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Respo
 
 	doc, err := idx.Bleve.Document(scene.SceneID)
 	if err != nil {
-		log.Infof("Scene not found %v", scene.SceneID)
+		slog.InfoContext(ctx, "Scene not found", "scene_id", scene.SceneID)
 	}
 
 	if doc == nil {
-		log.Infof("No search details found %v ", scene.SceneID)
+		slog.InfoContext(ctx, "No search details found", "scene_id", scene.SceneID)
 	} else {
 		fieldValue := ""
 		doc.VisitFields(func(field index.Field) {
@@ -633,9 +643,10 @@ func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Respo
 }
 
 func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	q := req.QueryParameter("q")
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	var scenes []models.Scene
 
 	if strings.HasPrefix(q, "http") {
@@ -645,7 +656,7 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		q = splits[0]
 
 		// see if the url matches a scrapped scene
-		scene.GetIfExistURL(q)
+		scene.GetIfExistURL(ctx, q)
 		if scene.ID != 0 {
 			scenes = append(scenes, scene)
 		}
@@ -669,16 +680,16 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 
 	for _, file := range fileScenes {
 		var scene models.Scene
-		scene.GetIfExistByPK(file.SceneID)
+		scene.GetIfExistByPK(ctx, file.SceneID)
 		if scene.ID != 0 {
 			scenes = append(scenes, scene)
 		}
 	}
 
 	// search bleve search indexes
-	idx, err := tasks.GetSharedIndex("scenes")
+	idx, err := tasks.GetSharedIndex(ctx, "scenes")
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to open search index", "error", err)
 		return
 	}
 	if strings.HasPrefix(q, "http") {
@@ -689,14 +700,14 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		q = splits[0]
 
 		// see if the url matches a scrapped scene
-		scene.GetIfExistURL(q)
+		scene.GetIfExistURL(ctx, q)
 		if scene.ID != 0 {
 			scenes = append(scenes, scene)
 		} else {
 			db.Preload("XbvrLinks").Where("(external_source like 'alternate scene %' or external_source = 'stashdb scene') and external_url = ?", q).First(&extref)
 			for _, link := range extref.XbvrLinks {
 				if link.InternalTable == "scenes" {
-					scene.GetIfExistByPK(link.InternalDbId)
+					scene.GetIfExistByPK(ctx, link.InternalDbId)
 					scenes = append(scenes, scene)
 				}
 			}
@@ -719,7 +730,7 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 
 	searchResults, err := idx.Bleve.Search(searchRequest)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to search index", "error", err)
 		return
 	}
 
@@ -728,9 +739,9 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 	for _, v := range searchResults.Hits {
 		hitIDs = append(hitIDs, v.ID)
 	}
-	hitScenes, err := models.GetIfExistBySceneIDs(hitIDs)
+	hitScenes, err := models.GetIfExistBySceneIDs(ctx, hitIDs)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to load hit scenes", "error", err)
 		return
 	}
 	bySceneID := make(map[string]models.Scene, len(hitScenes))
@@ -752,21 +763,22 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 }
 
 func (i SceneResource) addSceneCuepoint(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSceneCuepoint
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	var scene models.Scene
-	err = scene.GetIfExistByPK(uint(sceneId))
+	err = scene.GetIfExistByPK(ctx, uint(sceneId))
 	if err == nil {
 		t := models.SceneCuepoint{
 			SceneID:   scene.ID,
@@ -776,28 +788,29 @@ func (i SceneResource) addSceneCuepoint(req *restful.Request, resp *restful.Resp
 			Track:     r.Track,
 			Rating:    r.Rating,
 		}
-		t.Save()
+		t.Save(ctx)
 
-		scene.GetIfExistByPK(uint(sceneId))
+		scene.GetIfExistByPK(ctx, uint(sceneId))
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	cuepointId, err := strconv.Atoi(req.PathParameter("cuepoint-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse cuepoint id", "error", err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	cuepoint := models.SceneCuepoint{}
 	err = db.First(&cuepoint, cuepointId).Error
@@ -811,88 +824,91 @@ func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.R
 	db.Where("id = ? AND scene_id = ?", cuepointId, sceneId).Delete(models.SceneCuepoint{})
 
 	var scene models.Scene
-	_ = scene.GetIfExistByPK(uint(sceneId))
+	_ = scene.GetIfExistByPK(ctx, uint(sceneId))
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) rateScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSetSceneRating
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	var scene models.Scene
-	err = scene.GetIfExistByPK(uint(sceneId))
+	err = scene.GetIfExistByPK(ctx, uint(sceneId))
 	if err == nil {
 		scene.StarRating = r.Rating
-		scene.Save()
+		scene.Save(ctx)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) selectScript(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSelectScript
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	var scene models.Scene
 	var files []models.File
-	err = scene.GetIfExistByPK(uint(sceneId))
+	err = scene.GetIfExistByPK(ctx, uint(sceneId))
 	if err == nil {
-		files, err = scene.GetScriptFiles()
+		files, err = scene.GetScriptFiles(ctx)
 		if err == nil {
 			for _, file := range files {
 				if file.ID == r.FileID && !file.IsSelectedScript {
 					file.IsSelectedScript = true
-					file.Save()
+					file.Save(ctx)
 				} else if file.ID != r.FileID && file.IsSelectedScript {
 					file.IsSelectedScript = false
-					file.Save()
+					file.Save(ctx)
 				}
 			}
 		}
-		_ = scene.GetIfExistByPK(uint(sceneId))
+		_ = scene.GetIfExistByPK(ctx, uint(sceneId))
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestEditSceneDetails
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
-	scene, err := ApplySceneEdit(uint(sceneId), r)
+	scene, err := ApplySceneEdit(ctx, uint(sceneId), r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to apply scene edit", "error", err)
 		return
 	}
 
@@ -902,59 +918,59 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 // ApplySceneEdit applies scene detail edits (as sent by the EditScene modal)
 // to an existing scene, records edit actions for changed fields, saves and
 // re-indexes the scene. Returns the updated scene.
-func ApplySceneEdit(sceneID uint, r RequestEditSceneDetails) (models.Scene, error) {
+func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails) (models.Scene, error) {
 	var scene models.Scene
-	db, _ := models.GetDB()
-	err := scene.GetIfExistByPK(sceneID)
+	db, _ := models.GetDB(ctx)
+	err := scene.GetIfExistByPK(ctx, sceneID)
 	if err != nil {
 		return scene, err
 	}
 	if scene.Title != r.Title {
 		scene.Title = r.Title
-		models.AddAction(scene.SceneID, "edit", "title", r.Title)
+		models.AddAction(ctx, scene.SceneID, "edit", "title", r.Title)
 	}
 	if scene.Synopsis != r.Synopsis {
 		scene.Synopsis = r.Synopsis
-		models.AddAction(scene.SceneID, "edit", "synopsis", r.Synopsis)
+		models.AddAction(ctx, scene.SceneID, "edit", "synopsis", r.Synopsis)
 	}
 	if scene.Studio != r.Studio {
 		scene.Studio = r.Studio
-		models.AddAction(scene.SceneID, "edit", "studio", r.Studio)
+		models.AddAction(ctx, scene.SceneID, "edit", "studio", r.Studio)
 	}
 	if scene.Site != r.Site {
 		scene.Site = r.Site
-		models.AddAction(scene.SceneID, "edit", "site", r.Site)
+		models.AddAction(ctx, scene.SceneID, "edit", "site", r.Site)
 	}
 	if scene.SceneURL != r.SceneURL {
 		scene.SceneURL = r.SceneURL
-		models.AddAction(scene.SceneID, "edit", "scene_url", r.SceneURL)
+		models.AddAction(ctx, scene.SceneID, "edit", "scene_url", r.SceneURL)
 	}
 	if scene.ReleaseDateText != r.ReleaseDate {
 		scene.ReleaseDateText = r.ReleaseDate
 		scene.ReleaseDate, _ = time.Parse("2006-01-02", r.ReleaseDate)
-		models.AddAction(scene.SceneID, "edit", "release_date_text", r.ReleaseDate)
+		models.AddAction(ctx, scene.SceneID, "edit", "release_date_text", r.ReleaseDate)
 	}
 	if scene.FilenamesArr != r.FilenamesArr {
 		scene.FilenamesArr = r.FilenamesArr
-		models.AddAction(scene.SceneID, "edit", "filenames_arr", r.FilenamesArr)
+		models.AddAction(ctx, scene.SceneID, "edit", "filenames_arr", r.FilenamesArr)
 	}
 	if scene.Images != r.Images {
 		scene.Images = r.Images
-		models.AddAction(scene.SceneID, "edit", "images", r.Images)
+		models.AddAction(ctx, scene.SceneID, "edit", "images", r.Images)
 	}
 	if scene.CoverURL != r.CoverURL {
 		scene.CoverURL = r.CoverURL
-		models.AddAction(scene.SceneID, "edit", "cover_url", r.CoverURL)
+		models.AddAction(ctx, scene.SceneID, "edit", "cover_url", r.CoverURL)
 	}
 	if scene.IsMultipart != r.IsMultipart {
 		scene.IsMultipart = r.IsMultipart
-		models.AddAction(scene.SceneID, "edit", "is_multipart", strconv.FormatBool(r.IsMultipart))
+		models.AddAction(ctx, scene.SceneID, "edit", "is_multipart", strconv.FormatBool(r.IsMultipart))
 	}
 	if strconv.Itoa(scene.Duration) != r.Duration {
 		scene.Duration, _ = strconv.Atoi(r.Duration)
-		models.AddAction(scene.SceneID, "edit", "duration", r.Duration)
+		models.AddAction(ctx, scene.SceneID, "edit", "duration", r.Duration)
 	}
-	ProcessTagChanges(&scene, &r.Tags, db)
+	ProcessTagChanges(ctx, &scene, &r.Tags, db)
 
 	newCast := make([]models.Actor, 0)
 	for _, v := range r.Cast {
@@ -965,9 +981,9 @@ func ApplySceneEdit(sceneID uint, r RequestEditSceneDetails) (models.Scene, erro
 
 	diffs := deep.Equal(scene.Cast, newCast)
 	if len(diffs) > 0 {
-		exactDifferences := getCastDifferences(scene.Cast, newCast)
+		exactDifferences := getCastDifferences(ctx, scene.Cast, newCast)
 		for _, v := range exactDifferences {
-			models.AddAction(scene.SceneID, "edit", "cast", v)
+			models.AddAction(ctx, scene.SceneID, "edit", "cast", v)
 		}
 
 		for _, v := range scene.Cast {
@@ -979,46 +995,46 @@ func ApplySceneEdit(sceneID uint, r RequestEditSceneDetails) (models.Scene, erro
 		}
 	}
 
-	scene.Save()
+	scene.Save(ctx)
 
 	// Update search index with new data
 	scenes := []models.Scene{scene}
-	tasks.IndexScenes(&scenes)
+	tasks.IndexScenes(ctx, &scenes)
 
 	return scene, nil
 }
 
-func getTagDifferences(arr1, arr2 []models.Tag) []string {
+func getTagDifferences(ctx context.Context, arr1, arr2 []models.Tag) []string {
 	output := make([]string, 0)
 	for _, v := range arr1 {
-		if !tagsContains(arr2, v) {
+		if !tagsContains(ctx, arr2, v) {
 			output = append(output, fmt.Sprintf("-%v", v.Name))
 		}
 	}
 	for _, v := range arr2 {
-		if !tagsContains(arr1, v) {
+		if !tagsContains(ctx, arr1, v) {
 			output = append(output, fmt.Sprintf("+%v", v.Name))
 		}
 	}
 	return output
 }
 
-func getCastDifferences(arr1, arr2 []models.Actor) []string {
+func getCastDifferences(ctx context.Context, arr1, arr2 []models.Actor) []string {
 	output := make([]string, 0)
 	for _, v := range arr1 {
-		if !castContains(arr2, v) {
+		if !castContains(ctx, arr2, v) {
 			output = append(output, fmt.Sprintf("-%v", v.Name))
 		}
 	}
 	for _, v := range arr2 {
-		if !castContains(arr1, v) {
+		if !castContains(ctx, arr1, v) {
 			output = append(output, fmt.Sprintf("+%v", v.Name))
 		}
 	}
 	return output
 }
 
-func tagsContains(arr []models.Tag, val interface{}) bool {
+func tagsContains(ctx context.Context, arr []models.Tag, val interface{}) bool {
 	for _, v := range arr {
 		diffs := deep.Equal(v, val)
 		if len(diffs) == 0 {
@@ -1028,7 +1044,7 @@ func tagsContains(arr []models.Tag, val interface{}) bool {
 	return false
 }
 
-func castContains(arr []models.Actor, val interface{}) bool {
+func castContains(ctx context.Context, arr []models.Actor, val interface{}) bool {
 	for _, v := range arr {
 		diffs := deep.Equal(v, val)
 		if len(diffs) == 0 {
@@ -1038,13 +1054,13 @@ func castContains(arr []models.Actor, val interface{}) bool {
 	return false
 }
 
-func ProcessTagChanges(scene *models.Scene, tags *[]string, db *gorm.DB) {
+func ProcessTagChanges(ctx context.Context, scene *models.Scene, tags *[]string, db *gorm.DB) {
 	var diffs []string
 
 	newTags := make([]models.Tag, 0)
 	for _, v := range *tags {
 		nt := models.Tag{}
-		tagClean := models.ConvertTag(v)
+		tagClean := models.ConvertTag(ctx, v)
 		if tagClean != "" {
 			db.Where(&models.Tag{Name: tagClean}).FirstOrCreate(&nt)
 			newTags = append(newTags, nt)
@@ -1053,9 +1069,9 @@ func ProcessTagChanges(scene *models.Scene, tags *[]string, db *gorm.DB) {
 
 	diffs = deep.Equal(scene.Tags, newTags)
 	if len(diffs) > 0 {
-		exactDifferences := getTagDifferences(scene.Tags, newTags)
+		exactDifferences := getTagDifferences(ctx, scene.Tags, newTags)
 		for _, v := range exactDifferences {
-			models.AddAction(scene.SceneID, "edit", "tags", v)
+			models.AddAction(ctx, scene.SceneID, "edit", "tags", v)
 		}
 
 		for _, v := range scene.Tags {
@@ -1068,19 +1084,20 @@ func ProcessTagChanges(scene *models.Scene, tags *[]string, db *gorm.DB) {
 	}
 }
 func (i SceneResource) getSceneAlternateSources(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var extref models.ExternalReferenceLink
 	var refs []models.ExternalReferenceLink
 	var ressults []ResponseGetAlternateSources
 
 	if strings.Contains(req.PathParameter("scene-id"), "-") {
-		refs = extref.FindByInternalName("scenes", req.PathParameter("scene-id"))
+		refs = extref.FindByInternalName(ctx, "scenes", req.PathParameter("scene-id"))
 	} else {
 		id, err := strconv.Atoi(req.PathParameter("scene-id"))
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 			return
 		}
-		refs = extref.FindByInternalID("scenes", uint(id))
+		refs = extref.FindByInternalID(ctx, "scenes", uint(id))
 	}
 
 	for _, ref := range refs {
@@ -1091,7 +1108,7 @@ func (i SceneResource) getSceneAlternateSources(req *restful.Request, resp *rest
 			ressults = append(ressults, ResponseGetAlternateSources{Url: ref.ExternalReference.ExternalURL, Icon: "https://guidelines.stashdb.org/favicon.ico", ExternalSource: ref.ExternalReference.ExternalSource, ExternalId: ref.ExternalReference.ExternalId, ExternalData: ref.ExternalReference.ExternalData})
 		} else {
 			json.Unmarshal([]byte(ref.ExternalReference.ExternalData), &altscene)
-			site.GetIfExist(altscene.Scene.ScraperId)
+			site.GetIfExist(ctx, altscene.Scene.ScraperId)
 			ressults = append(ressults, ResponseGetAlternateSources{Url: ref.ExternalReference.ExternalURL, Icon: site.AvatarURL, ExternalSource: ref.ExternalReference.ExternalSource, ExternalId: ref.ExternalReference.ExternalId, ExternalData: ref.ExternalReference.ExternalData})
 		}
 	}

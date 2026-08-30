@@ -16,16 +16,17 @@ var (
 )
 
 // SetFFProbeBinPath sets the global path to find and execute the ffprobe program
-func SetFFProbeBinPath(newBinPath string) {
+func SetFFProbeBinPath(ctx context.Context, newBinPath string) {
 	binPath = newBinPath
 }
 
 // GetProbeData is used for probing the given media file using ffprobe with a set timeout.
 // The timeout can be provided to kill the process if it takes too long to determine
 // the files information.
-// Note: It is probably better to use Context with GetProbeDataContext() these days as it is more flexible.
-func GetProbeData(filePath string, timeout time.Duration) (data *ProbeData, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// Note: It is probably better to pass a ctx that already carries a deadline and use
+// GetProbeDataContext() directly, as it is more flexible.
+func GetProbeData(ctx context.Context, filePath string, timeout time.Duration) (data *ProbeData, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	return GetProbeDataContext(ctx, filePath)

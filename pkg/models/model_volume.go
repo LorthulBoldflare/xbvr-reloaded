@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -27,7 +28,7 @@ type Volume struct {
 	TotalSize      int64     `gorm:"-" json:"total_size" xbvrbackup:"-"`
 }
 
-func IsDirectoryEmpty(name string) (bool, error) {
+func IsDirectoryEmpty(ctx context.Context, name string) (bool, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		return false, err
@@ -41,13 +42,13 @@ func IsDirectoryEmpty(name string) (bool, error) {
 	return false, err
 }
 
-func (o *Volume) IsMounted() bool {
+func (o *Volume) IsMounted(ctx context.Context) bool {
 	switch o.Type {
 	case "local":
 		if _, err := os.Stat(o.Path); os.IsNotExist(err) {
 			return false
 		}
-		if isEmpty, err := IsDirectoryEmpty(o.Path); isEmpty || err != nil {
+		if isEmpty, err := IsDirectoryEmpty(ctx, o.Path); isEmpty || err != nil {
 			return false
 		}
 		return true
@@ -58,8 +59,8 @@ func (o *Volume) IsMounted() bool {
 	}
 }
 
-func (o *Volume) Save() error {
-	db, _ := GetDB()
+func (o *Volume) Save(ctx context.Context) error {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -72,37 +73,38 @@ func (o *Volume) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (o *Volume) Files() []File {
+func (o *Volume) Files(ctx context.Context) []File {
 	var allFiles []File
-	db, _ := GetDB()
+	db, _ := GetDB(ctx)
 	db.Preload("Volume").Where("volume_id = ?", o.ID).Find(&allFiles)
 	return allFiles
 }
 
-func (o *Volume) GetPutIOClient() *putio.Client {
+func (o *Volume) GetPutIOClient(ctx context.Context) *putio.Client {
 	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: o.Metadata})
-	oauthClient := oauth2.NewClient(context.Background(), tokenSource)
+	oauthClient := oauth2.NewClient(ctx, tokenSource)
 	return putio.NewClient(oauthClient)
 }
 
-func CheckVolumes() {
-	db, _ := GetDB()
+func CheckVolumes(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	var vol []Volume
 	db.Find(&vol)
 
 	var files []File
 	for i := range vol {
-		isMounted := vol[i].IsMounted()
+		isMounted := vol[i].IsMounted(ctx)
 		if isMounted != vol[i].IsAvailable {
-			vol[i].IsAvailable = vol[i].IsMounted()
-			vol[i].Save()
+			vol[i].IsAvailable = vol[i].IsMounted(ctx)
+			vol[i].Save(ctx)
 
 			// update the status of any scene with a file on that volume
 			db.
@@ -111,8 +113,8 @@ func CheckVolumes() {
 				Find(&files)
 			for _, file := range files {
 				var scene Scene
-				scene.GetIfExistByPK(file.SceneID)
-				scene.UpdateStatus()
+				scene.GetIfExistByPK(ctx, file.SceneID)
+				scene.UpdateStatus(ctx)
 			}
 		}
 	}

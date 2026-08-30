@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -13,7 +14,7 @@ const (
 )
 
 // HashFile generates an OSDB hash for an *os.File.
-func HashFile(file *os.File) (hash uint64, err error) {
+func HashFile(ctx context.Context, file *os.File) (hash uint64, err error) {
 	fi, err := file.Stat()
 	if err != nil {
 		return
@@ -24,11 +25,11 @@ func HashFile(file *os.File) (hash uint64, err error) {
 
 	// Read head and tail blocks.
 	buf := make([]byte, ChunkSize*2)
-	err = readChunk(file, 0, buf[:ChunkSize])
+	err = readChunk(ctx, file, 0, buf[:ChunkSize])
 	if err != nil {
 		return
 	}
-	err = readChunk(file, fi.Size()-ChunkSize, buf[ChunkSize:])
+	err = readChunk(ctx, file, fi.Size()-ChunkSize, buf[ChunkSize:])
 	if err != nil {
 		return
 	}
@@ -48,17 +49,17 @@ func HashFile(file *os.File) (hash uint64, err error) {
 }
 
 // Hash generates an OSDB hash for a file.
-func Hash(path string) (uint64, error) {
+func Hash(ctx context.Context, path string) (uint64, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
 	}
 	defer file.Close()
-	return HashFile(file)
+	return HashFile(ctx, file)
 }
 
 // Read a chunk of a file at `offset` so as to fill `buf`.
-func readChunk(file *os.File, offset int64, buf []byte) (err error) {
+func readChunk(ctx context.Context, file *os.File, offset int64, buf []byte) (err error) {
 	n, err := file.ReadAt(buf, offset)
 	if err != nil {
 		return

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -25,7 +27,7 @@ import (
 // rules.
 var trailerHTTPClient = &http.Client{Timeout: 30 * time.Second, Transport: common.SSRFSafeTransport{}}
 
-func LoadHeresphereScene(scrapeParams string) HeresphereVideo {
+func LoadHeresphereScene(ctx context.Context, scrapeParams string) HeresphereVideo {
 	var params models.TrailerScrape
 	if strings.HasPrefix(scrapeParams, "http") {
 		// keep backwards compatible with just url
@@ -34,22 +36,22 @@ func LoadHeresphereScene(scrapeParams string) HeresphereVideo {
 		json.Unmarshal([]byte(scrapeParams), &params)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, params.SceneUrl, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, params.SceneUrl, nil)
 	if err != nil {
-		log.Errorf("Error building request for %s: %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error building request", "url", params.SceneUrl, "error", err)
 		return HeresphereVideo{}
 	}
 
-	if err := common.ValidateOutboundURL(params.SceneUrl); err != nil {
-		log.Warnf("Rejected trailer URL %q: %v", params.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, params.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected trailer URL", "url", params.SceneUrl, "error", err)
 		return HeresphereVideo{}
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = scrape.GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = scrape.GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	log.Debugf("Using Header/Cookies from %s", params.KVHttpConfig)
-	scrape.SetupHtmlRequest(params.KVHttpConfig, req)
+	slog.DebugContext(ctx, "Using Header/Cookies from", "config", params.KVHttpConfig)
+	scrape.SetupHtmlRequest(ctx, params.KVHttpConfig, req)
 	response, err := trailerHTTPClient.Do(req)
 
 	if err != nil {
@@ -59,19 +61,19 @@ func LoadHeresphereScene(scrapeParams string) HeresphereVideo {
 
 	responseData, err := io.ReadAll(response.Body)
 	if err != nil {
-		log.Errorf("Error from %s %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error reading response", "url", params.SceneUrl, "error", err)
 	}
 
 	var video HeresphereVideo
 	err = json.Unmarshal(responseData, &video)
 	if err != nil {
-		log.Errorf("Error from %s %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error unmarshalling response", "url", params.SceneUrl, "error", err)
 	}
 
 	return video
 }
 
-func LoadDeovrScene(scrapeParams string) DeoScene {
+func LoadDeovrScene(ctx context.Context, scrapeParams string) DeoScene {
 	var params models.TrailerScrape
 	if strings.HasPrefix(scrapeParams, "http") {
 		// keep backwards compatible with just url
@@ -80,22 +82,22 @@ func LoadDeovrScene(scrapeParams string) DeoScene {
 		json.Unmarshal([]byte(scrapeParams), &params)
 	}
 
-	req, err := http.NewRequest(http.MethodGet, params.SceneUrl, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, params.SceneUrl, nil)
 	if err != nil {
-		log.Errorf("Error building request for %s: %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error building request", "url", params.SceneUrl, "error", err)
 		return DeoScene{}
 	}
 
-	if err := common.ValidateOutboundURL(params.SceneUrl); err != nil {
-		log.Warnf("Rejected trailer URL %q: %v", params.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, params.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected trailer URL", "url", params.SceneUrl, "error", err)
 		return DeoScene{}
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = scrape.GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = scrape.GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	log.Debugf("Using Header/Cookies from %s", params.KVHttpConfig)
-	scrape.SetupHtmlRequest(params.KVHttpConfig, req)
+	slog.DebugContext(ctx, "Using Header/Cookies from", "config", params.KVHttpConfig)
+	scrape.SetupHtmlRequest(ctx, params.KVHttpConfig, req)
 
 	response, err := trailerHTTPClient.Do(req)
 
@@ -106,32 +108,32 @@ func LoadDeovrScene(scrapeParams string) DeoScene {
 
 	responseData, err := io.ReadAll(response.Body)
 	if err != nil {
-		log.Errorf("Error from %s %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error reading response", "url", params.SceneUrl, "error", err)
 	}
 
 	var video DeoScene
 	err = json.Unmarshal(responseData, &video)
 	if err != nil {
-		log.Errorf("Error from %s %s response: %s", params.SceneUrl, err, string(responseData))
+		slog.ErrorContext(ctx, "Error unmarshalling response", "url", params.SceneUrl, "error", err, "response", string(responseData))
 	}
 
 	return video
 }
 
-func ScrapeHtml(scrapeParams string) models.VideoSourceResponse {
+func ScrapeHtml(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
 	c := colly.NewCollector(colly.UserAgent(scrape.UserAgent))
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
-	if err := common.ValidateOutboundURL(params.SceneUrl); err != nil {
-		log.Warnf("Rejected trailer URL %q: %v", params.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, params.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected trailer URL", "url", params.SceneUrl, "error", err)
 		return models.VideoSourceResponse{}
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = scrape.GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = scrape.GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	log.Debugf("Using Header/Cookies from %s", params.KVHttpConfig)
-	scrape.SetupCollector(params.KVHttpConfig, c)
+	slog.DebugContext(ctx, "Using Header/Cookies from", "config", params.KVHttpConfig)
+	scrape.SetupCollector(ctx, params.KVHttpConfig, c)
 
 	var srcs []models.VideoSource
 	c.OnHTML(`html`, func(e *colly.HTMLElement) {
@@ -169,20 +171,20 @@ func ScrapeHtml(scrapeParams string) models.VideoSourceResponse {
 	return r
 }
 
-func ScrapeJson(scrapeParams string) models.VideoSourceResponse {
+func ScrapeJson(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
 	c := colly.NewCollector(colly.UserAgent(scrape.UserAgent))
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
-	if err := common.ValidateOutboundURL(params.SceneUrl); err != nil {
-		log.Warnf("Rejected trailer URL %q: %v", params.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, params.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected trailer URL", "url", params.SceneUrl, "error", err)
 		return models.VideoSourceResponse{}
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = scrape.GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = scrape.GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	log.Debugf("Using Header/Cookies from %s", params.KVHttpConfig)
-	scrape.SetupCollector(params.KVHttpConfig, c)
+	slog.DebugContext(ctx, "Using Header/Cookies from", "config", params.KVHttpConfig)
+	scrape.SetupCollector(ctx, params.KVHttpConfig, c)
 	var srcs []models.VideoSource
 	c.OnHTML(`html`, func(e *colly.HTMLElement) {
 		e.ForEach(params.HtmlElement, func(id int, e *colly.HTMLElement) {
@@ -198,7 +200,7 @@ func ScrapeJson(scrapeParams string) models.VideoSourceResponse {
 				}
 			}
 
-			srcs = extractFromJson(txt, params, srcs)
+			srcs = extractFromJson(ctx, txt, params, srcs)
 		})
 	})
 	c.Visit(params.SceneUrl)
@@ -209,26 +211,26 @@ func ScrapeJson(scrapeParams string) models.VideoSourceResponse {
 	return r
 }
 
-func LoadJson(scrapeParams string) models.VideoSourceResponse {
+func LoadJson(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
 
-	req, err := http.NewRequest(http.MethodGet, params.SceneUrl, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, params.SceneUrl, nil)
 	if err != nil {
-		log.Errorf("Error building request for %s: %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error building request", "url", params.SceneUrl, "error", err)
 		return models.VideoSourceResponse{}
 	}
 
-	if err := common.ValidateOutboundURL(params.SceneUrl); err != nil {
-		log.Warnf("Rejected trailer URL %q: %v", params.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, params.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected trailer URL", "url", params.SceneUrl, "error", err)
 		return models.VideoSourceResponse{}
 	}
 
 	if params.KVHttpConfig == "" {
-		params.KVHttpConfig = scrape.GetCoreDomain(params.SceneUrl) + "-trailers"
+		params.KVHttpConfig = scrape.GetCoreDomain(ctx, params.SceneUrl) + "-trailers"
 	}
-	log.Debugf("Using Header/Cookies from %s", params.KVHttpConfig)
-	scrape.SetupHtmlRequest(params.KVHttpConfig, req)
+	slog.DebugContext(ctx, "Using Header/Cookies from", "config", params.KVHttpConfig)
+	scrape.SetupHtmlRequest(ctx, params.KVHttpConfig, req)
 	response, err := trailerHTTPClient.Do(req)
 
 	if err != nil {
@@ -238,16 +240,16 @@ func LoadJson(scrapeParams string) models.VideoSourceResponse {
 
 	responseData, err := io.ReadAll(response.Body)
 	if err != nil {
-		log.Errorf("Error from %s %s", params.SceneUrl, err)
+		slog.ErrorContext(ctx, "Error reading response", "url", params.SceneUrl, "error", err)
 	}
 
 	var resp models.VideoSourceResponse
-	resp.VideoSources = extractFromJson(string(responseData), params, []models.VideoSource{})
+	resp.VideoSources = extractFromJson(ctx, string(responseData), params, []models.VideoSource{})
 
 	return resp
 }
 
-func extractFromJson(inputJson string, params models.TrailerScrape, srcs []models.VideoSource) []models.VideoSource {
+func extractFromJson(ctx context.Context, inputJson string, params models.TrailerScrape, srcs []models.VideoSource) []models.VideoSource {
 	JsonMetadata := strings.TrimSpace(inputJson)
 
 	// if the path to a record exists loop through each video source
@@ -289,7 +291,7 @@ func extractFromJson(inputJson string, params models.TrailerScrape, srcs []model
 	return srcs
 }
 
-func LoadUrl(url string) models.VideoSourceResponse {
+func LoadUrl(ctx context.Context, url string) models.VideoSourceResponse {
 	var srcs []models.VideoSource
 	srcs = append(srcs, models.VideoSource{URL: url, Quality: "Unknown"})
 

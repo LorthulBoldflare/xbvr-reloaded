@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -15,14 +17,14 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func SinsVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "sinsvr"
 	siteID := "SinsVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("xsinsvr.com")
-	siteCollector := createCollector("xsinsvr.com")
+	sceneCollector := createCollector(ctx, "xsinsvr.com")
+	siteCollector := createCollector(ctx, "xsinsvr.com")
 
 	durationRegexes := []*regexp.Regexp{
 		regexp.MustCompile(`(?:(?P<h>\d+):)?(?P<m>\d+):(?P<s>\d+)`),           // e.g. 11:11, 1:11:11
@@ -34,7 +36,7 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		// Recover from any panic to prevent crashing the entire app
 		defer func() {
 			if r := recover(); r != nil {
-				log.Errorf("Panic recovered while scraping SinsVR scene %s: %v", e.Request.URL.String(), r)
+				slog.ErrorContext(ctx, "Panic recovered while scraping SinsVR scene", "url", e.Request.URL.String(), "panic", r)
 			}
 		}()
 
@@ -49,7 +51,7 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		dataSceneAttrs := e.ChildAttrs(`dl8-video`, "data-scene")
 		titleAttrs := e.ChildAttrs(`dl8-video`, "title")
 		if len(dataSceneAttrs) == 0 || len(titleAttrs) == 0 {
-			log.Warnf("Skipping scene %s: missing dl8-video element or attributes", e.Request.URL.String())
+			slog.WarnContext(ctx, "Skipping scene: missing dl8-video element or attributes", "url", e.Request.URL.String())
 			return
 		}
 		sc.SiteID = strings.TrimSpace(dataSceneAttrs[0])
@@ -120,7 +122,7 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 				profileUrl := `https://xsinsvr.com/model/` + strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 				profileUrlResp, err := http.Head(profileUrl)
 				if err != nil {
-					log.Errorf("Method Head Failed for %s: %s", profileUrl, err)
+					slog.ErrorContext(ctx, "Method Head failed", "url", profileUrl, "error", err)
 					continue
 				}
 				if profileUrlResp.StatusCode == 200 {
@@ -197,9 +199,9 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"time"
@@ -11,15 +12,15 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func LittleCaprice(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func LittleCaprice(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "littlecaprice"
 	siteID := "Little Caprice Dreams"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector("www.littlecaprice-dreams.com")
-	siteCollector := createCollector("www.littlecaprice-dreams.com")
-	galleryCollector := cloneCollector(sceneCollector)
+	sceneCollector := createCollector(ctx, "www.littlecaprice-dreams.com")
+	siteCollector := createCollector(ctx, "www.littlecaprice-dreams.com")
+	galleryCollector := cloneCollector(ctx, sceneCollector)
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 		sc := models.ScrapedScene{}
@@ -118,12 +119,14 @@ func LittleCaprice(wg *models.ScrapeWG, updateSite bool, knownScenes []string, o
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 func init() {
-	registerScraper("littlecaprice", "Little Caprice Dreams", "https://www.littlecaprice-dreams.com/wp-content/uploads/2021/05/wpp_LittleCapriceDreasms_Logo.png", "littlecaprice-dreams.com", LittleCaprice)
+	registerScraper("littlecaprice", "Little Caprice Dreams", "https://www.littlecaprice-dreams.com/wp-content/uploads/2021/05/wpp_LittleCapriceDreasms_Logo.png", "littlecaprice-dreams.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return LittleCaprice(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

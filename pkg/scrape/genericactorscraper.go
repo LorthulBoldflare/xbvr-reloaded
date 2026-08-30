@@ -1,10 +1,13 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
+	"log/slog"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -34,7 +37,7 @@ var semaphore chan struct{}
 // rate-limit entry. Scoped to actor scraping only; doesn't affect scene scrapers.
 var actorHostMutex sync.Map
 
-func actorHostThrottle(host string) func() {
+func actorHostThrottle(ctx context.Context, host string) func() {
 	muxAny, _ := actorHostMutex.LoadOrStore(host, &sync.Mutex{})
 	mux := muxAny.(*sync.Mutex)
 	mux.Lock()
@@ -42,13 +45,13 @@ func actorHostThrottle(host string) func() {
 	return mux.Unlock
 }
 
-func GenericActorScrapers() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Scraping Actor Details from Sites")
+func GenericActorScrapers(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Scraping Actor Details from Sites")
 
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 
-	scraperConfig := models.BuildActorScraperRules()
+	scraperConfig := models.BuildActorScraperRules(ctx)
 
 	var actors []models.Actor
 	commonDb.Preload("Scenes").
@@ -113,43 +116,43 @@ func GenericActorScrapers() {
 			actorSem <- struct{}{} // Acquire the semaphore
 			semaphore <- struct{}{}
 
-			processAuthorLink(row, scraperConfig.GenericActorScrapingConfig, &wg)
+			processAuthorLink(ctx, row, scraperConfig.GenericActorScrapingConfig, &wg)
 			processed += 1
 			<-actorSem
 
 			if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-				tlog.Infof("Scanned %v of %v Actors Links to Sites", processed, len(output))
+				tlog.InfoContext(ctx, "Scanned Actors Links to Sites", "processed", processed, "total", len(output))
 				lastMessage = time.Now()
 			}
 
 		}(row)
 	}
 	wg.Wait()
-	tlog.Infof("Scraping Actors Completed")
+	tlog.InfoContext(ctx, "Scraping Actors Completed")
 }
 
-func processAuthorLink(row outputList, siteRules map[string]models.GenericScraperRuleSet, wg *sync.WaitGroup) {
+func processAuthorLink(ctx context.Context, row outputList, siteRules map[string]models.GenericScraperRuleSet, wg *sync.WaitGroup) {
 	defer wg.Done()
 	var actor models.Actor
-	actor.GetIfExistByPK(row.Id)
+	actor.GetIfExistByPK(ctx, row.Id)
 	for source, rule := range siteRules {
 		// this handles examples like 'vrphub-vrhush scrape' needing to match 'vrphub scrape'
 		if strings.HasPrefix(row.Linktype, strings.TrimSuffix(source, " scrape")) {
-			applyRules(row.Url, row.Linktype, rule, &actor, false)
+			applyRules(ctx, row.Url, row.Linktype, rule, &actor, false)
 		}
 	}
 	// Release the semaphore
 	<-semaphore
 }
 
-func GenericSingleActorScraper(actorId uint, actorPage string) {
-	log.Infof("Scraping Actor Details from %s", actorPage)
-	commonDb, _ := models.GetCommonDB()
+func GenericSingleActorScraper(ctx context.Context, actorId uint, actorPage string) {
+	slog.InfoContext(ctx, "Scraping Actor Details", "url", actorPage)
+	commonDb, _ := models.GetCommonDB(ctx)
 
 	var actor models.Actor
 	actor.ID = actorId
 	commonDb.Find(&actor)
-	scraperConfig := models.BuildActorScraperRules()
+	scraperConfig := models.BuildActorScraperRules(ctx)
 
 	var extRefLink models.ExternalReferenceLink
 	commonDb.Preload("ExternalReference").
@@ -158,23 +161,23 @@ func GenericSingleActorScraper(actorId uint, actorPage string) {
 
 	for source, rule := range scraperConfig.GenericActorScrapingConfig {
 		if extRefLink.ExternalSource == source {
-			applyRules(actorPage, source, rule, &actor, true)
+			applyRules(ctx, actorPage, source, rule, &actor, true)
 		}
 	}
 
-	log.Infof("Scraping Actor Details from %s Completed", actorPage)
+	slog.InfoContext(ctx, "Scraping Actor Details completed", "url", actorPage)
 }
 
 // scrapes all the actors for the site, will overwrite existing actor details
-func GenericActorScrapersBySite(site string) {
-	tlog := log.WithField("task", "scrape")
-	tlog.Infof("Scraping Actor Details from %s", site)
+func GenericActorScrapersBySite(ctx context.Context, site string) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Scraping Actor Details", "site", site)
 
-	commonDb, _ := models.GetCommonDB()
-	scraperConfig := models.BuildActorScraperRules()
+	commonDb, _ := models.GetCommonDB(ctx)
+	scraperConfig := models.BuildActorScraperRules(ctx)
 
 	er := models.ExternalReference{}
-	scrapeId := er.DetermineActorScraperBySiteId(site)
+	scrapeId := er.DetermineActorScraperBySiteId(ctx, site)
 
 	var actors []models.Actor
 	commonDb.Debug().Select("DISTINCT actors.*").
@@ -186,7 +189,7 @@ func GenericActorScrapersBySite(site string) {
 	lastMessage := time.Now()
 	for idx, actor := range actors {
 		if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.Infof("Scanned %v of %v Actors", idx, len(actors))
+			tlog.InfoContext(ctx, "Scanned actors", "processed", idx, "total", len(actors))
 			lastMessage = time.Now()
 		}
 
@@ -195,15 +198,15 @@ func GenericActorScrapersBySite(site string) {
 		commonDb.Where(`internal_table = 'actors' and internal_db_id = ? and external_source = ?`, actor.ID, scrapeId).First(&extreflink)
 		for source, rule := range scraperConfig.GenericActorScrapingConfig {
 			if source == scrapeId {
-				applyRules(extreflink.ExternalId, scrapeId, rule, &actor, true)
+				applyRules(ctx, extreflink.ExternalId, scrapeId, rule, &actor, true)
 			}
 		}
 	}
-	tlog.Infof("Scraping Actor Details Completed")
+	tlog.InfoContext(ctx, "Scraping Actor Details Completed")
 }
 
-func applyRules(actorPage string, source string, rules models.GenericScraperRuleSet, actor *models.Actor, overwrite bool) {
-	actorCollector := CreateCollector(rules.Domain)
+func applyRules(ctx context.Context, actorPage string, source string, rules models.GenericScraperRuleSet, actor *models.Actor, overwrite bool) {
+	actorCollector := CreateCollector(ctx, rules.Domain)
 
 	data := make(map[string]string)
 	actorChanged := false
@@ -220,12 +223,12 @@ func applyRules(actorPage string, source string, rules models.GenericScraperRule
 				} else {
 					results = []string{resp.Get(rule.Selector).String()}
 					if len(rule.PostProcessing) > 0 {
-						results[0] = postProcessing(rule, results[0], nil)
+						results[0] = postProcessing(ctx, rule, results[0], nil)
 					}
 				}
 
 				for _, result := range results {
-					if assignField(rule.XbvrField, result, actor, overwrite) {
+					if assignField(ctx, rule.XbvrField, result, actor, overwrite) {
 						actorChanged = true
 					}
 					if data[rule.XbvrField] == "" {
@@ -256,7 +259,7 @@ func applyRules(actorPage string, source string, rules models.GenericScraperRule
 								result, _ = e.DOM.Html()
 							}
 							if len(rule.PostProcessing) > 0 {
-								result = postProcessing(rule, result, e)
+								result = postProcessing(ctx, rule, result, e)
 							}
 							results = append(results, result)
 						}
@@ -265,7 +268,7 @@ func applyRules(actorPage string, source string, rules models.GenericScraperRule
 				}
 
 				for _, result := range results {
-					if assignField(rule.XbvrField, result, actor, overwrite) {
+					if assignField(ctx, rule.XbvrField, result, actor, overwrite) {
 						actorChanged = true
 					}
 					//log.Infof("set %s to %s", rule.XbvrField, result)
@@ -279,37 +282,37 @@ func applyRules(actorPage string, source string, rules models.GenericScraperRule
 		})
 	}
 	url, _ := url.Parse(actorPage)
-	release := actorHostThrottle(url.Host)
+	release := actorHostThrottle(ctx, url.Host)
 	if rules.IsJson {
-		ScraperRateLimiterWait(url.Host)
+		ScraperRateLimiterWait(ctx, url.Host)
 		err := actorCollector.Request("GET", actorPage, nil, nil, nil)
-		ScraperRateLimiterCheckErrors(url.Host, err)
+		ScraperRateLimiterCheckErrors(ctx, url.Host, err)
 	} else {
-		WaitBeforeVisit(url.Host, actorCollector.Visit, actorPage)
+		WaitBeforeVisit(ctx, url.Host, actorCollector.Visit, actorPage)
 	}
 	release()
 	var extref models.ExternalReference
 	var extreflink models.ExternalReferenceLink
 
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	commonDb.Preload("ExternalReference").
 		Where(&models.ExternalReferenceLink{ExternalSource: source, InternalDbId: actor.ID}).
 		First(&extreflink)
 	extref = extreflink.ExternalReference
 
 	if actorChanged || extref.ID == 0 {
-		actor.Save()
+		actor.Save(ctx)
 		dataJson, _ := json.Marshal(data)
 
 		extrefLink := []models.ExternalReferenceLink{{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, ExternalSource: source, ExternalId: actorPage}}
 		extref = models.ExternalReference{ID: extref.ID, XbvrLinks: extrefLink, ExternalSource: source, ExternalId: actorPage, ExternalURL: actorPage, ExternalDate: time.Now(), ExternalData: string(dataJson)}
-		extref.AddUpdateWithId()
+		extref.AddUpdateWithId(ctx)
 	} else {
 		extref.ExternalDate = time.Now()
-		extref.AddUpdateWithId()
+		extref.AddUpdateWithId(ctx)
 	}
 }
-func getSubRuleResult(rule models.GenericActorScraperRule, e *colly.HTMLElement) string {
+func getSubRuleResult(ctx context.Context, rule models.GenericActorScraperRule, e *colly.HTMLElement) string {
 	recordCnt := 1
 	var result string
 	e.ForEach(rule.Selector, func(id int, e *colly.HTMLElement) {
@@ -322,7 +325,7 @@ func getSubRuleResult(rule models.GenericActorScraperRule, e *colly.HTMLElement)
 				result = strings.TrimSpace(e.Attr(rule.Attribute))
 			}
 			if len(rule.PostProcessing) > 0 {
-				result = postProcessing(rule, result, e)
+				result = postProcessing(ctx, rule, result, e)
 			}
 		}
 		recordCnt += 1
@@ -330,36 +333,36 @@ func getSubRuleResult(rule models.GenericActorScraperRule, e *colly.HTMLElement)
 	return result
 }
 
-func assignField(field string, value string, actor *models.Actor, overwrite bool) bool {
+func assignField(ctx context.Context, field string, value string, actor *models.Actor, overwrite bool) bool {
 	changed := false
 	switch field {
 	case "birth_date":
 		// check Birth date is not in the last 15 years, some sites just set the BirthDay to the current date when created
 		// also don't trust existing birth_dates on Jan 1, probably a site been lazy
 		t, err := time.Parse("2006-01-02", value)
-		if err == nil && (overwrite || actor.BirthDate.IsZero() || (actor.BirthDate.Month() == 1 && actor.BirthDate.Day() == 1)) && t.Before(time.Now().AddDate(-15, 0, 0)) && externalreference.CheckAndSetDateActorField(&actor.BirthDate, field, value, actor.ID) {
+		if err == nil && (overwrite || actor.BirthDate.IsZero() || (actor.BirthDate.Month() == 1 && actor.BirthDate.Day() == 1)) && t.Before(time.Now().AddDate(-15, 0, 0)) && externalreference.CheckAndSetDateActorField(ctx, &actor.BirthDate, field, value, actor.ID) {
 			actor.BirthDate = t
 			changed = true
 		}
 	case "height":
 		num, _ := strconv.Atoi(value)
-		if (overwrite || actor.Height == 0) && num > 0 && externalreference.CheckAndSetIntActorField(&actor.Height, field, num, actor.ID) {
+		if (overwrite || actor.Height == 0) && num > 0 && externalreference.CheckAndSetIntActorField(ctx, &actor.Height, field, num, actor.ID) {
 			actor.Height = num
 			changed = true
 		}
 	case "weight":
 		num, _ := strconv.Atoi(value)
-		if (overwrite || actor.Weight == 0) && num > 0 && externalreference.CheckAndSetIntActorField(&actor.Weight, field, num, actor.ID) {
+		if (overwrite || actor.Weight == 0) && num > 0 && externalreference.CheckAndSetIntActorField(ctx, &actor.Weight, field, num, actor.ID) {
 			actor.Weight = num
 			changed = true
 		}
 	case "nationality":
-		if (overwrite || actor.Nationality == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.Nationality, field, value, actor.ID) {
+		if (overwrite || actor.Nationality == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.Nationality, field, value, actor.ID) {
 			actor.Nationality = value
 			changed = true
 		}
 	case "ethnicity":
-		if (overwrite || actor.Ethnicity == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.Ethnicity, field, value, actor.ID) {
+		if (overwrite || actor.Ethnicity == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.Ethnicity, field, value, actor.ID) {
 			switch strings.ToLower(value) {
 			case "white":
 				value = "Caucasian"
@@ -368,66 +371,66 @@ func assignField(field string, value string, actor *models.Actor, overwrite bool
 			changed = true
 		}
 	case "gender":
-		if (overwrite || actor.Gender == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.Gender, field, value, actor.ID) {
+		if (overwrite || actor.Gender == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.Gender, field, value, actor.ID) {
 			actor.Gender = value
 			changed = true
 		}
 	case "band_size":
 		num, _ := strconv.Atoi(value)
-		if (overwrite || actor.BandSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(&actor.BandSize, field, num, actor.ID) {
+		if (overwrite || actor.BandSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(ctx, &actor.BandSize, field, num, actor.ID) {
 			actor.BandSize = num
 			changed = true
 		}
 	case "waist_size":
 		num, _ := strconv.Atoi(value)
-		if (overwrite || actor.WaistSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(&actor.WaistSize, field, num, actor.ID) {
+		if (overwrite || actor.WaistSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(ctx, &actor.WaistSize, field, num, actor.ID) {
 			actor.WaistSize = num
 			changed = true
 		}
 	case "hip_size":
 		num, _ := strconv.Atoi(value)
-		if (overwrite || actor.HipSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(&actor.HipSize, field, num, actor.ID) {
+		if (overwrite || actor.HipSize == 0) && num > 0 && externalreference.CheckAndSetIntActorField(ctx, &actor.HipSize, field, num, actor.ID) {
 			actor.HipSize = num
 			changed = true
 		}
 	case "cup_size":
-		if (overwrite || actor.CupSize == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.CupSize, field, value, actor.ID) {
+		if (overwrite || actor.CupSize == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.CupSize, field, value, actor.ID) {
 			actor.CupSize = value
 			changed = true
 		}
 	case "eye_color":
-		if (overwrite || actor.EyeColor == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.EyeColor, field, value, actor.ID) {
+		if (overwrite || actor.EyeColor == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.EyeColor, field, value, actor.ID) {
 			actor.EyeColor = value
 			changed = true
 		}
 	case "hair_color":
-		if (overwrite || actor.HairColor == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.HairColor, field, value, actor.ID) {
+		if (overwrite || actor.HairColor == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.HairColor, field, value, actor.ID) {
 			actor.HairColor = value
 			changed = true
 		}
 	case "biography":
-		if (overwrite || actor.Biography == "") && value > "" && externalreference.CheckAndSetStringActorField(&actor.Biography, field, value, actor.ID) {
+		if (overwrite || actor.Biography == "") && value > "" && externalreference.CheckAndSetStringActorField(ctx, &actor.Biography, field, value, actor.ID) {
 			actor.Biography = value
 			changed = true
 		}
 	case "image_url":
-		if actor.AddToImageArray(value) {
+		if actor.AddToImageArray(ctx, value) {
 			changed = true
 		}
-		if value != "" && (actor.ImageUrl == "" || (overwrite && !actor.CheckForSetImage())) {
-			//if (overwrite || actor.ImageUrl == "" ) && value != ""  && !actor.CheckForSetImage() {
+		if value != "" && (actor.ImageUrl == "" || (overwrite && !actor.CheckForSetImage(ctx))) {
+			//if (overwrite || actor.ImageUrl == "" ) && value != ""  && !actor.CheckForSetImage(ctx) {
 			actor.ImageUrl = value
 			changed = true
 		}
 	case "images":
-		if !actor.CheckForUserDeletes("images", value) && actor.AddToImageArray(value) {
+		if !actor.CheckForUserDeletes(ctx, "images", value) && actor.AddToImageArray(ctx, value) {
 			changed = true
 		}
 	case "aliases":
 		value = strings.Replace(value, ";", ",", -1)
 		array := strings.Split(value, ",")
 		for _, item := range array {
-			if !actor.CheckForUserDeletes("aliases", strings.TrimSpace(item)) && actor.AddToAliases(strings.TrimSpace(item)) {
+			if !actor.CheckForUserDeletes(ctx, "aliases", strings.TrimSpace(item)) && actor.AddToAliases(ctx, strings.TrimSpace(item)) {
 				changed = true
 			}
 		}
@@ -435,7 +438,7 @@ func assignField(field string, value string, actor *models.Actor, overwrite bool
 		value = strings.Replace(value, ";", ",", -1)
 		array := strings.Split(value, ",")
 		for _, item := range array {
-			if actor.AddToActorUrlArray(models.ActorLink{Url: strings.TrimSpace(item)}) {
+			if actor.AddToActorUrlArray(ctx, models.ActorLink{Url: strings.TrimSpace(item)}) {
 				changed = true
 			}
 		}
@@ -443,7 +446,7 @@ func assignField(field string, value string, actor *models.Actor, overwrite bool
 		value = strings.Replace(value, ";", ",", -1)
 		array := strings.Split(value, ",")
 		for _, item := range array {
-			if !actor.CheckForUserDeletes("piercings", strings.TrimSpace(item)) && actor.AddToPiercings(strings.TrimSpace(item)) {
+			if !actor.CheckForUserDeletes(ctx, "piercings", strings.TrimSpace(item)) && actor.AddToPiercings(ctx, strings.TrimSpace(item)) {
 				changed = true
 			}
 		}
@@ -451,7 +454,7 @@ func assignField(field string, value string, actor *models.Actor, overwrite bool
 		value = strings.Replace(value, ";", ",", -1)
 		array := strings.Split(value, ",")
 		for _, item := range array {
-			if !actor.CheckForUserDeletes("tattoos", strings.TrimSpace(item)) && actor.AddToTattoos(strings.TrimSpace(item)) {
+			if !actor.CheckForUserDeletes(ctx, "tattoos", strings.TrimSpace(item)) && actor.AddToTattoos(ctx, strings.TrimSpace(item)) {
 				changed = true
 			}
 		}
@@ -471,7 +474,7 @@ func assignField(field string, value string, actor *models.Actor, overwrite bool
 	}
 	return changed
 }
-func getRegexResult(value string, pattern string, pos int) string {
+func getRegexResult(ctx context.Context, value string, pattern string, pos int) string {
 	re := regexp.MustCompile(pattern)
 	if pos == 0 {
 		return re.FindString(value)
@@ -485,11 +488,11 @@ func getRegexResult(value string, pattern string, pos int) string {
 
 }
 
-func postProcessing(rule models.GenericActorScraperRule, value string, htmlElement *colly.HTMLElement) string {
+func postProcessing(ctx context.Context, rule models.GenericActorScraperRule, value string, htmlElement *colly.HTMLElement) string {
 	for _, postprocessing := range rule.PostProcessing {
 		switch postprocessing.Function {
 		case "Lookup Country":
-			value = getCountryCode(value)
+			value = getCountryCode(ctx, value)
 		case "Parse Date":
 			t, err := time.Parse(postprocessing.Params[0], strings.Replace(strings.Replace(strings.Replace(strings.Replace(value, "1st", "1", -1), "nd", "", -1), "rd", "", -1), "th", "", -1))
 			if err != nil {
@@ -520,7 +523,7 @@ func postProcessing(rule models.GenericActorScraperRule, value string, htmlEleme
 			value = strings.TrimSpace(html.UnescapeString(gjson.Get(value, postprocessing.Params[0]).String()))
 		case "RegexString":
 			pos, _ := strconv.Atoi(postprocessing.Params[1])
-			value = getRegexResult(value, postprocessing.Params[0], pos)
+			value = getRegexResult(ctx, value, postprocessing.Params[0], pos)
 		case "RegexReplaceAll":
 			// tip to add a Prefix or Suffix, use `Prefix$0Suffix`
 			regex := regexp.MustCompile(postprocessing.Params[0])
@@ -535,7 +538,7 @@ func postProcessing(rule models.GenericActorScraperRule, value string, htmlEleme
 				value = urlValue.String()
 			}
 		case "CollyForEach":
-			value = getSubRuleResult(postprocessing.SubRule, htmlElement)
+			value = getSubRuleResult(ctx, postprocessing.SubRule, htmlElement)
 		case "DOMNext":
 			value = strings.TrimSpace(htmlElement.DOM.Next().Text())
 		case "DOMNextText":
@@ -567,7 +570,7 @@ func postProcessing(rule models.GenericActorScraperRule, value string, htmlEleme
 	return value
 }
 
-func substr(s string, start, end int) string {
+func substr(ctx context.Context, s string, start, end int) string {
 	counter, startIdx := 0, 0
 	for i := range s {
 		if counter == start {
@@ -581,7 +584,7 @@ func substr(s string, start, end int) string {
 	return s[startIdx:]
 }
 
-func getCountryCode(countryName string) string {
+func getCountryCode(ctx context.Context, countryName string) string {
 	countryName = strings.Trim(countryName, " ")
 	switch strings.ToLower(countryName) {
 	case "united states", "american", "us":
@@ -592,7 +595,7 @@ func getCountryCode(countryName string) string {
 		if countryName == "" {
 			return ""
 		}
-		code, err := lookupCountryCode(countryName)
+		code, err := lookupCountryCode(ctx, countryName)
 		if err != nil {
 			return countryName
 		} else {
@@ -601,12 +604,16 @@ func getCountryCode(countryName string) string {
 	}
 }
 
-func lookupCountryCode(countryName string) (string, error) {
+func lookupCountryCode(ctx context.Context, countryName string) (string, error) {
 	// Construct the API URL with the country name as a query parameter
 	apiURL := fmt.Sprintf("https://restcountries.com/v2/name/%s", url.PathEscape(countryName))
 
 	// Send a GET request to the API and decode the JSON response
-	resp, err := ScraperHTTPClient.Get(apiURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := ScraperHTTPClient.Do(req)
 	if err != nil {
 		return "", err
 	}

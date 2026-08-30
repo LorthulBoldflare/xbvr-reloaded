@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -88,7 +90,8 @@ func (i ActorResource) WebService() *restful.WebService {
 }
 
 func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var actors []models.Actor
 	db.Model(&actors).Order("name").Find(&actors)
@@ -166,7 +169,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 		Select("distinct nationality as result").
 		Order("nationality").
 		Find(&results)
-	countries := models.GetCountryList()
+	countries := models.GetCountryList(ctx)
 	for _, r := range results {
 		countryName := r.Result
 		for _, c := range countries {
@@ -212,54 +215,57 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 }
 
 func (i ActorResource) getActor(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var actor models.Actor
 
 	if strings.Contains(req.PathParameter("actor-id"), "-") {
-		actor.GetIfExist(req.PathParameter("actor-id"))
+		actor.GetIfExist(ctx, req.PathParameter("actor-id"))
 	} else {
 		id, err := strconv.Atoi(req.PathParameter("actor-id"))
 		if err != nil {
-			log.Error(err)
+			slog.ErrorContext(ctx, "Error", "error", err)
 			return
 		}
-		_ = actor.GetIfExistByPKWithSceneAvg(uint(id))
+		_ = actor.GetIfExistByPKWithSceneAvg(ctx, uint(id))
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
 func (i ActorResource) getActors(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r models.RequestActorList
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
-	out := models.QueryActors(r, true)
+	out := models.QueryActors(ctx, r, true)
 	resp.WriteHeaderAndEntity(http.StatusOK, out)
 }
 
 func (i ActorResource) rateActor(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	actorId, err := strconv.Atoi(req.PathParameter("actor-id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var r RequestSetActorRating
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var actor models.Actor
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	err = db.Where(models.Actor{ID: uint(actorId)}).First(&actor).Error
 	if err == nil {
 		actor.StarRating = r.Rating
-		actor.Save()
+		actor.Save(ctx)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
@@ -316,10 +322,11 @@ type ResponseGetActorFilters struct {
 }
 
 func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestToggleActorList
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -328,9 +335,9 @@ func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) 
 	}
 
 	var actor models.Actor
-	err = actor.GetIfExistByPK(r.ActorID)
+	err = actor.GetIfExistByPK(ctx, r.ActorID)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -344,32 +351,33 @@ func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) 
 		// case "is_hidden":
 		// 	actor.IsHidden = !actor.IsHidden
 	}
-	actor.Save()
+	actor.Save(ctx)
 }
 
 func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	name, err := strconv.Atoi(req.PathParameter("id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var r RequestEditActorDetails
 	err = req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var actor models.Actor
-	err = actor.GetIfExistByPK(uint(name))
+	err = actor.GetIfExistByPK(ctx, uint(name))
 	if err != nil {
 		resp.WriteHeaderAndEntity(http.StatusOK, nil)
 		return
 	}
 
 	if len(r.Nationality) > 2 {
-		countryList := models.GetCountryList()
+		countryList := models.GetCountryList(ctx)
 		for _, country := range countryList {
 			if country.Name == r.Nationality {
 				r.Nationality = country.Code
@@ -377,14 +385,14 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 			}
 		}
 	}
-	checkDateFieldChanged("birth_date", &r.BirthDate, &actor.BirthDate, actor.ID)
-	checkStringFieldChanged("nationality", &r.Nationality, &actor.Nationality, actor.ID)
-	checkStringFieldChanged("ethnicity", &r.Ethnicity, &actor.Ethnicity, actor.ID)
-	checkStringArrayChanged("image_arr", &r.ImageArr, &actor.ImageArr, actor.ID)
-	checkStringFieldChanged("eye_color", &r.EyeColor, &actor.EyeColor, actor.ID)
-	checkStringFieldChanged("hair_color", &r.HairColor, &actor.HairColor, actor.ID)
-	checkIntFieldChanged("height", &r.Height, &actor.Height, actor.ID)
-	checkIntFieldChanged("weight", &r.Weight, &actor.Weight, actor.ID)
+	checkDateFieldChanged(ctx, "birth_date", &r.BirthDate, &actor.BirthDate, actor.ID)
+	checkStringFieldChanged(ctx, "nationality", &r.Nationality, &actor.Nationality, actor.ID)
+	checkStringFieldChanged(ctx, "ethnicity", &r.Ethnicity, &actor.Ethnicity, actor.ID)
+	checkStringArrayChanged(ctx, "image_arr", &r.ImageArr, &actor.ImageArr, actor.ID)
+	checkStringFieldChanged(ctx, "eye_color", &r.EyeColor, &actor.EyeColor, actor.ID)
+	checkStringFieldChanged(ctx, "hair_color", &r.HairColor, &actor.HairColor, actor.ID)
+	checkIntFieldChanged(ctx, "height", &r.Height, &actor.Height, actor.ID)
+	checkIntFieldChanged(ctx, "weight", &r.Weight, &actor.Weight, actor.ID)
 
 	re := regexp.MustCompile(`(?m)(^(\d{2})?([A-Za-z]{0,2})-(\d{2})?-(\d{2}$)?)|^[A-Z]{0,2}$`)
 	match := re.FindStringSubmatch(r.Measurements)
@@ -401,33 +409,34 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 	r.WaistSize = r.WaistSize * 254 / 100
 	r.HipSize = r.HipSize * 254 / 100
 
-	checkIntFieldChanged("band_size", &r.BandSize, &actor.BandSize, actor.ID)
-	checkStringFieldChanged("cup_size", &r.CupSize, &actor.CupSize, actor.ID)
-	checkIntFieldChanged("waist_size", &r.WaistSize, &actor.WaistSize, actor.ID)
-	checkIntFieldChanged("hip_size", &r.HipSize, &actor.HipSize, actor.ID)
-	checkStringFieldChanged("breast_type", &r.BreastType, &actor.BreastType, actor.ID)
-	checkIntFieldChanged("start_year", &r.StartYear, &actor.StartYear, actor.ID)
-	checkIntFieldChanged("end_year", &r.EndYear, &actor.EndYear, actor.ID)
-	checkStringArrayChanged("tattoos", &r.Tattoos, &actor.Tattoos, actor.ID)
-	checkStringArrayChanged("piercings", &r.Piercings, &actor.Piercings, actor.ID)
-	checkStringFieldChanged("biography", &r.Biography, &actor.Biography, actor.ID)
-	checkStringArrayChanged("aliases", &r.Aliases, &actor.Aliases, actor.ID)
-	checkStringArrayChanged("urls", &r.URLs, &actor.URLs, actor.ID)
+	checkIntFieldChanged(ctx, "band_size", &r.BandSize, &actor.BandSize, actor.ID)
+	checkStringFieldChanged(ctx, "cup_size", &r.CupSize, &actor.CupSize, actor.ID)
+	checkIntFieldChanged(ctx, "waist_size", &r.WaistSize, &actor.WaistSize, actor.ID)
+	checkIntFieldChanged(ctx, "hip_size", &r.HipSize, &actor.HipSize, actor.ID)
+	checkStringFieldChanged(ctx, "breast_type", &r.BreastType, &actor.BreastType, actor.ID)
+	checkIntFieldChanged(ctx, "start_year", &r.StartYear, &actor.StartYear, actor.ID)
+	checkIntFieldChanged(ctx, "end_year", &r.EndYear, &actor.EndYear, actor.ID)
+	checkStringArrayChanged(ctx, "tattoos", &r.Tattoos, &actor.Tattoos, actor.ID)
+	checkStringArrayChanged(ctx, "piercings", &r.Piercings, &actor.Piercings, actor.ID)
+	checkStringFieldChanged(ctx, "biography", &r.Biography, &actor.Biography, actor.ID)
+	checkStringArrayChanged(ctx, "aliases", &r.Aliases, &actor.Aliases, actor.ID)
+	checkStringArrayChanged(ctx, "urls", &r.URLs, &actor.URLs, actor.ID)
 
-	actor.Save()
+	actor.Save(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
 func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	id, err := strconv.Atoi(req.PathParameter("id"))
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var actor models.Actor
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	db.Exec(`delete from actor_akas where actor_id=?`, id)
 	db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
@@ -437,26 +446,26 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
-func checkStringFieldChanged(field_name string, newValue *string, actorField *string, actorId uint) {
+func checkStringFieldChanged(ctx context.Context, field_name string, newValue *string, actorField *string, actorId uint) {
 	if *actorField != *newValue {
 		*actorField = *newValue
-		models.AddActionActor(actorId, "edit_actor", "edit", field_name, *newValue)
+		models.AddActionActor(ctx, actorId, "edit_actor", "edit", field_name, *newValue)
 	}
 }
-func checkIntFieldChanged(field_name string, newValue *int, actorField *int, actorId uint) {
+func checkIntFieldChanged(ctx context.Context, field_name string, newValue *int, actorField *int, actorId uint) {
 	if *actorField != *newValue {
 		*actorField = *newValue
-		models.AddActionActor(actorId, "edit_actor", "edit", field_name, strconv.Itoa(*newValue))
+		models.AddActionActor(ctx, actorId, "edit_actor", "edit", field_name, strconv.Itoa(*newValue))
 	}
 }
-func checkDateFieldChanged(field_name string, newValue *time.Time, actorField *time.Time, actorId uint) {
+func checkDateFieldChanged(ctx context.Context, field_name string, newValue *time.Time, actorField *time.Time, actorId uint) {
 	if *actorField != *newValue {
 		*actorField = *newValue
 		dt := *newValue
-		models.AddActionActor(actorId, "edit_actor", "edit", field_name, dt.Format("2006-01-02"))
+		models.AddActionActor(ctx, actorId, "edit_actor", "edit", field_name, dt.Format("2006-01-02"))
 	}
 }
-func checkStringArrayChanged(field_name string, newValue *string, actorField *string, actorId uint) {
+func checkStringArrayChanged(ctx context.Context, field_name string, newValue *string, actorField *string, actorId uint) {
 	if *actorField != *newValue {
 		var actorArray []string
 		var newArray []string
@@ -470,7 +479,7 @@ func checkStringArrayChanged(field_name string, newValue *string, actorField *st
 				}
 			}
 			if !exists {
-				models.AddActionActor(actorId, "edit_actor", "delete", field_name, actorField)
+				models.AddActionActor(ctx, actorId, "edit_actor", "delete", field_name, actorField)
 			}
 		}
 		for _, newField := range newArray {
@@ -481,7 +490,7 @@ func checkStringArrayChanged(field_name string, newValue *string, actorField *st
 				}
 			}
 			if !exists {
-				models.AddActionActor(actorId, "edit_actor", "add", field_name, newField)
+				models.AddActionActor(ctx, actorId, "edit_actor", "add", field_name, newField)
 			}
 		}
 
@@ -490,10 +499,11 @@ func checkStringArrayChanged(field_name string, newValue *string, actorField *st
 }
 
 func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSetActorImage
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -502,25 +512,26 @@ func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Respons
 	}
 
 	var actor models.Actor
-	err = actor.GetIfExistByPKWithSceneAvg(r.ActorID)
+	err = actor.GetIfExistByPKWithSceneAvg(ctx, r.ActorID)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 	actor.ImageUrl = r.Url
-	actor.AddToImageArray(r.Url)
-	actor.Save()
+	actor.AddToImageArray(ctx, r.Url)
+	actor.Save(ctx)
 
 	aa := models.ActionActor{ActorID: actor.ID, ActionType: "setimage", Source: "edit_actor", ChangedColumn: "image_url", NewValue: actor.ImageUrl}
-	aa.Save()
+	aa.Save(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
 func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSetActorImage
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -529,9 +540,9 @@ func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Resp
 	}
 
 	var actor models.Actor
-	err = actor.GetIfExistByPKWithSceneAvg(r.ActorID)
+	err = actor.GetIfExistByPKWithSceneAvg(ctx, r.ActorID)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 	var currentImages []string
@@ -560,15 +571,16 @@ func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Resp
 	if actor.ImageArr == "null" {
 		actor.ImageArr = "[]"
 	}
-	actor.Save()
+	actor.Save(ctx)
 
 	aa := models.ActionActor{ActorID: actor.ID, ActionType: "delete", Source: "edit_actor", ChangedColumn: "image_arr", NewValue: r.Url}
-	aa.Save()
+	aa.Save(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
 func (i ActorResource) getCountryList(req *restful.Request, resp *restful.Response) {
-	resp.WriteHeaderAndEntity(http.StatusOK, models.GetCountryList())
+	ctx := req.Request.Context()
+	resp.WriteHeaderAndEntity(http.StatusOK, models.GetCountryList(ctx))
 }
 
 type AkaResponse struct {
@@ -578,8 +590,9 @@ type AkaResponse struct {
 }
 
 func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var actor models.Actor
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var akaresp AkaResponse
 	actor_id, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
@@ -634,9 +647,9 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 
 	// batch-load everything with scene averages and scene preloads
 	allIDs := append(append(append([]uint{}, groupIDs...), actorIDs...), possibleIDs...)
-	loaded, err := models.GetActorsWithSceneAvgByPKs(allIDs)
+	loaded, err := models.GetActorsWithSceneAvgByPKs(ctx, allIDs)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 	}
 	byID := make(map[uint]models.Actor, len(loaded))
 	for _, a := range loaded {
@@ -661,8 +674,9 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 	resp.WriteHeaderAndEntity(http.StatusOK, akaresp)
 }
 func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var colleagues []models.Actor
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	actor_id, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
 
@@ -682,9 +696,9 @@ func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Re
 	for _, actor := range colleagues {
 		colleagueIDs = append(colleagueIDs, actor.ID)
 	}
-	loaded, err := models.GetActorsWithSceneAvgByPKs(colleagueIDs)
+	loaded, err := models.GetActorsWithSceneAvgByPKs(ctx, colleagueIDs)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		resp.WriteHeaderAndEntity(http.StatusOK, colleagues)
 		return
 	}
@@ -700,40 +714,42 @@ func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Re
 	resp.WriteHeaderAndEntity(http.StatusOK, colleagues)
 }
 func (i ActorResource) getActorExtRefs(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	u64, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
 	actor_id := uint(u64)
-	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(actor_id))
+	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(ctx, actor_id))
 }
 
-func readExtRefs(actor_id uint) []models.ExternalReferenceLink {
+func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceLink {
 	var extrefs []models.ExternalReferenceLink
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	db.Preload("ExternalReference").Where("internal_table = 'actors' and internal_db_id = ?", actor_id).Find(&extrefs)
 	return extrefs
 }
 
 func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	u64, err := strconv.ParseUint(req.PathParameter("id"), 10, 32)
 	id := uint(u64)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var actor models.Actor
-	actor.GetIfExistByPK(id)
+	actor.GetIfExistByPK(ctx, id)
 
 	var urls []string
 	err = req.ReadEntity(&urls)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var links []models.ExternalReferenceLink
 
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 
 	// find any links that were removed
 	commonDb.Preload("ExternalReference").Where("internal_table = 'actors' and internal_db_id = ?", id).Find(&links)
@@ -747,7 +763,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 		}
 		if !found {
 			commonDb.Delete(&link)
-			models.AddActionActor(actor.ID, "edit_actor", "delete", "external_reference_link", link.ExternalReference.ExternalURL)
+			models.AddActionActor(ctx, actor.ID, "edit_actor", "delete", "external_reference_link", link.ExternalReference.ExternalURL)
 		}
 	}
 
@@ -757,7 +773,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 		commonDb.Preload("XbvrLinks").Where(&models.ExternalReference{ExternalURL: url}).First(&extref)
 		if extref.ID == 0 {
 			// create new extref + link
-			extref.ExternalSource = extref.DetermineActorScraperByUrl(url)
+			extref.ExternalSource = extref.DetermineActorScraperByUrl(ctx, url)
 			if extref.ExternalSource == "stashdb performer" {
 				extref.ExternalId = strings.ReplaceAll(url, "https://stashdb.org/performers/", "")
 			} else {
@@ -767,10 +783,10 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 
 			extref.XbvrLinks = append(extref.XbvrLinks, models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: id, InternalNameId: actor.Name,
 				ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId, MatchType: 0})
-			extref.Save()
-			models.AddActionActor(actor.ID, "edit_actor", "add", "external_reference_link", url)
+			extref.Save(ctx)
+			models.AddActionActor(ctx, actor.ID, "edit_actor", "add", "external_reference_link", url)
 			if extref.ExternalSource == "stashdb performer" {
-				scrape.RefreshPerformer(extref.ExternalId)
+				scrape.RefreshPerformer(ctx, extref.ExternalId)
 			}
 		} else {
 			// external reference exists, but check it is linked to this actor
@@ -785,13 +801,13 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 				//add a link to the actor
 				newLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: id, InternalNameId: actor.Name,
 					ExternalReferenceID: extref.ID, ExternalSource: extref.ExternalSource, ExternalId: extref.ExternalId, MatchType: 0}
-				newLink.Save()
-				models.AddActionActor(actor.ID, "edit_actor", "add", "external_reference_link", url)
+				newLink.Save(ctx)
+				models.AddActionActor(ctx, actor.ID, "edit_actor", "add", "external_reference_link", url)
 				if extref.ExternalSource == "stashdb performer" {
-					scrape.RefreshPerformer(extref.ExternalId)
+					scrape.RefreshPerformer(ctx, extref.ExternalId)
 				}
 			}
 		}
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(id))
+	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(ctx, id))
 }

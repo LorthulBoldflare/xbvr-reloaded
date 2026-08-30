@@ -1,10 +1,11 @@
 package upnp
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,14 +22,15 @@ func (me ServiceURN) String() string {
 	return fmt.Sprintf("urn:schemas-upnp-org:service:%s:%d", me.Type, me.Version)
 }
 
-func ParseServiceType(s string) (ret ServiceURN, err error) {
+func ParseServiceType(ctx context.Context, s string) (ret ServiceURN, err error) {
 	matches := serviceURNRegexp.FindStringSubmatch(s)
 	if matches == nil {
 		err = errors.New(s)
 		return
 	}
 	if len(matches) != 3 {
-		log.Panicf("Invalid serviceURNRegexp ?")
+		slog.ErrorContext(ctx, "invalid serviceURNRegexp match", "matches", len(matches))
+		panic("invalid serviceURNRegexp")
 	}
 	ret.Type = matches[1]
 	ret.Version, err = strconv.ParseUint(matches[2], 0, 0)
@@ -40,7 +42,7 @@ type SoapAction struct {
 	Action string
 }
 
-func ParseActionHTTPHeader(s string) (ret SoapAction, err error) {
+func ParseActionHTTPHeader(ctx context.Context, s string) (ret SoapAction, err error) {
 	if s[0] != '"' || s[len(s)-1] != '"' {
 		return
 	}
@@ -50,7 +52,7 @@ func ParseActionHTTPHeader(s string) (ret SoapAction, err error) {
 		return
 	}
 	ret.Action = s[hashIndex+1:]
-	ret.ServiceURN, err = ParseServiceType(s[:hashIndex])
+	ret.ServiceURN, err = ParseServiceType(ctx, s[:hashIndex])
 	return
 }
 
@@ -119,7 +121,7 @@ func Errorf(code uint, tpl string, args ...interface{}) *Error {
 }
 
 // ConvertError converts any error to an UPNP error
-func ConvertError(err error) *Error {
+func ConvertError(ctx context.Context, err error) *Error {
 	if err == nil {
 		return nil
 	}
@@ -154,6 +156,6 @@ type StateVariable struct {
 	AllowedValues *[]string `xml:"allowedValueList>allowedValue,omitempty"`
 }
 
-func FormatUUID(buf []byte) string {
+func FormatUUID(ctx context.Context, buf []byte) string {
 	return fmt.Sprintf("uuid:%x-%x-%x-%x-%x", buf[:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16])
 }

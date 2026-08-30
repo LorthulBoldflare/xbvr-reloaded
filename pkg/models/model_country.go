@@ -2,6 +2,7 @@ package models
 
 // Country Code-Name mapping is saved in the kvs table
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -36,8 +37,8 @@ type countryJson struct {
 	Cca2 string `json:"cca2"`
 }
 
-func GetCountryList() []CountryDetails {
-	db, _ := GetDB()
+func GetCountryList(ctx context.Context) []CountryDetails {
+	db, _ := GetDB(ctx)
 
 	out := []CountryDetails{}
 	var kvs KV
@@ -66,7 +67,7 @@ func GetCountryList() []CountryDetails {
 		}
 		jsonString, _ := json.Marshal(out)
 		kvs = KV{Key: "countries", Value: string(jsonString)}
-		kvs.Save()
+		kvs.Save(ctx)
 	}
 	json.Unmarshal([]byte(kvs.Value), &out)
 

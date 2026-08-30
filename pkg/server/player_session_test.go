@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,22 +72,22 @@ func TestHasValidPlayerSession(t *testing.T) {
 	setupPlayerSessionTest(t)
 
 	t.Run("valid token accepted", func(t *testing.T) {
-		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken())
-		if !hasValidPlayerSession(req) {
+		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken(context.Background()))
+		if !hasValidPlayerSession(context.Background(), req) {
 			t.Fatal("expected valid player session cookie to be accepted")
 		}
 	})
 
 	t.Run("wrong token rejected", func(t *testing.T) {
 		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), "deadbeef")
-		if hasValidPlayerSession(req) {
+		if hasValidPlayerSession(context.Background(), req) {
 			t.Fatal("expected wrong cookie value to be rejected")
 		}
 	})
 
 	t.Run("no cookie rejected", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil)
-		if hasValidPlayerSession(req) {
+		if hasValidPlayerSession(context.Background(), req) {
 			t.Fatal("expected missing cookie to be rejected")
 		}
 	})
@@ -94,8 +95,8 @@ func TestHasValidPlayerSession(t *testing.T) {
 	t.Run("rejected when player auth disabled", func(t *testing.T) {
 		config.Config.Interfaces.DeoVR.AuthEnabled = false
 		defer func() { config.Config.Interfaces.DeoVR.AuthEnabled = true }()
-		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken())
-		if hasValidPlayerSession(req) {
+		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken(context.Background()))
+		if hasValidPlayerSession(context.Background(), req) {
 			t.Fatal("expected cookie to be rejected while player auth disabled")
 		}
 	})
@@ -105,7 +106,7 @@ func TestAPIAuthFilterPlayerCookie(t *testing.T) {
 	setupPlayerSessionTest(t)
 
 	t.Run("valid cookie passes without basic auth", func(t *testing.T) {
-		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken())
+		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken(context.Background()))
 		rec := dispatchAPI(t, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 with valid cookie, got %d", rec.Code)
@@ -156,7 +157,7 @@ func TestAPIAuthFilterPlayerBasicAuth(t *testing.T) {
 		if c == nil {
 			t.Fatal("expected session cookie to be minted on player basic auth")
 		}
-		if c.Value != config.PlayerSessionToken() {
+		if c.Value != config.PlayerSessionToken(context.Background()) {
 			t.Fatal("cookie value does not match PlayerSessionToken()")
 		}
 	})
@@ -202,16 +203,16 @@ func TestMarkPresented(t *testing.T) {
 	t.Run("no auth data", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/dms/file/1", nil)
 		e := &authlog.Entry{}
-		markPresented(e, req)
+		markPresented(context.Background(), e, req)
 		if e.PresentedBasicUser != "" || e.PresentedPlayerCookie != "" {
 			t.Fatalf("expected no presented auth data, got %+v", e)
 		}
 	})
 
 	t.Run("valid player cookie", func(t *testing.T) {
-		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/dms/file/1", nil), config.PlayerSessionToken())
+		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/dms/file/1", nil), config.PlayerSessionToken(context.Background()))
 		e := &authlog.Entry{}
-		markPresented(e, req)
+		markPresented(context.Background(), e, req)
 		if e.PresentedPlayerCookie != "valid" {
 			t.Fatalf("PresentedPlayerCookie = %q, want %q", e.PresentedPlayerCookie, "valid")
 		}
@@ -220,7 +221,7 @@ func TestMarkPresented(t *testing.T) {
 	t.Run("invalid player cookie", func(t *testing.T) {
 		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/dms/file/1", nil), "deadbeef")
 		e := &authlog.Entry{}
-		markPresented(e, req)
+		markPresented(context.Background(), e, req)
 		if e.PresentedPlayerCookie != "invalid" {
 			t.Fatalf("PresentedPlayerCookie = %q, want %q", e.PresentedPlayerCookie, "invalid")
 		}
@@ -230,7 +231,7 @@ func TestMarkPresented(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/dms/file/1", nil)
 		req.SetBasicAuth("someone", "whatever")
 		e := &authlog.Entry{}
-		markPresented(e, req)
+		markPresented(context.Background(), e, req)
 		if e.PresentedBasicUser != "someone" {
 			t.Fatalf("PresentedBasicUser = %q, want %q", e.PresentedBasicUser, "someone")
 		}
@@ -243,7 +244,7 @@ func TestAPIAuthFilterOriginMismatch(t *testing.T) {
 	setupPlayerSessionTest(t)
 
 	postWithOrigin := func(origin string) *http.Request {
-		req := withPlayerCookie(httptest.NewRequest(http.MethodPost, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken())
+		req := withPlayerCookie(httptest.NewRequest(http.MethodPost, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken(context.Background()))
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
@@ -272,7 +273,7 @@ func TestAPIAuthFilterOriginMismatch(t *testing.T) {
 	})
 
 	t.Run("cross-origin read-only request passes", func(t *testing.T) {
-		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken())
+		req := withPlayerCookie(httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil), config.PlayerSessionToken(context.Background()))
 		req.Header.Set("Origin", "http://evil.example.com")
 		rec := dispatchAPI(t, req)
 		if rec.Code != http.StatusOK {

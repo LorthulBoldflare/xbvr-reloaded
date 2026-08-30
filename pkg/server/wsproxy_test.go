@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -27,7 +28,7 @@ func TestWsOriginAllowed(t *testing.T) {
 			if tt.origin != "" {
 				req.Header.Set("Origin", tt.origin)
 			}
-			if got := wsOriginAllowed(req); got != tt.want {
+			if got := wsOriginAllowed(context.Background(), req); got != tt.want {
 				t.Fatalf("wsOriginAllowed(host=%q origin=%q) = %v, want %v", tt.host, tt.origin, got, tt.want)
 			}
 		})

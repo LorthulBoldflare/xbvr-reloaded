@@ -1,8 +1,10 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,16 +27,16 @@ const (
 	baseURL   = "https://www." + domain
 )
 
-func VRSpy(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singleScrapeAdditionalInfo string, limitScraping bool) error {
+func VRSpy(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singleScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
 	// Track successful scene scrapes for auto limit scraping
 	scrapeSuccessful := false
 
 	allowedDomains := []string{domain, "www." + domain}
-	sceneCollector := createCollector(allowedDomains...)
-	siteCollector := createCollector(allowedDomains...)
+	sceneCollector := createCollector(ctx, allowedDomains...)
+	siteCollector := createCollector(ctx, allowedDomains...)
 
 	cookies := []*http.Cookie{
 		{
@@ -99,7 +101,7 @@ func VRSpy(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 		}
 
 		if sc.SiteID == "" {
-			log.Infof("Unable to determine a Scene Id for %s", e.Request.URL)
+			slog.InfoContext(ctx, "Unable to determine a Scene Id", "url", e.Request.URL)
 			return
 		}
 
@@ -388,7 +390,7 @@ func VRSpy(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 				singleSceneURL = parts[0] + "://www." + strings.TrimPrefix(parts[1], "www.")
 			}
 		}
-		log.Infof("visiting %s", singleSceneURL)
+		slog.InfoContext(ctx, "Visiting scene", "url", singleSceneURL)
 		sceneCollector.Visit(singleSceneURL)
 	} else {
 		// Visit listing pages: homepage, /videos, then /videos?sort=new (which handles pagination)
@@ -405,24 +407,26 @@ func VRSpy(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<
 
 	// Auto-enable limit scraping after successful full scrape if config option is enabled
 	if scrapeSuccessful && !limitScraping && config.Config.Advanced.AutoLimitScraping {
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		var site models.Site
 		err := db.Where(&models.Site{ID: scraperID}).First(&site).Error
 		if err == nil && !site.LimitScraping {
 			site.LimitScraping = true
-			site.Save()
-			log.Infof("Auto-enabled limit scraping for %s after successful full scrape", scraperID)
+			site.Save(ctx)
+			slog.InfoContext(ctx, "Auto-enabled limit scraping after successful full scrape", "scraperId", scraperID)
 		}
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
 func init() {
-	registerScraper(scraperID, siteID, baseURL+"/favicon.ico", domain, VRSpy)
+	registerScraper(scraperID, siteID, baseURL+"/favicon.ico", domain, func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return VRSpy(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

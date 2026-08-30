@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,16 +14,16 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func AddAlternateSceneSource(db *gorm.DB, scrapedScene models.ScrapedScene) {
+func AddAlternateSceneSource(ctx context.Context, db *gorm.DB, scrapedScene models.ScrapedScene) {
 	var extref models.ExternalReference
 	source := "alternate scene " + scrapedScene.ScraperID
-	extref.FindExternalId(source, scrapedScene.SceneID)
+	extref.FindExternalId(ctx, source, scrapedScene.SceneID)
 	extref.ExternalId = scrapedScene.SceneID
 	extref.ExternalSource = source
 	extref.ExternalURL = scrapedScene.HomepageURL
 
 	var scene models.Scene
-	scene.PopulateSceneFieldsFromExternal(db, scrapedScene)
+	scene.PopulateSceneFieldsFromExternal(ctx, db, scrapedScene)
 	extref.ExternalDate = scene.ReleaseDate
 
 	// strip out other actor columns, it makes the data too large and we only need the name
@@ -39,13 +41,13 @@ func AddAlternateSceneSource(db *gorm.DB, scrapedScene models.ScrapedScene) {
 	extref.UdfBool1 = scene.HumanScript
 	extref.UdfBool2 = scene.AiScript
 	extref.UdfDatetime1 = scene.ScriptPublished
-	extref.Save()
+	extref.Save(ctx)
 }
 
-func MatchAlternateSources() {
-	tlog := log.WithField("task", "scrape")
-	tlog.Info("Matching scenes from alternate sources")
-	commonDb, _ := models.GetCommonDB()
+func MatchAlternateSources(ctx context.Context) {
+	tlog := slog.With("task", "scrape")
+	tlog.InfoContext(ctx, "Matching scenes from alternate sources")
+	commonDb, _ := models.GetCommonDB(ctx)
 
 	var unmatchedScenes []models.ExternalReference
 
@@ -71,7 +73,7 @@ func MatchAlternateSources() {
 	lastProgressUpdate := time.Now()
 	for cnt, altsource := range unmatchedScenes {
 		if time.Since(lastProgressUpdate) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.Infof("Matching alternate scene sources %v of %v", cnt, len(unmatchedScenes))
+			tlog.InfoContext(ctx, "Matching alternate scene sources", "current", cnt, "total", len(unmatchedScenes))
 			lastProgressUpdate = time.Now()
 		}
 		var unmatchedSceneData models.SceneAlternateSource
@@ -79,10 +81,10 @@ func MatchAlternateSources() {
 		var site models.Site
 		var matchParams models.AltSrcMatchParams
 		json.Unmarshal([]byte(altsource.ExternalData), &unmatchedSceneData)
-		site.GetIfExist(strings.TrimPrefix(altsource.ExternalSource, "alternate scene "))
+		site.GetIfExist(ctx, strings.TrimPrefix(altsource.ExternalSource, "alternate scene "))
 		err := matchParams.UnmarshalParams(site.MatchingParams)
 		if err != nil {
-			tlog.Infof("Cannot read Matching parameters for %s %s", site.Name, err)
+			tlog.InfoContext(ctx, "Cannot read Matching parameters", "site", site.Name, "err", err)
 			continue
 		}
 		if matchParams.DelayLinking > 0 {
@@ -121,7 +123,7 @@ func MatchAlternateSources() {
 				}
 			}
 			if !found {
-				UpdateLinks(commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: possiblematchs[0].ID, InternalNameId: possiblematchs[0].SceneID,
+				UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: possiblematchs[0].ID, InternalNameId: possiblematchs[0].SceneID,
 					ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: 10000, UdfDatetime1: time.Now()})
 			}
 		} else {
@@ -140,7 +142,7 @@ func MatchAlternateSources() {
 			// get the name from the master site, thats what's in the search indexes
 			sitename := ""
 			var masterSite models.Site
-			masterSite.GetIfExist(unmatchedSceneData.MasterSiteId)
+			masterSite.GetIfExist(ctx, unmatchedSceneData.MasterSiteId)
 			sitename = masterSite.Name
 			if strings.Index(masterSite.Name, `(`) > 0 {
 				sitename = masterSite.Name[:strings.Index(masterSite.Name, `(`)-1]
@@ -212,10 +214,10 @@ func MatchAlternateSources() {
 			searchRequest.Size = 25
 			searchRequest.SortBy([]string{"-_score"})
 
-			searchResults, err := AltSourceSearch(searchRequest)
+			searchResults, err := AltSourceSearch(ctx, searchRequest)
 			if err != nil {
-				log.Error(err)
-				log.Error(q)
+				tlog.ErrorContext(ctx, "Alternate source search failed", "err", err)
+				tlog.ErrorContext(ctx, "Alternate source query", "query", q)
 				continue
 			}
 
@@ -228,13 +230,13 @@ func MatchAlternateSources() {
 			tmpAltSource := altsource
 			tmpAltSource.XbvrLinks = nil
 			// save the updated query used, but don't update the links
-			tmpAltSource.Save()
+			tmpAltSource.Save(ctx)
 			if len(searchResults.Hits) > 0 {
 				var scene models.Scene
 				idx := 0
 				// check the scene found by search isn't deleted, ie scene.ID == 0
 				for idx < len(searchResults.Hits) && scene.ID == 0 {
-					scene.GetIfExist(searchResults.Hits[idx].ID)
+					scene.GetIfExist(ctx, searchResults.Hits[idx].ID)
 					idx += 1
 				}
 
@@ -248,24 +250,24 @@ func MatchAlternateSources() {
 						}
 					}
 					if !found {
-						UpdateLinks(commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
+						UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
 							ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: int(searchResults.Hits[0].Score), UdfDatetime1: time.Now()})
 					}
 				}
 			}
 		}
 	}
-	tlog.Info("Completed Matching scenes from alternate sources")
+	tlog.InfoContext(ctx, "Completed Matching scenes from alternate sources")
 }
-func AltSourceSearch(searchRequest *bleve.SearchRequest) (*bleve.SearchResult, error) {
+func AltSourceSearch(ctx context.Context, searchRequest *bleve.SearchRequest) (*bleve.SearchResult, error) {
 	// shared cached handle; bleve indexes are safe for concurrent use
-	idx, err := GetSharedIndex("scenes")
+	idx, err := GetSharedIndex(ctx, "scenes")
 	if err != nil {
 		return nil, err
 	}
 	return idx.Bleve.Search(searchRequest)
 }
-func UpdateLinks(db *gorm.DB, externalreference_id uint, newLink models.ExternalReferenceLink) {
+func UpdateLinks(ctx context.Context, db *gorm.DB, externalreference_id uint, newLink models.ExternalReferenceLink) {
 	// load the current links for this external reference; the link to
 	// newLink.InternalDbId is kept (so "Released on Alternate Sites" sort is
 	// not disturbed), all other (stale) links are deleted
@@ -281,6 +283,6 @@ func UpdateLinks(db *gorm.DB, externalreference_id uint, newLink models.External
 		}
 	}
 	if !exists {
-		models.SaveWithRetry(db, &newLink)
+		models.SaveWithRetry(ctx, db, &newLink)
 	}
 }

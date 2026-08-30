@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,7 @@ func setupDeeplinkDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restore := models.SetCommonDBForTests(db)
+	restore := models.SetCommonDBForTests(context.Background(), db)
 	t.Cleanup(func() {
 		restore()
 		db.Close()
@@ -192,8 +193,8 @@ func TestSceneDetailIncludesDeeplinkToken(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &scene); err != nil {
 			t.Fatal(err)
 		}
-		if scene.DeoVRDeeplinkToken != config.DeoVRDeeplinkToken(123) {
-			t.Fatalf("deovr_deeplink_token = %q, want %q", scene.DeoVRDeeplinkToken, config.DeoVRDeeplinkToken(123))
+		if scene.DeoVRDeeplinkToken != config.DeoVRDeeplinkToken(context.Background(), 123) {
+			t.Fatalf("deovr_deeplink_token = %q, want %q", scene.DeoVRDeeplinkToken, config.DeoVRDeeplinkToken(context.Background(), 123))
 		}
 	})
 

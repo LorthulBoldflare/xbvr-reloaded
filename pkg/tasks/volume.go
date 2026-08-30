@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"github.com/djherbis/times"
 	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
-	"github.com/sirupsen/logrus"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -26,7 +26,7 @@ import (
 )
 
 // The allowed video extensions are set in the config.go file as they now are user configurable
-func getAllowedVideoExt() []string {
+func getAllowedVideoExt(ctx context.Context) []string {
 	if len(config.Config.Storage.VideoExt) == 0 {
 		return config.DefaultVideoExtensions
 	}
@@ -38,10 +38,10 @@ func getAllowedVideoExt() []string {
 // POSIX it is the inode-change time — it updates on any metadata change
 // (chmod/chown/xattr/rename) on macOS and Linux and is always >= mtime, so it
 // is not a meaningful proxy for when the file was created.
-func creationTime(fileTimes times.Timespec) time.Time {
+func creationTime(ctx context.Context, fileTimes times.Timespec) time.Time {
 	if fileTimes.HasBirthTime() {
 		birthTime := fileTimes.BirthTime()
-		if hasTimestamp(birthTime) {
+		if hasTimestamp(ctx, birthTime) {
 			return birthTime
 		}
 	}
@@ -49,25 +49,25 @@ func creationTime(fileTimes times.Timespec) time.Time {
 	return fileTimes.ModTime()
 }
 
-func hasTimestamp(timestamp time.Time) bool {
+func hasTimestamp(ctx context.Context, timestamp time.Time) bool {
 	return !timestamp.IsZero() && !timestamp.Equal(time.Unix(0, 0))
 }
 
-func needsCreationTimeRefresh(timestamp time.Time) bool {
-	return !hasTimestamp(timestamp)
+func needsCreationTimeRefresh(ctx context.Context, timestamp time.Time) bool {
+	return !hasTimestamp(ctx, timestamp)
 }
 
-func RescanVolumes(id int) {
-	if !models.CheckLock("rescan") {
-		models.CreateLock("rescan")
-		defer models.RemoveLock("rescan")
+func RescanVolumes(ctx context.Context, id int) {
+	if !models.CheckLock(ctx, "rescan") {
+		models.CreateLock(ctx, "rescan")
+		defer models.RemoveLock(ctx, "rescan")
 
-		tlog := log.WithFields(logrus.Fields{"task": "rescan"})
-		tlog.Infof("Start scanning volumes")
+		tlog := slog.With("task", "rescan")
+		tlog.InfoContext(ctx, "Start scanning volumes")
 
-		models.CheckVolumes()
+		models.CheckVolumes(ctx)
 
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 
 		var vol []models.Volume
 		if id > 0 {
@@ -78,14 +78,14 @@ func RescanVolumes(id int) {
 
 		var scannedLocalVolumeIDs []uint
 		for i := range vol {
-			tlog.Infof("Scanning %v", vol[i].Path)
+			tlog.InfoContext(ctx, "Scanning", "path", vol[i].Path)
 
 			switch vol[i].Type {
 			case "local":
-				scanLocalVolume(vol[i], db, tlog)
+				scanLocalVolume(ctx, vol[i], db)
 				scannedLocalVolumeIDs = append(scannedLocalVolumeIDs, vol[i].ID)
 			case "putio":
-				scanPutIO(vol[i], db, tlog)
+				scanPutIO(ctx, vol[i], db)
 			}
 		}
 
@@ -98,14 +98,14 @@ func RescanVolumes(id int) {
 				Find(&scannedScenes)
 
 			for i := range scannedScenes {
-				scannedScenes[i].UpdateStatus()
+				scannedScenes[i].UpdateStatus(ctx)
 			}
 		}
 
 		// Match Scene to File
 		var files []models.File
 
-		tlog.Infof("Matching Scenes to known filenames")
+		tlog.InfoContext(ctx, "Matching Scenes to known filenames")
 		db.Model(&models.File{}).Where("files.scene_id = 0").Find(&files)
 
 		escape := func(s string) string {
@@ -180,10 +180,10 @@ func RescanVolumes(id int) {
 				for id := range matchedSceneIDs {
 					files[i].SceneID = id
 				}
-				files[i].Save()
+				files[i].Save(ctx)
 				var scene models.Scene
-				if err := scene.GetIfExistByPK(files[i].SceneID); err == nil {
-					scene.UpdateStatus()
+				if err := scene.GetIfExistByPK(ctx, files[i].SceneID); err == nil {
+					scene.UpdateStatus(ctx)
 				}
 			} else {
 				if len(matchedSceneIDs) == 0 && config.Config.Advanced.UseAltSrcInFileMatching {
@@ -200,7 +200,7 @@ func RescanVolumes(id int) {
 					if len(matchedExtRefs) == 1 && len(matchedExtRefs[0].XbvrLinks) == 1 {
 						// the scene id will be the Internal DB Id from the associated link
 						var scene models.Scene
-						if err := scene.GetIfExistByPK(matchedExtRefs[0].XbvrLinks[0].InternalDbId); err != nil {
+						if err := scene.GetIfExistByPK(ctx, matchedExtRefs[0].XbvrLinks[0].InternalDbId); err != nil {
 							// dangling link (e.g. soft-deleted scene) — skip instead
 							// of saving a zero-value scene, which inserts a blank row
 							continue
@@ -214,11 +214,11 @@ func RescanVolumes(id int) {
 						if tmp, err := json.Marshal(pfTxt); err == nil {
 							scene.FilenamesArr = string(tmp)
 						}
-						scene.Save()
+						scene.Save(ctx)
 
 						files[i].SceneID = scene.ID
-						files[i].Save()
-						scene.UpdateStatus()
+						files[i].Save(ctx)
+						scene.UpdateStatus(ctx)
 					}
 				}
 				if files[i].SceneID == 0 && config.Config.Storage.MatchOhash && config.Config.Advanced.StashApiKey != "" {
@@ -228,7 +228,7 @@ func RescanVolumes(id int) {
 						paddingLength := 16 - len(hash)
 						hash = strings.Repeat("0", paddingLength) + hash
 					}
-					queryVariable := scrape.StashVariablesJSON(map[string]interface{}{
+					queryVariable := scrape.StashVariablesJSON(ctx, map[string]interface{}{
 						"fingerprints": map[string]interface{}{
 							"value":    hash,
 							"modifier": "INCLUDES",
@@ -236,21 +236,21 @@ func RescanVolumes(id int) {
 						"page": 1,
 					})
 					// call Stashdb graphql searching for os_hash
-					stashMatches := scrape.GetScenePage(queryVariable)
+					stashMatches := scrape.GetScenePage(ctx, queryVariable)
 					for _, match := range stashMatches.Data.QueryScenes.Scenes {
 						if match.ID != "" {
 							var externalRefLink models.ExternalReferenceLink
 							db.Where(&models.ExternalReferenceLink{ExternalSource: "stashdb scene", ExternalId: match.ID}).First(&externalRefLink)
 							if externalRefLink.ID != 0 {
 								var scene models.Scene
-								if err := scene.GetIfExistByPK(externalRefLink.InternalDbId); err != nil {
+								if err := scene.GetIfExistByPK(ctx, externalRefLink.InternalDbId); err != nil {
 									// dangling link (e.g. soft-deleted scene) — skip
 									// instead of binding the file to it and saving a
 									// zero-value scene, which inserts a blank row
 									continue
 								}
 								files[i].SceneID = externalRefLink.InternalDbId
-								files[i].Save()
+								files[i].Save(ctx)
 
 								// add filename tyo the array
 								var pfTxt []string
@@ -258,11 +258,11 @@ func RescanVolumes(id int) {
 								pfTxt = append(pfTxt, files[i].Filename)
 								tmp, _ := json.Marshal(pfTxt)
 								scene.FilenamesArr = string(tmp)
-								scene.Save()
-								models.AddAction(scene.SceneID, "match", "filenames_arr", scene.FilenamesArr)
+								scene.Save(ctx)
+								models.AddAction(ctx, scene.SceneID, "match", "filenames_arr", scene.FilenamesArr)
 
-								scene.UpdateStatus()
-								log.Infof("File %s matched to Scene %s matched using stashdb hash %s", path.Base(files[i].Filename), scene.SceneID, hash)
+								scene.UpdateStatus(ctx)
+								tlog.InfoContext(ctx, "File matched to scene using stashdb hash", "file", path.Base(files[i].Filename), "scene", scene.SceneID, "hash", hash)
 							}
 						}
 					}
@@ -270,18 +270,18 @@ func RescanVolumes(id int) {
 			}
 
 			if (i % 50) == 0 {
-				tlog.Infof("Matching Scenes to known filenames (%v/%v)", i+1, len(files))
+				tlog.InfoContext(ctx, "Matching Scenes to known filenames", "index", i+1, "total", len(files))
 			}
 		}
 
-		tlog.Infof("Generating heatmaps")
+		tlog.InfoContext(ctx, "Generating heatmaps")
 
-		GenerateHeatmaps(tlog)
+		GenerateHeatmaps(ctx)
 
-		tlog.Infof("Scanning complete")
+		tlog.InfoContext(ctx, "Scanning complete")
 
 		// Inform UI about state change
-		common.PublishWS("state.change.optionsStorage", nil)
+		common.PublishWS(ctx, "state.change.optionsStorage", nil)
 
 		// Grab metrics
 		var localFilesCount int64
@@ -292,26 +292,27 @@ func RescanVolumes(id int) {
 			Where("volumes.type = ?", "local").
 			Select("count(*) as cnt, coalesce(sum(files.size), 0) as size").
 			Row().Scan(&localFilesCount, &localFilesSize)
-		common.AddMetricPoint("local_files_count", float64(localFilesCount))
-		common.AddMetricPoint("local_files_size", float64(localFilesSize))
+		common.AddMetricPoint(ctx, "local_files_count", float64(localFilesCount))
+		common.AddMetricPoint(ctx, "local_files_size", float64(localFilesSize))
 
 		r := models.RequestSceneList{}
-		common.AddMetricPoint("scenes_scraped", float64(models.QueryScenes(r, false).Results))
+		common.AddMetricPoint(ctx, "scenes_scraped", float64(models.QueryScenes(ctx, r, false).Results))
 
 		r = models.RequestSceneList{IsAvailable: optional.NewBool(true)}
-		common.AddMetricPoint("scenes_downloaded", float64(models.QueryScenes(r, false).Results))
+		common.AddMetricPoint(ctx, "scenes_downloaded", float64(models.QueryScenes(ctx, r, false).Results))
 
 		r = models.RequestSceneList{IsWatched: optional.NewBool(true)}
-		common.AddMetricPoint("scenes_watched_overall", float64(models.QueryScenes(r, false).Results))
+		common.AddMetricPoint(ctx, "scenes_watched_overall", float64(models.QueryScenes(ctx, r, false).Results))
 
 		r = models.RequestSceneList{IsWatched: optional.NewBool(false), IsAvailable: optional.NewBool(true)}
-		common.AddMetricPoint("scenes_downloaded_unwatched", float64(models.QueryScenes(r, false).Results))
+		common.AddMetricPoint(ctx, "scenes_downloaded_unwatched", float64(models.QueryScenes(ctx, r, false).Results))
 	}
 }
 
-func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
-	allowedVideoExt := getAllowedVideoExt()
-	if vol.IsMounted() {
+func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
+	tlog := slog.With("task", "rescan")
+	allowedVideoExt := getAllowedVideoExt(ctx)
+	if vol.IsMounted(ctx) {
 
 		var videoProcList []string
 		var scriptProcList []string
@@ -327,7 +328,7 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 					var fl models.File
 					err = db.Where(&models.File{Path: filepath.Dir(path), Filename: filepath.Base(path)}).First(&fl).Error
 
-					if err == gorm.ErrRecordNotFound || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(fl.CreatedTime) {
+					if err == gorm.ErrRecordNotFound || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) {
 						videoProcList = append(videoProcList, path)
 					}
 				}
@@ -350,12 +351,12 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 		for j, path := range videoProcList {
 			fStat, err := os.Stat(path)
 			if err != nil {
-				tlog.Errorf("Can't stat %s, error: %s", path, err)
+				tlog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
 				continue
 			}
 			fTimes, err := times.Stat(path)
 			if err != nil {
-				tlog.Errorf("Can't get the modification/creation times for %s, error: %s", path, err)
+				tlog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
 				continue
 			}
 
@@ -367,22 +368,22 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 			}).FirstOrCreate(&fl)
 
 			fl.Size = fStat.Size()
-			fl.CreatedTime = creationTime(fTimes)
+			fl.CreatedTime = creationTime(ctx, fTimes)
 			fl.UpdatedTime = fTimes.ModTime()
 			fl.VolumeID = vol.ID
 
-			hash, err := Hash(path)
+			hash, err := Hash(ctx, path)
 			if err == nil {
 				fl.OsHash = fmt.Sprintf("%x", hash)
 			}
 
-			ffdata, err := ffprobe.GetProbeData(path, time.Second*5)
+			ffdata, err := ffprobe.GetProbeData(ctx, path, time.Second*5)
 			if err != nil {
-				tlog.Error("Error running ffprobe", path, err)
+				tlog.ErrorContext(ctx, "Error running ffprobe", "path", path, "error", err)
 			} else {
 				vs := ffdata.GetFirstVideoStream()
 				if vs == nil {
-					tlog.Error("No video stream in file ", path)
+					tlog.ErrorContext(ctx, "No video stream in file", "path", path)
 				} else {
 					if vs.BitRate != "" {
 						bitRate, _ := strconv.Atoi(vs.BitRate)
@@ -432,16 +433,16 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 						fl.VideoProjection = "360_tb"
 					}
 
-					fl.CalculateFramerate()
+					fl.CalculateFramerate(ctx)
 				}
 			}
 
-			err = fl.Save()
+			err = fl.Save(ctx)
 			if err != nil {
-				tlog.Errorf("New file %s, but got error %s", path, err)
+				tlog.ErrorContext(ctx, "New file, but got error", "path", path, "error", err)
 			}
 
-			tlog.Infof("Scanning %v (%v/%v)", vol.Path, j+1, len(videoProcList))
+			tlog.InfoContext(ctx, "Scanning", "path", vol.Path, "index", j+1, "total", len(videoProcList))
 		}
 
 		for _, path := range scriptProcList {
@@ -454,12 +455,12 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 
 			fStat, err := os.Stat(path)
 			if err != nil {
-				tlog.Errorf("Can't stat %s, error: %s", path, err)
+				tlog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
 				continue
 			}
 			fTimes, err := times.Stat(path)
 			if err != nil {
-				tlog.Errorf("Can't get the modification/creation times for %s, error: %s", path, err)
+				tlog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
 				continue
 			}
 
@@ -470,57 +471,57 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 			}
 
 			if fl.VideoDuration < 0.01 {
-				duration, err := getFunscriptDuration(path)
+				duration, err := getFunscriptDuration(ctx, path)
 				if err == nil {
 					fl.VideoDuration = duration
 				}
 			}
 
-			fl.CreatedTime = creationTime(fTimes)
+			fl.CreatedTime = creationTime(ctx, fTimes)
 			fl.UpdatedTime = fTimes.ModTime()
 			fl.VolumeID = vol.ID
-			fl.Save()
+			fl.Save(ctx)
 		}
 
 		for _, path := range hspProcList {
-			ScanLocalHspFile(path, vol.ID, 0)
+			ScanLocalHspFile(ctx, path, vol.ID, 0)
 		}
 
 		for _, path := range subtitlesProcList {
-			ScanLocalSubtitlesFile(path, vol.ID, 0)
+			ScanLocalSubtitlesFile(ctx, path, vol.ID, 0)
 		}
 
 		vol.LastScan = time.Now()
-		vol.Save()
+		vol.Save(ctx)
 
 		var scene models.Scene
 		// Check if files are still present at the location
-		allFiles := vol.Files()
+		allFiles := vol.Files(ctx)
 		for i := range allFiles {
-			if !allFiles[i].Exists() {
-				log.Info(allFiles[i].GetPath())
+			if !allFiles[i].Exists(ctx) {
+				slog.InfoContext(ctx, "file", "path", allFiles[i].GetPath(ctx))
 				db.Delete(&allFiles[i])
 				if allFiles[i].SceneID != 0 {
-					scene.GetIfExistByPK(allFiles[i].SceneID)
-					scene.UpdateStatus()
+					scene.GetIfExistByPK(ctx, allFiles[i].SceneID)
+					scene.UpdateStatus(ctx)
 				}
 			}
 		}
 	}
 }
 
-func scanPutIO(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
-	allowedVideoExt := getAllowedVideoExt()
-	client := vol.GetPutIOClient()
+func scanPutIO(ctx context.Context, vol models.Volume, db *gorm.DB) {
+	allowedVideoExt := getAllowedVideoExt(ctx)
+	client := vol.GetPutIOClient(ctx)
 
-	acct, err := client.Account.Info(context.Background())
+	acct, err := client.Account.Info(ctx)
 	if err != nil {
 		vol.IsAvailable = false
-		vol.Save()
+		vol.Save(ctx)
 		return
 	}
 
-	files, _, err := client.Files.List(context.Background(), -1)
+	files, _, err := client.Files.List(ctx, -1)
 	if err != nil {
 		return
 	}
@@ -545,7 +546,7 @@ func scanPutIO(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 				fl.UpdatedTime = files[i].UpdatedAt.Time
 				fl.VolumeID = vol.ID
 				fl.OsHash = files[i].OpensubtitlesHash
-				fl.Save()
+				fl.Save(ctx)
 			}
 
 			currentFileID = append(currentFileID, strconv.FormatInt(files[i].ID, 10))
@@ -554,14 +555,14 @@ func scanPutIO(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 
 	var scene models.Scene
 	// Check if local files are present in listing
-	allFiles := vol.Files()
+	allFiles := vol.Files(ctx)
 	for i := range allFiles {
 		if !funk.ContainsString(currentFileID, allFiles[i].Path) {
-			log.Info(allFiles[i].GetPath())
+			slog.InfoContext(ctx, "file", "path", allFiles[i].GetPath(ctx))
 			db.Delete(&allFiles[i])
 			if allFiles[i].SceneID != 0 {
-				scene.GetIfExistByPK(allFiles[i].SceneID)
-				scene.UpdateStatus()
+				scene.GetIfExistByPK(ctx, allFiles[i].SceneID)
+				scene.UpdateStatus(ctx)
 			}
 		}
 	}
@@ -570,13 +571,13 @@ func scanPutIO(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 	vol.IsAvailable = true
 	vol.Path = "Put.io (" + acct.Username + ")"
 	vol.LastScan = time.Now()
-	vol.Save()
+	vol.Save(ctx)
 }
-func RefreshSceneStatuses() {
+func RefreshSceneStatuses(ctx context.Context) {
 	// refreshes the status of all scenes
-	tlog := log.WithFields(logrus.Fields{"task": "rescan"})
-	tlog.Infof("Update status of Scenes")
-	db, _ := models.GetDB()
+	tlog := slog.With("task", "rescan")
+	tlog.InfoContext(ctx, "Update status of Scenes")
+	db, _ := models.GetDB(ctx)
 
 	// iterate IDs and load each scene individually instead of materializing
 	// the entire scenes table at once
@@ -586,17 +587,17 @@ func RefreshSceneStatuses() {
 	for i, id := range ids {
 		var scene models.Scene
 		if err := db.First(&scene, id).Error; err == nil {
-			scene.UpdateStatus()
+			scene.UpdateStatus(ctx)
 		}
 		if (i % 70) == 0 {
-			tlog.Infof("Update status of Scenes (%v/%v)", i+1, len(ids))
+			tlog.InfoContext(ctx, "Update status of Scenes", "index", i+1, "total", len(ids))
 		}
 	}
 
-	tlog.Infof("Scene status refresh complete")
+	tlog.InfoContext(ctx, "Scene status refresh complete")
 }
-func ScanLocalHspFile(path string, volID uint, sceneId uint) {
-	db, _ := models.GetDB()
+func ScanLocalHspFile(ctx context.Context, path string, volID uint, sceneId uint) {
+	db, _ := models.GetDB(ctx)
 
 	var fl models.File
 	db.Where(&models.File{
@@ -607,28 +608,28 @@ func ScanLocalHspFile(path string, volID uint, sceneId uint) {
 
 	fStat, err := os.Stat(path)
 	if err != nil {
-		log.Errorf("Can't stat %s, error: %s", path, err)
+		slog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
 		return
 	}
 	fTimes, err := times.Stat(path)
 	if err != nil {
-		log.Errorf("Can't get the modification/creation times for %s, error: %s", path, err)
+		slog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
 		return
 	}
 
 	fl.Size = fStat.Size()
-	fl.CreatedTime = creationTime(fTimes)
+	fl.CreatedTime = creationTime(ctx, fTimes)
 	fl.UpdatedTime = fTimes.ModTime()
 	fl.VolumeID = volID
 	if sceneId > 0 {
 		fl.SceneID = sceneId
 	}
-	fl.Save()
+	fl.Save(ctx)
 
 }
 
-func ScanLocalSubtitlesFile(path string, volID uint, sceneId uint) {
-	db, _ := models.GetDB()
+func ScanLocalSubtitlesFile(ctx context.Context, path string, volID uint, sceneId uint) {
+	db, _ := models.GetDB(ctx)
 
 	var fl models.File
 	db.Where(&models.File{
@@ -639,21 +640,21 @@ func ScanLocalSubtitlesFile(path string, volID uint, sceneId uint) {
 
 	fStat, err := os.Stat(path)
 	if err != nil {
-		log.Errorf("Can't stat %s, error: %s", path, err)
+		slog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
 		return
 	}
 	fTimes, err := times.Stat(path)
 	if err != nil {
-		log.Errorf("Can't get the modification/creation times for %s, error: %s", path, err)
+		slog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
 		return
 	}
 
 	fl.Size = fStat.Size()
-	fl.CreatedTime = creationTime(fTimes)
+	fl.CreatedTime = creationTime(ctx, fTimes)
 	fl.UpdatedTime = fTimes.ModTime()
 	fl.VolumeID = volID
 	if sceneId > 0 {
 		fl.SceneID = sceneId
 	}
-	fl.Save()
+	fl.Save(ctx)
 }

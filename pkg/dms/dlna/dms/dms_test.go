@@ -2,6 +2,7 @@ package dms
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"runtime"
 	"testing"
@@ -38,7 +39,7 @@ func TestSafeFilePath(t *testing.T) {
 	}
 	t.Logf("running %d test cases", len(cases))
 	for _, _case := range cases {
-		a := safeFilePath(_case.root, _case.given)
+		a := safeFilePath(context.Background(), _case.root, _case.given)
 		if a != _case.expected {
 			t.Errorf("expected %q from %q and %q but got %q", _case.expected, _case.root, _case.given, a)
 		}

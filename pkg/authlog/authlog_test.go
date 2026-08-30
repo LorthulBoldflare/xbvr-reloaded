@@ -1,6 +1,7 @@
 package authlog
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func TestRequestEntry(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://xbvr.local/deovr/?x=1", strings.NewReader("login=player"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	e := Start("deovr", req, []byte("login=player"))
+	e := Start(context.Background(), "deovr", req, []byte("login=player"))
 	e.AuthMethod = "protocol-body"
 	e.AuthUser = "player"
 	e.AuthResult = "success"
@@ -78,7 +79,7 @@ func TestOneRequestOneLine(t *testing.T) {
 	p := setupLogFile(t)
 
 	req := httptest.NewRequest(http.MethodGet, "http://xbvr.local/api/ping", nil)
-	e := Start("api", req, nil)
+	e := Start(context.Background(), "api", req, nil)
 	e.AuthMethod = "cookie"
 	e.AuthResult = "accepted"
 	e.Note("anything extra goes to notes")
@@ -105,7 +106,7 @@ func TestRequestBodyTruncation(t *testing.T) {
 	p := setupLogFile(t)
 
 	req := httptest.NewRequest(http.MethodPost, "http://xbvr.local/x", nil)
-	Start("test", req, []byte(strings.Repeat("x", maxPayloadBytes+100))).Done()
+	Start(context.Background(), "test", req, []byte(strings.Repeat("x", maxPayloadBytes+100))).Done()
 
 	entries := readEntries(t, p)
 	got := entries[len(entries)-1]
@@ -120,7 +121,7 @@ func TestOptInNoPathDiscards(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XBVR_AUTH_LOG", "")
 
-	Start("test", httptest.NewRequest(http.MethodGet, "http://xbvr.local/", nil), nil).Done()
+	Start(context.Background(), "test", httptest.NewRequest(http.MethodGet, "http://xbvr.local/", nil), nil).Done()
 
 	matches, err := filepath.Glob(filepath.Join(home, "*"))
 	if err != nil || len(matches) != 0 {
@@ -131,5 +132,5 @@ func TestOptInNoPathDiscards(t *testing.T) {
 func TestUnwritablePathNoPanic(t *testing.T) {
 	t.Setenv("XBVR_AUTH_LOG", filepath.Join(t.TempDir(), "nonexistent-dir", "auth.log"))
 	// Must not panic or error out even when the file cannot be opened.
-	Start("test", httptest.NewRequest(http.MethodGet, "http://xbvr.local/", nil), nil).Done()
+	Start(context.Background(), "test", httptest.NewRequest(http.MethodGet, "http://xbvr.local/", nil), nil).Done()
 }

@@ -1,9 +1,11 @@
 package scrape
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,12 +17,12 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func BaberoticaVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func BaberoticaVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
 	scraperID := "baberoticavr"
 	siteID := "BaberoticaVR"
-	logScrapeStart(scraperID, siteID)
-	additionalDetailCollector := createCollector("baberoticavr.com")
+	logScrapeStart(ctx, scraperID, siteID)
+	additionalDetailCollector := createCollector(ctx, "baberoticavr.com")
 
 	additionalDetailCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 		sc := e.Request.Ctx.GetAny("scene").(models.ScrapedScene)
@@ -36,16 +38,16 @@ func BaberoticaVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, ou
 		Get("https://baberoticavr.com/feed/csv/")
 
 	if err != nil {
-		log.Errorf("Error fetching BaberoticaVR feed: %s", err)
-		logScrapeFinished(scraperID, siteID)
+		slog.ErrorContext(ctx, "Error fetching BaberoticaVR feed", "error", err)
+		logScrapeFinished(ctx, scraperID, siteID)
 		return nil
 	}
 
 	csvreader := csv.NewReader(resp.RawBody())
 	data, err := csvreader.ReadAll()
 	if err != nil {
-		log.Errorf("Error reading BaberoticaVR feed: %s", err)
-		logScrapeFinished(scraperID, siteID)
+		slog.ErrorContext(ctx, "Error reading BaberoticaVR feed", "error", err)
+		logScrapeFinished(ctx, scraperID, siteID)
 		return nil
 	}
 
@@ -156,11 +158,13 @@ func BaberoticaVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, ou
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 func init() {
-	registerScraper("baberoticavr", "BaberoticaVR", "https://baberoticavr.com/wp-content/themes/baberoticavr/images/fav/android-chrome-192x192.png", "baberoticavr.com", BaberoticaVR)
+	registerScraper("baberoticavr", "BaberoticaVR", "https://baberoticavr.com/wp-content/themes/baberoticavr/images/fav/android-chrome-192x192.png", "baberoticavr.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return BaberoticaVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

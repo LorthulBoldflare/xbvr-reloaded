@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,12 +34,13 @@ func TestOldestCreationTime(t *testing.T) {
 		files[i].Filename = filename
 	}
 
-	if got := oldestCreationTime(files); !got.Equal(oldestTime) {
-		t.Errorf("oldestCreationTime() = %v, want %v", got, oldestTime)
+	if got := oldestCreationTime(context.Background(), files); !got.Equal(oldestTime) {
+		t.Errorf("oldestCreationTime(context.Background(), ) = %v, want %v", got, oldestTime)
 	}
 }
 
-func TestQueryScenesSortsByDuration(t *testing.T) {	db, err := gorm.Open("sqlite3", ":memory:")
+func TestQueryScenesSortsByDuration(t *testing.T) {
+	db, err := gorm.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +83,7 @@ func TestQueryScenesSortsByDuration(t *testing.T) {	db, err := gorm.Open("sqlite
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := RequestSceneList{Sort: optional.NewString(tt.sort)}
-			_, tx := queryScenes(db, r)
+			_, tx := queryScenes(context.Background(), db, r)
 
 			var got []uint
 			if err := tx.Pluck("scenes.id", &got).Error; err != nil {
@@ -148,7 +150,7 @@ func TestSceneCreateUpdateFromExternalImportsCuepointsOnRescrape(t *testing.T) {
 			Title:      "T",
 			Timestamps: `[{"Intro":10},{"Cowgirl":120.5},{"Finale":"500:560"}]`,
 		}
-		if err := SceneCreateUpdateFromExternal(db, ext); err != nil {
+		if err := SceneCreateUpdateFromExternal(context.Background(), db, ext); err != nil {
 			t.Fatal(err)
 		}
 
@@ -191,7 +193,7 @@ func TestSceneCreateUpdateFromExternalImportsCuepointsOnRescrape(t *testing.T) {
 			SceneID: "slr-1",
 			Title:   "T",
 		}
-		if err := SceneCreateUpdateFromExternal(db, ext); err != nil {
+		if err := SceneCreateUpdateFromExternal(context.Background(), db, ext); err != nil {
 			t.Fatal(err)
 		}
 

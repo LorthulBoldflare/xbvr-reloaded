@@ -1,6 +1,8 @@
 package scrape
 
 import (
+	"context"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,14 +16,14 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func UpCloseVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func UpCloseVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	// this scraper is non-standard in that it gathers info via an api rather than scraping html pages
 	defer wg.Done()
 	scraperID := "upclosevr"
 	siteID := "UpCloseVR"
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	siteCollector := createCollector("www.upclosevr.com")
+	siteCollector := createCollector(ctx, "www.upclosevr.com")
 
 	siteCollector.OnHTML(`script`, func(e *colly.HTMLElement) {
 		apiKeyRegex := regexp.MustCompile(`"apiKey":"(.+)"}},"site`)
@@ -55,7 +57,7 @@ func UpCloseVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out c
 					Post("https://tsmkfa364q-dsn.algolia.net/1/indexes/*/queries?x-algolia-agent=Algolia%20for%20JavaScript%20(4.22.1)%3B%20Browser%3B%20instantsearch.js%20(4.64.3)%3B%20react%20(18.2.0)%3B%20react-instantsearch%20(7.5.5)%3B%20react-instantsearch-core%20(7.5.5)%3B%20JS%20Helper%20(3.16.2)")
 
 				if err != nil {
-					log.Errorln("UpCloseVR encourtned an error on the API Call", err)
+					slog.ErrorContext(ctx, "UpCloseVR encourtned an error on the API Call", "error", err)
 					return
 				}
 
@@ -69,7 +71,7 @@ func UpCloseVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out c
 
 				// Make sure we are getting valid response. If the hits array is zero something went wrong
 				if len(gjson.Get(jsonString, "results.0.hits").Array()) == 0 {
-					log.Errorln("No Results found for UpCloseVR message:", gjson.Get(jsonString, "message").String(), "response code:", gjson.Get(jsonString, "status").String())
+					slog.ErrorContext(ctx, "No Results found for UpCloseVR", "message", gjson.Get(jsonString, "message").String(), "response code", gjson.Get(jsonString, "status").String())
 				}
 
 				// iterate over each hit result
@@ -105,7 +107,7 @@ func UpCloseVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out c
 
 						// Title
 						sc.Title = strings.TrimSpace(gjson.Get(jsonString, queryStr+`.title`).String())
-						log.Infoln(`Scraping ` + sc.Title)
+						slog.InfoContext(ctx, "Scraping scene", "title", sc.Title)
 
 						// Cast - Females Only can be update to include males if wanted
 						sc.ActorDetails = make(map[string]models.ActorDetails)
@@ -146,9 +148,9 @@ func UpCloseVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out c
 	siteCollector.Visit("https://www.upclosevr.com/en/videos")
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"strings"
 
 	"github.com/gocolly/colly/v2"
@@ -8,8 +9,8 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func ScrapeJavLand(out *[]models.ScrapedScene, queryString string) {
-	sceneCollector := createCollector("jav.land")
+func ScrapeJavLand(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	sceneCollector := createCollector(ctx, "jav.land")
 
 	sceneCollector.OnHTML(`html`, func(html *colly.HTMLElement) {
 		sc := models.ScrapedScene{}
@@ -58,7 +59,7 @@ func ScrapeJavLand(out *[]models.ScrapedScene, queryString string) {
 					href := anchor.Attr("href")
 					if strings.Contains(href, "/genre/") {
 						// Tags
-						tag := ProcessJavrTag(anchor.Text)
+						tag := ProcessJavrTag(ctx, anchor.Text)
 
 						if tag != "" {
 							sc.Tags = append(sc.Tags, tag)
@@ -100,7 +101,7 @@ func ScrapeJavLand(out *[]models.ScrapedScene, queryString string) {
 		}
 
 		// Apply post-processing for error-correcting code
-		PostProcessJavScene(&sc, contentId)
+		PostProcessJavScene(ctx, &sc, contentId)
 
 		if sc.SceneID != "" {
 			*out = append(*out, sc)

@@ -1,12 +1,11 @@
 package api
 
 import (
+	"context"
+
 	"github.com/emicklei/go-restful/v3"
-	"github.com/xbapps/xbvr/pkg/common"
 )
 
-var log = &common.Log
-
-func APIError(req *restful.Request, resp *restful.Response, status int, err error) {
+func APIError(ctx context.Context, req *restful.Request, resp *restful.Response, status int, err error) {
 	resp.WriteError(status, err)
 }

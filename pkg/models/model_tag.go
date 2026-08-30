@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/avast/retry-go/v4"
@@ -15,8 +18,8 @@ type Tag struct {
 	Count  int     `json:"count" xbvrbackup:"-"`
 }
 
-func (t *Tag) Save() error {
-	db, _ := GetDB()
+func (t *Tag) Save(ctx context.Context) error {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -29,13 +32,14 @@ func (t *Tag) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func ConvertTag(t string) string {
+func ConvertTag(ctx context.Context, t string) string {
 	t = strings.TrimSpace(strings.ToLower(t))
 
 	if funk.Contains([]string{"180", "60fps", "60 fps", "5k", "5k+", "big dick", "big cocks",
@@ -311,8 +315,8 @@ func ConvertTag(t string) string {
 	return t
 }
 
-func (i *Tag) CountTags() {
-	db, _ := GetDB()
+func (i *Tag) CountTags(ctx context.Context) {
+	db, _ := GetDB(ctx)
 
 	type CountResults struct {
 		ID          int

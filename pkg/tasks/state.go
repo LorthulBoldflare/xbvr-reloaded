@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"io/fs"
 	"strings"
 
@@ -9,7 +10,7 @@ import (
 	"github.com/xbapps/xbvr/ui"
 )
 
-func UpdateState() {
+func UpdateState(ctx context.Context) {
 	// DLNA
 	var dlnaImages []string
 	fs.WalkDir(ui.Assets, "dist/dlna", func(path string, d fs.DirEntry, err error) error {
@@ -24,16 +25,16 @@ func UpdateState() {
 		config.State.DLNA.Images = append(config.State.DLNA.Images, strings.Replace(strings.Split(v, "/")[2], ".png", "", -1))
 	}
 
-	config.State.DLNA.Running = IsDMSStarted()
+	config.State.DLNA.Running = IsDMSStarted(ctx)
 	config.State.DLNA.RecentIP = config.RecentIPAddresses
 
-	config.SaveState()
+	config.SaveState(ctx)
 }
 
-func CalculateCacheSizes() {
-	config.State.CacheSize.Images, _ = common.DirSize(common.ImgDir)
-	config.State.CacheSize.Previews, _ = common.DirSize(common.VideoPreviewDir)
-	config.State.CacheSize.SearchIndex, _ = common.DirSize(common.IndexDirV2)
+func CalculateCacheSizes(ctx context.Context) {
+	config.State.CacheSize.Images, _ = common.DirSize(ctx, common.ImgDir)
+	config.State.CacheSize.Previews, _ = common.DirSize(ctx, common.VideoPreviewDir)
+	config.State.CacheSize.SearchIndex, _ = common.DirSize(ctx, common.IndexDirV2)
 
-	config.SaveState()
+	config.SaveState(ctx)
 }

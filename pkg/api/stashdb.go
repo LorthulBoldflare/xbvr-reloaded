@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
@@ -18,60 +20,66 @@ import (
 )
 
 func (i ExternalReference) refreshStashPerformer(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	performerId := req.PathParameter("performerid")
-	scrape.RefreshPerformer(performerId)
+	scrape.RefreshPerformer(ctx, performerId)
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i ExternalReference) stashSceneApplyRules(req *restful.Request, resp *restful.Response) {
-	go externalreference.ApplySceneRules()
+	ctx := req.Request.Context()
+	go externalreference.ApplySceneRules(ctx)
 }
 
 func (i ExternalReference) matchAkaPerformers(req *restful.Request, resp *restful.Response) {
-	go externalreference.MatchAkaPerformers()
+	ctx := req.Request.Context()
+	go externalreference.MatchAkaPerformers(ctx)
 
 }
 func (i ExternalReference) stashDbUpdateData(req *restful.Request, resp *restful.Response) {
-	go externalreference.UpdateAllPerformerData()
+	ctx := req.Request.Context()
+	go externalreference.UpdateAllPerformerData(ctx)
 
 }
 func (i ExternalReference) stashRunAll(req *restful.Request, resp *restful.Response) {
-	StashdbRunAll()
+	ctx := req.Request.Context()
+	StashdbRunAll(ctx)
 }
 func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	sceneId := req.PathParameter("scene-id")
 	stashdbId := req.PathParameter("stashdb-id")
 	stashdbId = strings.TrimPrefix(stashdbId, "https://stashdb.org/scenes/")
 	var scene models.Scene
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	if strings.Contains(sceneId, "-") {
-		scene.GetIfExist(sceneId)
+		scene.GetIfExist(ctx, sceneId)
 	} else {
 		id, _ := strconv.Atoi(req.PathParameter("scene-id"))
-		scene.GetIfExistByPK(uint(id))
+		scene.GetIfExistByPK(ctx, uint(id))
 	}
 	if scene.ID == 0 {
 		return
 	}
-	stashScene := scrape.GetStashDbScene(stashdbId)
+	stashScene := scrape.GetStashDbScene(ctx, stashdbId)
 
 	var existingRef models.ExternalReference
-	existingRef.FindExternalId("stashdb scene", stashdbId)
+	existingRef.FindExternalId(ctx, "stashdb scene", stashdbId)
 
 	jsonData, _ := json.MarshalIndent(stashScene.Data.Scene, "", "  ")
 
 	// chek if we have the performers, may not in the case of loading scenes from the parent studio
 	for _, performer := range stashScene.Data.Scene.Performers {
-		scrape.UpdatePerformer(performer.Performer)
+		scrape.UpdatePerformer(ctx, performer.Performer)
 	}
 
 	var xbrLink []models.ExternalReferenceLink
 	xbrLink = append(xbrLink, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID, ExternalSource: "stashdb scene", ExternalId: stashdbId, MatchType: 5})
 	ext := models.ExternalReference{ExternalSource: "stashdb scene", ExternalURL: "https://stashdb.org/scenes/" + stashdbId, ExternalId: stashdbId, ExternalDate: time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC), ExternalData: string(jsonData),
 		XbvrLinks: xbrLink}
-	ext.AddUpdateWithId()
+	ext.AddUpdateWithId(ctx)
 
 	// check for actor not yet linked
 	for _, actor := range scene.Cast {
@@ -91,28 +99,29 @@ func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful
 				}
 			}
 			if stashPerformerId != "" {
-				scrape.RefreshPerformer(stashPerformerId)
+				scrape.RefreshPerformer(ctx, stashPerformerId)
 				var actorRef models.ExternalReference
-				actorRef.FindExternalId("stashdb performer", stashPerformerId)
+				actorRef.FindExternalId(ctx, "stashdb performer", stashPerformerId)
 				var performer models.StashPerformer
 				json.Unmarshal([]byte(actorRef.ExternalData), &performer)
 
 				xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 90,
 					ExternalReferenceID: actorRef.ID, ExternalSource: actorRef.ExternalSource, ExternalId: actorRef.ExternalId}
 				actorRef.XbvrLinks = append(actorRef.XbvrLinks, xbvrLink)
-				actorRef.AddUpdateWithId()
+				actorRef.AddUpdateWithId(ctx)
 
-				externalreference.UpdateXbvrActor(performer, actor.ID)
+				externalreference.UpdateXbvrActor(ctx, performer, actor.ID)
 			}
 		}
 	}
 
 	// reread the scene to return updated data
-	scene.GetIfExistByPK(scene.ID)
+	scene.GetIfExistByPK(ctx, scene.ID)
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
 func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	query := req.QueryParameter("q")
 
 	var warnings []string
@@ -141,13 +150,13 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 	sceneId := req.PathParameter("scene-id")
 	var scene models.Scene
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	if strings.Contains(sceneId, "-") {
-		scene.GetIfExist(sceneId)
+		scene.GetIfExist(ctx, sceneId)
 	} else {
 		id, _ := strconv.Atoi(req.PathParameter("scene-id"))
-		scene.GetIfExistByPK(uint(id))
+		scene.GetIfExistByPK(ctx, uint(id))
 	}
 	if scene.ID == 0 {
 		var response StashSearchSceneResponse
@@ -182,7 +191,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 	idTest := strings.TrimPrefix(strings.TrimSpace(query), "https://stashdb.org/scenes/")
 
 	if guidRegex.MatchString(idTest) {
-		stashScene := scrape.GetStashDbScene(idTest)
+		stashScene := scrape.GetStashDbScene(ctx, idTest)
 		if stashScene.Data.Scene.ID != "" {
 			results[stashScene.Data.Scene.ID] = setupStashSearchResult(stashScene.Data.Scene, 10000)
 			var response StashSearchSceneResponse
@@ -193,7 +202,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 		}
 	}
 
-	stashStudioIds := findStashStudioIds(scene.ScraperId)
+	stashStudioIds := findStashStudioIds(ctx, scene.ScraperId)
 	if len(stashStudioIds) == 0 {
 		var response StashSearchSceneResponse
 		response.Results = []StashSearchSceneResult{}
@@ -314,7 +323,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 		}
 	}
 	if len(fingerprints) > 0 {
-		fingerprintQuery := scrape.StashVariablesJSON(map[string]interface{}{
+		fingerprintQuery := scrape.StashVariablesJSON(ctx, map[string]interface{}{
 			"page":     1,
 			"per_page": 150,
 			"sort":     "UPDATED_AT",
@@ -323,7 +332,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 				"modifier": "EQUALS",
 			},
 		})
-		stashScenes := scrape.GetScenePage(fingerprintQuery)
+		stashScenes := scrape.GetScenePage(ctx, fingerprintQuery)
 		scoreResults(stashScenes, 400, xbvrperformers, stashStudioIds)
 	}
 
@@ -334,21 +343,21 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 		// exact match, which is what distinguishes this tier (150 pts)
 		// from the loose title search below. StashVariablesJSON escapes
 		// them safely via json.Marshal.
-		titleQuery := scrape.StashVariablesJSON(map[string]interface{}{
+		titleQuery := scrape.StashVariablesJSON(ctx, map[string]interface{}{
 			"parentStudio": studio,
 			"page":         1,
 			"per_page":     150,
 			"sort":         "UPDATED_AT",
 			"title":        `"` + scene.Title + `"`,
 		})
-		stashScenes = scrape.GetScenePage(titleQuery)
+		stashScenes = scrape.GetScenePage(ctx, titleQuery)
 		scoreResults(stashScenes, 150, xbvrperformers, stashStudioIds)
 	}
 
 	if len(xbvrperformers) > 0 {
 		for _, studio := range stashStudioIds {
 			buildPerformerQuery := func(modifier string) string {
-				return scrape.StashVariablesJSON(map[string]interface{}{
+				return scrape.StashVariablesJSON(ctx, map[string]interface{}{
 					"parentStudio": studio,
 					"page":         1,
 					"per_page":     150,
@@ -359,10 +368,10 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 					},
 				})
 			}
-			stashScenes = scrape.GetScenePage(buildPerformerQuery("INCLUDES_ALL"))
+			stashScenes = scrape.GetScenePage(ctx, buildPerformerQuery("INCLUDES_ALL"))
 			scoreResults(stashScenes, 200, xbvrperformers, stashStudioIds)
 			if len(stashScenes.Data.QueryScenes.Scenes) == 0 {
-				stashScenes := scrape.GetScenePage(buildPerformerQuery("INCLUDES"))
+				stashScenes := scrape.GetScenePage(ctx, buildPerformerQuery("INCLUDES"))
 				scoreResults(stashScenes, 100, xbvrperformers, stashStudioIds)
 			}
 		}
@@ -372,7 +381,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 		for _, studio := range stashStudioIds {
 			// No match yet, try match any words from the title, not likely to find, as this returns too many results
 			buildTitleQuery := func(page int) string {
-				return scrape.StashVariablesJSON(map[string]interface{}{
+				return scrape.StashVariablesJSON(ctx, map[string]interface{}{
 					"parentStudio": studio,
 					"page":         page,
 					"per_page":     100,
@@ -380,11 +389,11 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 					"title":        scene.Title,
 				})
 			}
-			stashScenes = scrape.GetScenePage(buildTitleQuery(1))
+			stashScenes = scrape.GetScenePage(ctx, buildTitleQuery(1))
 			scoreResults(stashScenes, 150, xbvrperformers, stashStudioIds)
 			page := 2
 			for i := 101; i < stashScenes.Data.QueryScenes.Count && page <= 5; {
-				stashScenes = scrape.GetScenePage(buildTitleQuery(page))
+				stashScenes = scrape.GetScenePage(ctx, buildTitleQuery(page))
 				scoreResults(stashScenes, 150, xbvrperformers, stashStudioIds)
 				i = i + 100
 				page += 1
@@ -414,6 +423,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 }
 
 func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	actorId := req.PathParameter("actor-id")
 	stashPerformerId := req.PathParameter("stashdb-id")
 	stashPerformerId = strings.TrimPrefix(stashPerformerId, "https://stashdb.org/performers/")
@@ -421,21 +431,21 @@ func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful
 
 	id, _ := strconv.Atoi(actorId)
 	if id == 0 {
-		actor.GetIfExist(actorId)
+		actor.GetIfExist(ctx, actorId)
 	} else {
-		actor.GetIfExistByPK(uint(id))
+		actor.GetIfExistByPK(ctx, uint(id))
 	}
 	if actor.ID == 0 {
 		return
 	}
 
-	scrape.RefreshPerformer(stashPerformerId)
+	scrape.RefreshPerformer(ctx, stashPerformerId)
 	var actorRef models.ExternalReference
-	actorRef.FindExternalId("stashdb performer", stashPerformerId)
+	actorRef.FindExternalId(ctx, "stashdb performer", stashPerformerId)
 	// change the External Date, this is used to find the most recent change and query
 	// stash for changes since then. If wew manually load an actor, we may miss other updates
 	actorRef.ExternalDate = time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC)
-	actorRef.Save()
+	actorRef.Save(ctx)
 
 	var performer models.StashPerformer
 	json.Unmarshal([]byte(actorRef.ExternalData), &performer)
@@ -443,16 +453,17 @@ func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful
 	xbvrLink := models.ExternalReferenceLink{InternalTable: "actors", InternalDbId: actor.ID, InternalNameId: actor.Name, MatchType: 90,
 		ExternalReferenceID: actorRef.ID, ExternalSource: actorRef.ExternalSource, ExternalId: actorRef.ExternalId}
 	actorRef.XbvrLinks = append(actorRef.XbvrLinks, xbvrLink)
-	actorRef.AddUpdateWithId()
+	actorRef.AddUpdateWithId(ctx)
 
-	externalreference.UpdateXbvrActor(performer, actor.ID)
+	externalreference.UpdateXbvrActor(ctx, performer, actor.ID)
 
 	// reread the actor to return updated data
-	actor.GetIfExistByPK(actor.ID)
+	actor.GetIfExistByPK(ctx, actor.ID)
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
 func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	query := req.QueryParameter("q")
 	query = strings.TrimSpace(strings.TrimPrefix(query, "aka:"))
 
@@ -498,9 +509,9 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 
 	id, _ := strconv.Atoi(req.PathParameter("actor-id"))
 	if id == 0 {
-		actor.GetIfExist(actorId)
+		actor.GetIfExist(ctx, actorId)
 	} else {
-		actor.GetIfExistByPK(uint(id))
+		actor.GetIfExistByPK(ctx, uint(id))
 	}
 	if actor.ID == 0 {
 		var response StashSearchPerformersResponse
@@ -544,7 +555,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 	idTest := strings.TrimPrefix(strings.TrimSpace(query), "https://stashdb.org/performers/")
 
 	if guidRegex.MatchString(idTest) {
-		stashPerformer := scrape.GetStashPerformerFull(idTest)
+		stashPerformer := scrape.GetStashPerformerFull(ctx, idTest)
 		if stashPerformer.Data.Performer.ID != "" {
 			results[stashPerformer.Data.Performer.ID] = setupStashSearchResult(stashPerformer.Data.Performer, 10000)
 			//  need to get studios
@@ -590,7 +601,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 			}
 
 			var stashExtLink models.ExternalReferenceLink
-			commonDb, _ := models.GetCommonDB()
+			commonDb, _ := models.GetCommonDB(ctx)
 			for _, xbvrScene := range actor.Scenes {
 				for _, stashStudio := range stashPerformer.Studios {
 					xbvrsite := xbvrScene.Site
@@ -605,7 +616,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 					}
 				}
 				// check if we have a linked scene with this performer
-				links := stashExtLink.FindByExternalSource("scenes", xbvrScene.ID, "stashdb scene")
+				links := stashExtLink.FindByExternalSource(ctx, "scenes", xbvrScene.ID, "stashdb scene")
 				if len(links) == 0 {
 					continue
 				}
@@ -626,7 +637,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 	}
 
 	stashPerformers := scrape.SearchPerformerResult{}
-	stashPerformers = scrape.SearchStashPerformer(query)
+	stashPerformers = scrape.SearchStashPerformer(ctx, query)
 	scoreResults(stashPerformers.Data.Performers, 150)
 
 	if len(results) == 0 {
@@ -650,32 +661,32 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 	resp.WriteHeaderAndEntity(http.StatusOK, response)
 }
 
-func StashdbRunAll() {
+func StashdbRunAll(ctx context.Context) {
 	go func() {
-		if !models.CheckLock("scrape") {
-			models.CreateLock("scrape")
-			defer models.RemoveLock("scrape")
+		if !models.CheckLock(ctx, "scrape") {
+			models.CreateLock(ctx, "scrape")
+			defer models.RemoveLock(ctx, "scrape")
 
 			t0 := time.Now()
-			tlog := log.WithField("task", "scrape")
-			tlog.Infof("StashDB Refresh started at %s", t0.Format("Mon Jan _2 15:04:05 2006"))
-			scrape.StashDb()
+			tlog := slog.With("task", "scrape")
+			tlog.InfoContext(ctx, "StashDB Refresh started", "time", t0.Format("Mon Jan _2 15:04:05 2006"))
+			scrape.StashDb(ctx)
 
-			externalreference.ApplySceneRules()
-			externalreference.MatchAkaPerformers()
-			externalreference.UpdateAllPerformerData()
-			tlog = log.WithField("task", "scrape")
-			tlog.Infof("Stashdb Refresh Complete in %s",
-				time.Since(t0).Round(time.Second))
+			externalreference.ApplySceneRules(ctx)
+			externalreference.MatchAkaPerformers(ctx)
+			externalreference.UpdateAllPerformerData(ctx)
+			tlog = slog.With("task", "scrape")
+			tlog.InfoContext(ctx, "Stashdb Refresh complete",
+				"elapsed", time.Since(t0).Round(time.Second).String())
 		}
 	}()
 }
-func findStashStudioIds(scraper string) []string {
+func findStashStudioIds(ctx context.Context, scraper string) []string {
 	stashIds := map[string]struct{}{}
 	var site models.Site
-	site.GetIfExist(scraper)
+	site.GetIfExist(ctx, scraper)
 
-	db, _ := models.GetCommonDB()
+	db, _ := models.GetCommonDB(ctx)
 	var refs []models.ExternalReferenceLink
 	db.Preload("ExternalReference").Where(&models.ExternalReferenceLink{InternalTable: "sites", InternalNameId: scraper, ExternalSource: "stashdb studio"}).Find(&refs)
 
@@ -683,7 +694,7 @@ func findStashStudioIds(scraper string) []string {
 		stashIds[site.ExternalId] = struct{}{}
 	}
 
-	config := models.BuildActorScraperRules()
+	config := models.BuildActorScraperRules(ctx)
 	s := config.StashSceneMatching[scraper]
 	for _, value := range s {
 		if value.StashId != "" {
@@ -697,7 +708,7 @@ func findStashStudioIds(scraper string) []string {
 		if i := strings.Index(sitename, " ("); i != -1 {
 			sitename = sitename[:i]
 		}
-		studio := scrape.FindStashdbStudio(sitename, "name")
+		studio := scrape.FindStashdbStudio(ctx, sitename, "name")
 		stashIds[studio.Data.Studio.ID] = struct{}{}
 	}
 	var results []string

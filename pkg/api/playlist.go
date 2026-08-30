@@ -54,7 +54,8 @@ func (i PlaylistResource) WebService() *restful.WebService {
 }
 
 func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 	playlistType := req.PathParameter("playlist_type")
 	if playlistType == "" {
 		playlistType = "scene"
@@ -67,10 +68,11 @@ func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Resp
 }
 
 func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r CreateUpdatePlaylistRequest
 	err := req.ReadEntity(&r)
 	if err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -78,12 +80,13 @@ func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Res
 		r.PlaylistType = "scene"
 	}
 	nv := models.Playlist{Name: r.Name, IsDeoEnabled: r.IsDeoEnabled, IsSmart: r.IsSmart, PlaylistType: r.PlaylistType, SearchParams: r.SearchParams}
-	nv.Save()
+	nv.Save(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, nv)
 }
 
 func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)
@@ -93,11 +96,11 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	var r CreateUpdatePlaylistRequest
 	err = req.ReadEntity(&r)
 	if err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	playlist := models.Playlist{}
 	err = db.First(&playlist, id).Error
@@ -110,19 +113,20 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	playlist.Name = r.Name
 	playlist.SearchParams = r.SearchParams
 	playlist.IsDeoEnabled = r.IsDeoEnabled
-	playlist.Save()
+	playlist.Save(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, playlist)
 }
 
 func (i PlaylistResource) removePlaylist(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	playlist := models.Playlist{}
 	err = db.First(&playlist, id).Error

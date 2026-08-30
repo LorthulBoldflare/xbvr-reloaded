@@ -1,12 +1,13 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
 
 func TestStashVariablesJSON(t *testing.T) {
-	out := StashVariablesJSON(map[string]interface{}{
+	out := StashVariablesJSON(context.Background(), map[string]interface{}{
 		"parentStudio": "studio-1",
 		"page":         2,
 		"title":        `a "quoted" title\with specials`,
@@ -29,7 +30,7 @@ func TestStashVariablesJSON(t *testing.T) {
 }
 
 func TestGetParentSceneQueryVariable(t *testing.T) {
-	withTag := getParentSceneQueryVariable("parent-1", "tag-9", 3, 25)
+	withTag := getParentSceneQueryVariable(context.Background(), "parent-1", "tag-9", 3, 25)
 	var parsed map[string]map[string]interface{}
 	if err := json.Unmarshal([]byte(withTag), &parsed); err != nil {
 		t.Fatalf("invalid JSON: %v (%s)", err, withTag)
@@ -43,7 +44,7 @@ func TestGetParentSceneQueryVariable(t *testing.T) {
 		t.Fatalf("tags = %v", input["tags"])
 	}
 
-	withoutTag := getParentSceneQueryVariable("parent-1", "", 1, 25)
+	withoutTag := getParentSceneQueryVariable(context.Background(), "parent-1", "", 1, 25)
 	var parsed2 map[string]map[string]interface{}
 	if err := json.Unmarshal([]byte(withoutTag), &parsed2); err != nil {
 		t.Fatalf("invalid JSON: %v (%s)", err, withoutTag)

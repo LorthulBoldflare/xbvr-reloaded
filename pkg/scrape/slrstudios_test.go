@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"testing"
 
 	"github.com/tidwall/gjson"
@@ -61,9 +62,9 @@ func TestExtractSLRTimestamps(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractSLRTimestamps(gjson.Parse(tt.payload), "slr-test")
+			got := extractSLRTimestamps(context.Background(), gjson.Parse(tt.payload), "slr-test")
 			if got != tt.want {
-				t.Errorf("extractSLRTimestamps() = %q, want %q", got, tt.want)
+				t.Errorf("extractSLRTimestamps(context.Background(), ) = %q, want %q", got, tt.want)
 			}
 		})
 	}

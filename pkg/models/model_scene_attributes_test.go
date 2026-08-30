@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -75,7 +76,7 @@ func queryAttributeIDs(t *testing.T, db *gorm.DB, attrs ...string) ([]uint, []st
 		r.Attributes = append(r.Attributes, optional.NewString(a))
 	}
 
-	_, tx := queryScenes(db, r)
+	_, tx := queryScenes(context.Background(), db, r)
 
 	var ids []uint
 	if err := tx.Pluck("scenes.id", &ids).Error; err != nil {

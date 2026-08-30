@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,7 +34,7 @@ var previewQueue = struct {
 }{}
 
 // GetPreviewQueueStatus returns a snapshot of the preview generation queue.
-func GetPreviewQueueStatus() PreviewQueueStatus {
+func GetPreviewQueueStatus(ctx context.Context) PreviewQueueStatus {
 	previewQueue.Lock()
 	defer previewQueue.Unlock()
 	return previewQueue.status
@@ -41,28 +43,28 @@ func GetPreviewQueueStatus() PreviewQueueStatus {
 // StopPreviewGeneration requests the preview generation queue to stop. The
 // currently running ffmpeg process is killed (within ~500ms) and no further
 // snippets or scenes are processed.
-func StopPreviewGeneration() {
+func StopPreviewGeneration(ctx context.Context) {
 	previewQueue.Lock()
 	if previewQueue.status.Running {
 		previewQueue.stop = true
 		previewQueue.status.Stopping = true
 	}
 	previewQueue.Unlock()
-	publishPreviewQueueStatus()
+	publishPreviewQueueStatus(ctx)
 }
 
-func previewStopRequested() bool {
+func previewStopRequested(ctx context.Context) bool {
 	previewQueue.Lock()
 	defer previewQueue.Unlock()
 	return previewQueue.stop
 }
 
-func publishPreviewQueueStatus() {
+func publishPreviewQueueStatus(ctx context.Context) {
 	previewQueue.Lock()
 	status := previewQueue.status
 	previewQueue.Unlock()
 
-	common.PublishWS("options.previews.queue", map[string]interface{}{
+	common.PublishWS(ctx, "options.previews.queue", map[string]interface{}{
 		"running":      status.Running,
 		"stopping":     status.Stopping,
 		"total":        status.Total,
@@ -72,12 +74,12 @@ func publishPreviewQueueStatus() {
 	})
 }
 
-func GeneratePreviews(endTime *time.Time) {
-	if models.CheckLock("previews") {
+func GeneratePreviews(ctx context.Context, endTime *time.Time) {
+	if models.CheckLock(ctx, "previews") {
 		return
 	}
-	models.CreateLock("previews")
-	defer models.RemoveLock("previews")
+	models.CreateLock(ctx, "previews")
+	defer models.RemoveLock(ctx, "previews")
 
 	// Sweep stale per-render temp directories left behind by crashed renders
 	if entries, err := filepath.Glob(filepath.Join(common.VideoPreviewDir, "tmp-*")); err == nil {
@@ -86,8 +88,8 @@ func GeneratePreviews(endTime *time.Time) {
 		}
 	}
 
-	log.Infof("Generating previews")
-	db, _ := models.GetDB()
+	slog.InfoContext(ctx, "Generating previews")
+	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
 	db.Model(&models.Scene{}).Where("is_available = ?", true).Where("has_video_preview = ?", false).Order("release_date desc").Find(&scenes)
@@ -100,7 +102,7 @@ func GeneratePreviews(endTime *time.Time) {
 		Remaining: len(scenes),
 	}
 	previewQueue.Unlock()
-	publishPreviewQueueStatus()
+	publishPreviewQueueStatus(ctx)
 
 	defer func() {
 		previewQueue.Lock()
@@ -108,15 +110,15 @@ func GeneratePreviews(endTime *time.Time) {
 		previewQueue.status.Stopping = false
 		previewQueue.status.CurrentScene = ""
 		previewQueue.Unlock()
-		publishPreviewQueueStatus()
+		publishPreviewQueueStatus(ctx)
 	}()
 
 	for _, scene := range scenes {
-		if previewStopRequested() {
-			log.Infof("Preview generation stopped by user")
+		if previewStopRequested(ctx) {
+			slog.InfoContext(ctx, "Preview generation stopped by user")
 			break
 		}
-		files, _ := scene.GetFiles()
+		files, _ := scene.GetFiles(ctx)
 		if len(files) > 0 {
 			if endTime != nil && time.Now().After(*endTime) {
 				return
@@ -124,18 +126,19 @@ func GeneratePreviews(endTime *time.Time) {
 			previewQueue.Lock()
 			previewQueue.status.CurrentScene = scene.SceneID
 			previewQueue.Unlock()
-			publishPreviewQueueStatus()
+			publishPreviewQueueStatus(ctx)
 
 			i := 0
-			for i < len(files) && files[i].Exists() {
-				if previewStopRequested() {
+			for i < len(files) && files[i].Exists(ctx) {
+				if previewStopRequested(ctx) {
 					break
 				}
 				if files[i].Type == "video" {
-					log.Infof("Rendering %v", scene.SceneID)
+					slog.InfoContext(ctx, "Rendering preview", "scene", scene.SceneID)
 					destFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
 					err := RenderPreview(
-						files[i].GetPath(),
+						ctx,
+						files[i].GetPath(ctx),
 						destFile,
 						files[i].VideoProjection,
 						config.Config.Library.Preview.StartTime,
@@ -146,10 +149,10 @@ func GeneratePreviews(endTime *time.Time) {
 					)
 					if err == nil {
 						scene.HasVideoPreview = true
-						scene.Save()
+						scene.Save(ctx)
 						break
 					} else {
-						log.Warn(err)
+						slog.WarnContext(ctx, "Error rendering preview", "error", err)
 					}
 				}
 				i++
@@ -160,12 +163,12 @@ func GeneratePreviews(endTime *time.Time) {
 		previewQueue.status.Completed++
 		previewQueue.status.Remaining--
 		previewQueue.Unlock()
-		publishPreviewQueueStatus()
+		publishPreviewQueueStatus(ctx)
 	}
-	log.Infof("Previews generated")
+	slog.InfoContext(ctx, "Previews generated")
 }
 
-func RenderPreview(inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) error {
+func RenderPreview(ctx context.Context, inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) error {
 	// Use a per-render temp directory: a shared one races when previews are
 	// rendered concurrently (e.g. queue worker + test-preview from options).
 	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {
@@ -177,13 +180,13 @@ func RenderPreview(inputFile string, destFile string, videoProjection string, st
 	}
 	defer os.RemoveAll(tmpPath)
 
-	ffmpegPath, err := resolveBinary("ffmpeg")
+	ffmpegPath, err := resolveBinary(ctx, "ffmpeg")
 	if err != nil {
 		return err
 	}
 
 	// Get video duration
-	ffdata, err := ffprobe.GetProbeData(inputFile, time.Second*10)
+	ffdata, err := ffprobe.GetProbeData(ctx, inputFile, time.Second*10)
 	if err != nil {
 		return err
 	}
@@ -208,7 +211,7 @@ func RenderPreview(inputFile string, destFile string, videoProjection string, st
 	// "iw/2:ih:iw/4:ih"
 
 	transcoder, err := newPreviewTranscoder(
-		ffmpegPath, inputFile, vs.CodecName, vs.PixFmt, vs.Width, vs.Height, flat, crop, rect, resolution, snippetLength, startTime,
+		ctx, ffmpegPath, inputFile, vs.CodecName, vs.PixFmt, vs.Width, vs.Height, flat, crop, rect, resolution, snippetLength, startTime,
 	)
 	if err != nil {
 		return err
@@ -217,23 +220,23 @@ func RenderPreview(inputFile string, destFile string, videoProjection string, st
 	// Prepare snippets
 	interval := (dur - float64(startTime)) / float64(snippetAmount)
 	for i := 1; i <= snippetAmount; i++ {
-		if previewStopRequested() {
+		if previewStopRequested(ctx) {
 			return errors.New("preview generation stopped")
 		}
 		start := time.Duration(float64(i)*interval+float64(startTime)) * time.Second
 		snippetFile := filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))
-		if err := transcoder.renderSnippet(start, snippetFile); err != nil {
+		if err := transcoder.renderSnippet(ctx, start, snippetFile); err != nil {
 			return err
 		}
 	}
 
 	// Ensure ending is always in preview
-	if extraSnippet && dur/float64(snippetAmount) > float64(150) && !previewStopRequested() {
+	if extraSnippet && dur/float64(snippetAmount) > float64(150) && !previewStopRequested(ctx) {
 		snippetAmount = snippetAmount + 1
 
 		start := time.Duration(dur-float64(150)) * time.Second
 		snippetFile := filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", snippetAmount))
-		if err := transcoder.renderSnippet(start, snippetFile); err != nil {
+		if err := transcoder.renderSnippet(ctx, start, snippetFile); err != nil {
 			return err
 		}
 	}
@@ -261,7 +264,7 @@ func RenderPreview(inputFile string, destFile string, videoProjection string, st
 		"-c", "copy",
 		filepath.ToSlash(destFile),
 	}
-	if err := runFFmpeg(ffmpegPath, args...); err != nil {
+	if err := runFFmpeg(ctx, ffmpegPath, args...); err != nil {
 		return err
 	}
 

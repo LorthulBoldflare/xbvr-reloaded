@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -38,7 +39,7 @@ func newCtxTestUpstream(t *testing.T) *ctxTestUpstream {
 	return u
 }
 
-func newCtxTestHandler(t *testing.T, cacheable bool) (http.Handler) {
+func newCtxTestHandler(t *testing.T, cacheable bool) http.Handler {
 	t.Helper()
 	h, _ := mockImgHandler(t)
 	return h
@@ -53,7 +54,7 @@ func doImgRequest(h http.Handler, target string) *httptest.ResponseRecorder {
 
 func setupImgCtxDB(t *testing.T) (*gorm.DB, models.Scene, models.Actor) {
 	t.Helper()
-	db, err := models.GetCommonDB()
+	db, err := models.GetCommonDB(context.Background())
 	if err != nil {
 		t.Fatalf("get db: %v", err)
 	}

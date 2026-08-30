@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -61,6 +60,7 @@ func (i DMSResource) getHeatmap(req *restful.Request, resp *restful.Response) {
 }
 
 func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	doNotTrack := req.QueryParameter("dnt")
 	id, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
@@ -69,7 +69,7 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 	}
 
 	// Check if scene exist
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	f := models.File{}
 	err = db.Preload("Volume").First(&f, id).Error
@@ -77,19 +77,18 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 	switch f.Volume.Type {
 	case "local":
 		// Track current session
-		setDeoPlayerHost(req)
-		session.TrackSessionFromFile(f, doNotTrack)
+		setDeoPlayerHost(ctx, req)
+		session.TrackSessionFromFile(ctx, f, doNotTrack)
 
 		if err == gorm.ErrRecordNotFound {
 			resp.WriteHeader(http.StatusNotFound)
 			return
 		}
 
-		ctx := req.Request.Context()
-		http.ServeFile(resp.ResponseWriter, req.Request, f.GetPath())
+		http.ServeFile(resp.ResponseWriter, req.Request, f.GetPath(ctx))
 		select {
 		case <-ctx.Done():
-			session.FinishTrackingFromFile(doNotTrack)
+			session.FinishTrackingFromFile(ctx, doNotTrack)
 			return
 		default:
 		}
@@ -98,8 +97,8 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 		if err != nil {
 			return
 		}
-		client := f.Volume.GetPutIOClient()
-		url, err := client.Files.URL(context.Background(), id, false)
+		client := f.Volume.GetPutIOClient(ctx)
+		url, err := client.Files.URL(ctx, id, false)
 		if err != nil {
 			return
 		}

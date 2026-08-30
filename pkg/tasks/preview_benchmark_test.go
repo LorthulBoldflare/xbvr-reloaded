@@ -3,6 +3,7 @@
 package tasks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,12 +41,12 @@ func BenchmarkPreviewPipelines(b *testing.B) {
 		resolution    = 400
 	)
 
-	ffmpegPath, err := resolveBinary("ffmpeg")
+	ffmpegPath, err := resolveBinary(context.Background(), "ffmpeg")
 	if err != nil {
 		b.Fatal(err)
 	}
 
-	ffdata, err := ffprobe.GetProbeData(input, 10*time.Second)
+	ffdata, err := ffprobe.GetProbeData(context.Background(), input, 10*time.Second)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func BenchmarkPreviewPipelines(b *testing.B) {
 	}
 
 	newTranscoder := func() *previewTranscoder {
-		tr, err := newPreviewTranscoder(
+		tr, err := newPreviewTranscoder(context.Background(),
 			ffmpegPath, input, vs.CodecName, vs.PixFmt, vs.Width, vs.Height, flat, crop, rect, resolution, snippetLength, startTime,
 		)
 		if err != nil {
@@ -127,7 +128,7 @@ func renderBenchmarkPreview(b *testing.B, ffmpegPath string, tr *previewTranscod
 	interval := (dur - float64(startTime)) / float64(snippetAmount)
 	for i := 1; i <= snippetAmount; i++ {
 		start := time.Duration(float64(i)*interval+float64(startTime)) * time.Second
-		if err := tr.renderSnippet(start, filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))); err != nil {
+		if err := tr.renderSnippet(ctx, start, filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))); err != nil {
 			b.Fatalf("snippet %d via %s failed: %v", i, tr.candidates[tr.current].name, err)
 		}
 	}

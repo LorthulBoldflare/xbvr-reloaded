@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"image"
@@ -9,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,7 +64,7 @@ func NewHeatmapThumbnailProxy(imageproxy *imageproxy.Proxy, cache imageproxy.Cac
 	return proxy
 }
 
-func getScriptFiles(urlpart string) ([]models.File, error) {
+func getScriptFiles(ctx context.Context, urlpart string) ([]models.File, error) {
 	sceneId, err := strconv.Atoi(urlpart)
 	files := make([]models.File, 0)
 	if err != nil {
@@ -70,12 +72,12 @@ func getScriptFiles(urlpart string) ([]models.File, error) {
 	}
 
 	var scene models.Scene
-	err = scene.GetIfExistByPK(uint(sceneId))
+	err = scene.GetIfExistByPK(ctx, uint(sceneId))
 	if err != nil {
 		return files, err
 	}
 
-	scriptfiles, err := scene.GetScriptFilesSorted(config.Config.Interfaces.Players.ScriptSortSeq)
+	scriptfiles, err := scene.GetScriptFilesSorted(ctx, config.Config.Interfaces.Players.ScriptSortSeq)
 	if err != nil || len(scriptfiles) < 1 {
 		return files, fmt.Errorf("scene %d has no script files", sceneId)
 	}
@@ -85,7 +87,7 @@ func getScriptFiles(urlpart string) ([]models.File, error) {
 	return files, nil
 }
 
-func getHeatmapImageForScene(fileId uint) (image.Image, error) {
+func getHeatmapImageForScene(ctx context.Context, fileId uint) (image.Image, error) {
 
 	heatmapFilename := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", fileId))
 	heatmapFile, err := os.Open(heatmapFilename)
@@ -102,7 +104,7 @@ func getHeatmapImageForScene(fileId uint) (image.Image, error) {
 	return heatmapImage, nil
 }
 
-func createHeatmapThumbnail(out *bytes.Buffer, r io.Reader, heatmapImages []image.Image) error {
+func createHeatmapThumbnail(ctx context.Context, out *bytes.Buffer, r io.Reader, heatmapImages []image.Image) error {
 	thumbnailImage, err := jpeg.Decode(r)
 
 	if err != nil {
@@ -142,6 +144,7 @@ func (p *HeatmapThumbnailProxy) serveImageproxyResponse(w http.ResponseWriter, r
 }
 
 func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 
 	parts := strings.SplitN(r.URL.Path, "/", 3)
 	if len(parts) != 3 {
@@ -150,7 +153,7 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	imageURL := parts[2]
-	files, err := getScriptFiles(parts[1])
+	files, err := getScriptFiles(ctx, parts[1])
 	if err != nil {
 		p.serveImageproxyResponse(w, r, imageURL)
 		return
@@ -175,7 +178,7 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 			w.Header().Add("Content-Type", "image/jpeg")
 			w.Header().Add("Content-Length", fmt.Sprint(len(cachedContent)))
 			if _, err := io.Copy(w, bytes.NewReader(cachedContent)); err != nil {
-				log.Printf("Failed to send out response: %v", err)
+				slog.WarnContext(ctx, "Failed to send out response", "error", err)
 			}
 			return
 		}
@@ -184,14 +187,14 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	// Coalesce concurrent cache misses for the same key so only one request
 	// renders the thumbnail (and hits the upstream image) at a time.
 	v, err, _ := p.sfGroup.Do(cacheKey, func() (interface{}, error) {
-		return p.renderHeatmapThumbnail(r, cacheKey, files, imageURL, loadFromCache)
+		return p.renderHeatmapThumbnail(ctx, r, cacheKey, files, imageURL, loadFromCache)
 	})
 	if err == errNoHeatmaps {
 		p.serveImageproxyResponse(w, r, imageURL)
 		return
 	}
 	if err != nil {
-		log.Printf("%v", err)
+		slog.ErrorContext(ctx, "Failed to render heatmap thumbnail", "error", err)
 		p.serveImageproxyResponse(w, r, imageURL)
 		return
 	}
@@ -200,13 +203,13 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	w.Header().Add("Content-Type", "image/jpeg")
 	w.Header().Add("Content-Length", fmt.Sprint(len(content)))
 	if _, err := io.Copy(w, bytes.NewReader(content)); err != nil {
-		log.Printf("Failed to send out response: %v", err)
+		slog.WarnContext(ctx, "Failed to send out response", "error", err)
 	}
 }
 
 var errNoHeatmaps = fmt.Errorf("no heatmaps available")
 
-func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(r *http.Request, cacheKey string, files []models.File, imageURL string, loadFromCache bool) ([]byte, error) {
+func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(ctx context.Context, r *http.Request, cacheKey string, files []models.File, imageURL string, loadFromCache bool) ([]byte, error) {
 	// Re-check the cache: another flight may have rendered this key while we
 	// were waiting for the singleflight slot.
 	if loadFromCache {
@@ -218,7 +221,7 @@ func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(r *http.Request, cacheKey
 	heatmapImages := make([]image.Image, 0)
 
 	for i := range files {
-		heatmapImage, err := getHeatmapImageForScene(files[i].ID)
+		heatmapImage, err := getHeatmapImageForScene(ctx, files[i].ID)
 		if err == nil {
 			heatmapImages = append(heatmapImages, heatmapImage)
 			if len(heatmapImages) == maximumHeatmaps {
@@ -234,7 +237,7 @@ func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(r *http.Request, cacheKey
 	for i := range files {
 		file := files[i]
 		file.RefreshHeatmapCache = false
-		file.Save()
+		file.Save(ctx)
 	}
 
 	heatmapsHeight := len(heatmapImages) * (heatmapHeight + heatmapMargin)
@@ -256,7 +259,7 @@ func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(r *http.Request, cacheKey
 	}
 
 	var output bytes.Buffer
-	if err := createHeatmapThumbnail(&output, bytes.NewReader(respbody), heatmapImages); err != nil {
+	if err := createHeatmapThumbnail(ctx, &output, bytes.NewReader(respbody), heatmapImages); err != nil {
 		// thumbnail composition failed; serve the original proxied image
 		return respbody, nil
 	}

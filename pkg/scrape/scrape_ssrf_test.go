@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +20,7 @@ func TestCreateCollectorBlocksLoopback(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	c := createCollector("127.0.0.1", "localhost", "::1")
+	c := createCollector(context.Background(), "127.0.0.1", "localhost", "::1")
 	err := c.Visit(ts.URL)
 	if err == nil {
 		t.Fatal("expected collector visit to loopback to be blocked")

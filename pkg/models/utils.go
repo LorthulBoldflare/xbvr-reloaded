@@ -1,6 +1,10 @@
 package models
 
-import "github.com/jinzhu/gorm"
+import (
+	"context"
+
+	"github.com/jinzhu/gorm"
+)
 
 type DMSData struct {
 	Sites        []string `json:"sites"`
@@ -10,8 +14,8 @@ type DMSData struct {
 	Volumes      []Volume `json:"volumes"`
 }
 
-func GetDMSData() DMSData {
-	db, _ := GetDB()
+func GetDMSData(ctx context.Context) DMSData {
+	db, _ := GetDB(ctx)
 
 	// DISTINCT/aggregate queries instead of re-Find'ing full scene rows with
 	// useless preloads for each facet

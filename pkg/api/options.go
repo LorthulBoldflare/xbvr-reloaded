@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -68,17 +69,17 @@ type RequestSaveOptionsWeb struct {
 }
 
 type RequestSaveOptionsAdvanced struct {
-	ShowInternalSceneId          bool      `json:"showInternalSceneId"`
-	ShowHSPApiLink               bool      `json:"showHSPApiLink"`
-	ShowSceneSearchField         bool      `json:"showSceneSearchField"`
-	ScraperProxy                 string    `json:"scraperProxy"`
-	StashApiKey                  string    `json:"stashApiKey"`
-	ScrapeActorAfterScene        bool      `json:"scrapeActorAfterScene"`
-	UseImperialEntry             bool      `json:"useImperialEntry"`
-	LinkScenesAfterSceneScraping bool      `json:"linkScenesAfterSceneScraping"`
-	UseAltSrcInFileMatching      bool      `json:"useAltSrcInFileMatching"`
-	UseAltSrcInScriptFilters     bool      `json:"useAltSrcInScriptFilters"`
-	AutoLimitScraping            bool      `json:"autoLimitScraping"`
+	ShowInternalSceneId          bool   `json:"showInternalSceneId"`
+	ShowHSPApiLink               bool   `json:"showHSPApiLink"`
+	ShowSceneSearchField         bool   `json:"showSceneSearchField"`
+	ScraperProxy                 string `json:"scraperProxy"`
+	StashApiKey                  string `json:"stashApiKey"`
+	ScrapeActorAfterScene        bool   `json:"scrapeActorAfterScene"`
+	UseImperialEntry             bool   `json:"useImperialEntry"`
+	LinkScenesAfterSceneScraping bool   `json:"linkScenesAfterSceneScraping"`
+	UseAltSrcInFileMatching      bool   `json:"useAltSrcInFileMatching"`
+	UseAltSrcInScriptFilters     bool   `json:"useAltSrcInScriptFilters"`
+	AutoLimitScraping            bool   `json:"autoLimitScraping"`
 	// IgnoreReleasedBefore is decoded as a string because the two UIs send
 	// different shapes: the old UI posts a JS Date (RFC3339) or null, the web
 	// UI posts a date-only "2006-01-02" or "". A time.Time field would fail
@@ -92,7 +93,7 @@ type RequestSaveOptionsAdvanced struct {
 // parseIgnoreReleasedBefore accepts RFC3339 (old UI) or date-only
 // "2006-01-02" (web UI); empty or unparseable values mean "cleared" and
 // return the zero time.
-func parseIgnoreReleasedBefore(s string) time.Time {
+func parseIgnoreReleasedBefore(ctx context.Context, s string) time.Time {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}
@@ -404,32 +405,34 @@ func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Respons
 // otherwise, and this route is protected by apiAuthFilter like the rest of
 // /api/*.
 func (i ConfigResource) getMCPToken(req *restful.Request, resp *restful.Response) {
-	if !common.IsUIAuthEnabled() {
-		APIError(req, resp, http.StatusNotFound, fmt.Errorf("MCP endpoint is disabled (UI authentication is not enabled)"))
+	ctx := req.Request.Context()
+	if !common.IsUIAuthEnabled(ctx) {
+		APIError(ctx, req, resp, http.StatusNotFound, fmt.Errorf("MCP endpoint is disabled (UI authentication is not enabled)"))
 		return
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"token": common.MCPToken()})
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"token": common.MCPToken(ctx)})
 }
 
 func (i ConfigResource) listSites(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
-	i.listSitesWithDB(req, resp, db)
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
+	i.listSitesWithDB(ctx, req, resp, db)
 }
 
 func (i ConfigResource) toggleSite(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req, resp, "IsEnabled")
+	i.toggleSiteField(req.Request.Context(), req, resp, "IsEnabled")
 }
 
 func (i ConfigResource) toggleSubscribed(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req, resp, "Subscribed")
+	i.toggleSiteField(req.Request.Context(), req, resp, "Subscribed")
 }
 
 func (i ConfigResource) toggleLimitScraping(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req, resp, "LimitScraping")
+	i.toggleSiteField(req.Request.Context(), req, resp, "LimitScraping")
 }
 
 func (i ConfigResource) toggleScrapeStash(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req, resp, "ScrapeStash")
+	i.toggleSiteField(req.Request.Context(), req, resp, "ScrapeStash")
 }
 
 // RequestBulkToggleSiteField toggles a boolean field on many sites in one
@@ -440,18 +443,19 @@ type RequestBulkToggleSiteField struct {
 }
 
 func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestBulkToggleSiteField
 	if err := req.ReadEntity(&r); err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	for _, id := range r.IDs {
 		var site models.Site
-		if err := site.GetIfExist(id); err != nil {
-			log.Error(err)
+		if err := site.GetIfExist(ctx, id); err != nil {
+			slog.ErrorContext(ctx, "Site not found", "error", err)
 			continue
 		}
 		switch r.Field {
@@ -465,14 +469,14 @@ func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.
 			resp.WriteErrorString(http.StatusBadRequest, "unsupported field")
 			return
 		}
-		site.Save()
+		site.Save(ctx)
 	}
 
-	i.listSitesWithDB(req, resp, db)
+	i.listSitesWithDB(ctx, req, resp, db)
 }
 
-func (i ConfigResource) toggleSiteField(req *restful.Request, resp *restful.Response, field string) {
-	db, _ := models.GetDB()
+func (i ConfigResource) toggleSiteField(ctx context.Context, req *restful.Request, resp *restful.Response, field string) {
+	db, _ := models.GetDB(ctx)
 
 	id := req.PathParameter("site")
 	if id == "" {
@@ -480,9 +484,9 @@ func (i ConfigResource) toggleSiteField(req *restful.Request, resp *restful.Resp
 	}
 
 	var site models.Site
-	err := site.GetIfExist(id)
+	err := site.GetIfExist(ctx, id)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Site not found", "error", err)
 		return
 	}
 	switch field {
@@ -490,7 +494,7 @@ func (i ConfigResource) toggleSiteField(req *restful.Request, resp *restful.Resp
 		site.IsEnabled = !site.IsEnabled
 	case "Subscribed":
 		site.Subscribed = !site.Subscribed
-		log.Infof("Toggling %s %v", id, site.Subscribed)
+		slog.InfoContext(ctx, "Toggling site subscription", "site", id, "subscribed", site.Subscribed)
 		db.Model(&models.Scene{}).Where("scraper_id = ?", site.ID).Update("is_subscribed", site.Subscribed)
 	case "LimitScraping":
 		site.LimitScraping = !site.LimitScraping
@@ -499,12 +503,12 @@ func (i ConfigResource) toggleSiteField(req *restful.Request, resp *restful.Resp
 		site.ScrapeStash = !site.ScrapeStash
 		db.Model(&models.Scene{}).Where("scraper_id = ?", site.ID).Update("scrape_stash", site.ScrapeStash)
 	}
-	site.Save()
+	site.Save(ctx)
 
-	i.listSitesWithDB(req, resp, db)
+	i.listSitesWithDB(ctx, req, resp, db)
 }
 
-func (i ConfigResource) listSitesWithDB(req *restful.Request, resp *restful.Response, db *gorm.DB) {
+func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Request, resp *restful.Response, db *gorm.DB) {
 	var sites []models.Site
 	switch db.Dialect().GetName() {
 	case "mysql":
@@ -528,7 +532,7 @@ func (i ConfigResource) listSitesWithDB(req *restful.Request, resp *restful.Resp
 	}
 
 	// Build a set of scraper IDs for O(1) lookup
-	scrapers := models.GetScrapers()
+	scrapers := models.GetScrapers(ctx)
 	scraperSet := make(map[string]bool)
 	for _, scraper := range scrapers {
 		scraperSet[scraper.ID] = true
@@ -542,16 +546,16 @@ func (i ConfigResource) listSitesWithDB(req *restful.Request, resp *restful.Resp
 }
 
 func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Response) {
-
+	ctx := req.Request.Context()
 	id := req.PathParameter("site")
 	if id == "" {
 		return
 	}
 
 	var site models.Site
-	err := site.GetIfExist(id)
+	err := site.GetIfExist(ctx, id)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Site not found", "error", err)
 		return
 	}
 
@@ -560,31 +564,33 @@ func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Resp
 	resp.WriteHeaderAndEntity(http.StatusOK, matchParams)
 }
 func (i ConfigResource) saveSiteMatchParams(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveSiteMatchParams
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
 	var site models.Site
-	err := site.GetIfExist(r.SiteId)
+	err := site.GetIfExist(ctx, r.SiteId)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Site not found", "error", err)
 		return
 	}
 
 	json, _ := json.Marshal(r.MatchParams)
 	site.MatchingParams = string(json)
-	site.Save()
+	site.Save(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, nil)
 }
 
 func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsWeb
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -609,16 +615,17 @@ func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Respo
 	config.Config.Web.SceneCardScaleToFit = r.SceneCardScaleToFit
 	config.Config.Web.ActorCardAspectRatio = r.ActorCardAspectRatio
 	config.Config.Web.ActorCardScaleToFit = r.ActorCardScaleToFit
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsAdvanced
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -635,33 +642,35 @@ func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.
 	config.Config.Advanced.UseAltSrcInFileMatching = r.UseAltSrcInFileMatching
 	config.Config.Advanced.UseAltSrcInScriptFilters = r.UseAltSrcInScriptFilters
 	config.Config.Advanced.AutoLimitScraping = r.AutoLimitScraping
-	config.Config.Advanced.IgnoreReleasedBefore = parseIgnoreReleasedBefore(r.IgnoreReleasedBefore)
+	config.Config.Advanced.IgnoreReleasedBefore = parseIgnoreReleasedBefore(ctx, r.IgnoreReleasedBefore)
 	if r.PublicURL != nil {
-		config.Config.Server.PublicURL = config.NormalizePublicURL(*r.PublicURL)
+		config.Config.Server.PublicURL = config.NormalizePublicURL(ctx, *r.PublicURL)
 	}
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 func (i ConfigResource) saveOptionsFunscripts(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsFunscripts
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	config.Config.Funscripts.ScrapeFunscripts = r.ScrapeFunscripts
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsDeoVR
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -688,13 +697,14 @@ func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Res
 		hash, _ := bcrypt.GenerateFromPassword([]byte(r.Password), bcrypt.DefaultCost)
 		config.Config.Interfaces.DeoVR.Password = string(hash)
 	}
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var vol []models.Volume
 	db.Raw(`select id, path, last_scan,is_available, is_enabled, type,
@@ -720,22 +730,23 @@ func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response
 }
 
 func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response) {
-	tlog := log.WithField("task", "rescan")
+	ctx := req.Request.Context()
+	tlog := slog.With("task", "rescan")
 
 	var r NewVolumeRequest
 	err := req.ReadEntity(&r)
 	if err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	switch r.Type {
 	case "local":
 		if fi, err := os.Stat(r.Path); os.IsNotExist(err) || !fi.IsDir() {
-			tlog.Error("Path does not exist or is not a directory")
-			APIError(req, resp, 400, errors.New("Path does not exist or is not a directory"))
+			tlog.ErrorContext(ctx, "Path does not exist or is not a directory")
+			APIError(ctx, req, resp, 400, errors.New("Path does not exist or is not a directory"))
 			return
 		}
 
@@ -745,25 +756,25 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		db.Where(&models.Volume{Path: path}).Find(&vol)
 
 		if len(vol) > 0 {
-			tlog.Error("Folder already exists")
-			APIError(req, resp, 400, errors.New("Folder already exists"))
+			tlog.ErrorContext(ctx, "Folder already exists")
+			APIError(ctx, req, resp, 400, errors.New("Folder already exists"))
 			return
 		}
 
 		nv := models.Volume{Path: path, IsEnabled: true, IsAvailable: true, Type: r.Type}
-		nv.Save()
+		nv.Save(ctx)
 
-		tlog.Info("Added new storage folder ", path)
+		tlog.InfoContext(ctx, "Added new storage folder", "path", path)
 
 	case "putio":
 		tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: r.Token})
-		oauthClient := oauth2.NewClient(context.Background(), tokenSource)
+		oauthClient := oauth2.NewClient(ctx, tokenSource)
 		client := putio.NewClient(oauthClient)
 
-		acct, err := client.Account.Info(context.Background())
+		acct, err := client.Account.Info(ctx)
 		if err != nil {
-			tlog.Error("Can't verify token")
-			APIError(req, resp, 400, errors.New("Can't verify token"))
+			tlog.ErrorContext(ctx, "Can't verify token")
+			APIError(ctx, req, resp, 400, errors.New("Can't verify token"))
 			return
 		}
 
@@ -771,31 +782,32 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		db.Where(&models.Volume{Metadata: r.Token}).Find(&vol)
 
 		if len(vol) > 0 {
-			tlog.Error("Cloud storage already exists")
-			APIError(req, resp, 400, errors.New("Cloud storage already exists"))
+			tlog.ErrorContext(ctx, "Cloud storage already exists")
+			APIError(ctx, req, resp, 400, errors.New("Cloud storage already exists"))
 			return
 		}
 
 		nv := models.Volume{Path: "Put.io (" + acct.Username + ")", IsEnabled: true, IsAvailable: true, Metadata: r.Token, Type: r.Type}
-		nv.Save()
+		nv.Save(ctx)
 
-		tlog.Info("Added new cloud storage ", nv.Path)
+		tlog.InfoContext(ctx, "Added new cloud storage", "path", nv.Path)
 	}
 
 	// Inform UI about state change
-	common.PublishWS("state.change.optionsStorage", nil)
+	common.PublishWS(ctx, "state.change.optionsStorage", nil)
 
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	id, err := strconv.Atoi(req.PathParameter("storage-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	vol := models.Volume{}
 	err = db.First(&vol, id).Error
@@ -808,7 +820,7 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 	var volumeCount int
 	db.Model(&models.Volume{}).Count(&volumeCount)
 	if volumeCount <= 1 {
-		APIError(req, resp, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))
+		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))
 		return
 	}
 
@@ -816,27 +828,28 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 	db.Delete(&vol)
 
 	// Inform UI about state change
-	common.PublishWS("state.change.optionsStorage", nil)
+	common.PublishWS(ctx, "state.change.optionsStorage", nil)
 
-	tasks.RescanVolumes(-1)
-	tasks.RefreshSceneStatuses()
+	tasks.RescanVolumes(ctx, -1)
+	tasks.RefreshSceneStatuses(ctx)
 
-	log.WithField("task", "rescan").Info("Removed storage", vol.Path)
+	slog.InfoContext(ctx, "Removed storage", "task", "rescan", "path", vol.Path)
 
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
 
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	db.Model(&models.Scene{}).Where("scraper_id = ?", r.ScraperId).Update("needs_update", true)
 
@@ -845,31 +858,32 @@ func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Resp
 	if err := db.Where(&models.Site{ID: r.ScraperId}).First(&site).Error; err == nil {
 		if site.LimitScraping {
 			site.LimitScraping = false
-			site.Save()
+			site.Save(ctx)
 		}
 	}
 }
 
 func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
 
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
 	db.Where("scraper_id = ?", r.ScraperId).Find(&scenes)
 
 	for _, obj := range scenes {
-		files, _ := obj.GetFiles()
+		files, _ := obj.GetFiles(ctx)
 		for _, file := range files {
 			file.SceneID = 0
-			file.Save()
+			file.Save(ctx)
 		}
 	}
 
@@ -879,33 +893,35 @@ func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Respons
 	var site models.Site
 	if err := db.Where(&models.Site{ID: r.ScraperId}).First(&site).Error; err == nil {
 		site.LimitScraping = false
-		site.Save()
+		site.Save(ctx)
 	}
 }
 
 func (i ConfigResource) getState(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var out GetStateResponse
 
 	// Only update DLNA state if not migrating to avoid constant DB writes
 	if !config.State.Migration.IsRunning {
-		tasks.UpdateState()
+		tasks.UpdateState(ctx)
 	}
 
 	out.Config = config.Config
-	config.RedactSecrets(&out.Config)
+	config.RedactSecrets(ctx, &out.Config)
 	out.CurrentState = config.State
-	out.Scrapers = models.GetScrapers()
+	out.Scrapers = models.GetScrapers(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, out)
 }
 
 func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var out GetSearchStateResponse
 
-	out.InProgress = models.CheckLock("index")
+	out.InProgress = models.CheckLock(ctx, "index")
 	out.DocumentCount = 0
 	if !out.InProgress { // don't open if in progress, bleve open will hang
-		idx, err := tasks.GetSharedIndex("scenes")
+		idx, err := tasks.GetSharedIndex(ctx, "scenes")
 		if err == nil {
 			out.DocumentCount, _ = idx.Bleve.DocCount()
 		}
@@ -915,6 +931,7 @@ func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Respo
 }
 
 func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	cache := req.PathParameter("cache")
 
 	if cache == "images" {
@@ -926,14 +943,14 @@ func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response)
 	if cache == "searchIndex" {
 		// close cached handles and delete the index atomically (no concurrent
 		// search can cache a handle whose files are being removed)
-		if err := tasks.ResetSharedIndexes(); err != nil {
-			log.Error(err)
+		if err := tasks.ResetSharedIndexes(ctx); err != nil {
+			slog.ErrorContext(ctx, "Failed to reset shared indexes", "error", err)
 		}
 		config.State.CacheSize.SearchIndex = 0
 	}
 
 	if cache == "previews" {
-		db, _ := models.GetDB()
+		db, _ := models.GetDB(ctx)
 		db.Model(&models.Scene{}).Where("has_video_preview = ?", true).Update("has_video_preview", false)
 
 		os.RemoveAll(common.VideoPreviewDir)
@@ -941,16 +958,17 @@ func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response)
 		config.State.CacheSize.Previews = 0
 	}
 
-	config.SaveState()
+	config.SaveState(ctx)
 
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsDLNA
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -958,25 +976,26 @@ func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Resp
 	config.Config.Interfaces.DLNA.ServiceName = r.ServiceName
 	config.Config.Interfaces.DLNA.ServiceImage = r.ServiceImage
 	config.Config.Interfaces.DLNA.AllowedIP = r.AllowedIP
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
-	if tasks.IsDMSStarted() {
-		tasks.StopDMS()
+	if tasks.IsDMSStarted(ctx) {
+		tasks.StopDMS(ctx)
 		time.Sleep(1 * time.Second)
 	}
 
 	if r.Enabled {
-		tasks.StartDMS()
+		tasks.StartDMS(ctx)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsPreviews
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -985,31 +1004,32 @@ func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.
 	config.Config.Library.Preview.StartTime = r.StartTime
 	config.Config.Library.Preview.SnippetLength = r.SnippetLength
 	config.Config.Library.Preview.ExtraSnippet = r.ExtraSnippet
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsPreviews
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	// Get first available scene for test preview
 	var scene models.Scene
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	db.Model(&models.Scene{}).Where("is_available = ?", true).Order("release_date desc").First(&scene)
 
-	files, err := scene.GetFiles()
+	files, err := scene.GetFiles(ctx)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get scene files", "error", err)
 		return
 	}
 	if len(files) == 0 {
-		log.Errorf("Scene %v has no files, cannot generate test preview", scene.SceneID)
+		slog.ErrorContext(ctx, "Scene has no files, cannot generate test preview", "scene", scene.SceneID)
 		resp.WriteErrorString(http.StatusBadRequest, "scene has no files")
 		return
 	}
@@ -1030,7 +1050,8 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 		// Preview file does not exist, generate it
 		go func() {
 			tasks.RenderPreview(
-				files[0].GetPath(),
+				ctx,
+				files[0].GetPath(ctx),
 				destFile,
 				files[0].VideoProjection,
 				r.StartTime,
@@ -1040,19 +1061,20 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 				r.ExtraSnippet,
 			)
 
-			common.PublishWS("options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
+			common.PublishWS(ctx, "options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
 		}()
 
 		resp.WriteHeader(http.StatusOK)
 		return
 	}
 
-	common.PublishWS("options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
+	common.PublishWS(ctx, "options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var r GetFunscriptCountResponse
 
@@ -1083,10 +1105,11 @@ func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.R
 }
 
 func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsTaskSchedule
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -1148,13 +1171,14 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 	config.Config.Cron.LinkScenesSchedule.HourEnd = r.LinkScenesHourEnd
 	config.Config.Cron.LinkScenesSchedule.RunAtStartDelay = r.LinkScenesStartDelay
 
-	config.SaveConfig()
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
+	ctx := req.Request.Context()
+	db, _ := models.GetDB(ctx)
 
 	var kv models.KV
 	kv.Key = "cuepoints"
@@ -1166,11 +1190,11 @@ func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.
 }
 
 func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Response) {
-
+	ctx := req.Request.Context()
 	var r RequestSCustomSiteCreate
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 	if r.Url == "" || r.Name == "" {
@@ -1186,7 +1210,7 @@ func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Res
 	}
 
 	var scraperConfig config.ScraperList
-	scraperConfig.Load()
+	scraperConfig.Load(ctx)
 
 	re := regexp.MustCompile(`^(https?://)?(www\.)?([^./]+)\.`)
 	match := re.FindStringSubmatch(r.Url)
@@ -1247,10 +1271,11 @@ func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Res
 	resp.WriteHeader(http.StatusOK)
 }
 func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveOptionsStorage
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
@@ -1292,16 +1317,16 @@ func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.R
 	}
 	config.Config.Storage.VideoExt = allowedExt
 
-	config.Config.Webhooks.TriggerExternalImport = normalizeWebhook(r.Webhooks.TriggerExternalImport)
-	config.Config.Webhooks.RefreshExternalImport = normalizeWebhook(r.Webhooks.RefreshExternalImport)
-	config.SaveConfig()
+	config.Config.Webhooks.TriggerExternalImport = normalizeWebhook(ctx, r.Webhooks.TriggerExternalImport)
+	config.Config.Webhooks.RefreshExternalImport = normalizeWebhook(ctx, r.Webhooks.RefreshExternalImport)
+	config.SaveConfig(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, r)
 }
 
 // normalizeWebhook trims the URL and restricts the method to GET/POST/PUT,
 // falling back to GET for anything else.
-func normalizeWebhook(w config.WebhookConfig) config.WebhookConfig {
+func normalizeWebhook(ctx context.Context, w config.WebhookConfig) config.WebhookConfig {
 	w.URL = strings.TrimSpace(w.URL)
 	switch strings.ToUpper(strings.TrimSpace(w.Method)) {
 	case "GET", "POST", "PUT":
@@ -1313,22 +1338,24 @@ func normalizeWebhook(w config.WebhookConfig) config.WebhookConfig {
 }
 
 func (i ConfigResource) getCollectorConfigs(req *restful.Request, resp *restful.Response) {
-	list := scrape.GetAllScrapeHttpConfigs()
+	ctx := req.Request.Context()
+	list := scrape.GetAllScrapeHttpConfigs(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, &list)
 }
 
 func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveCollectorConfig
 
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
-		log.Error(err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	if r.DomainKey == "" {
-		APIError(req, resp, http.StatusInternalServerError, nil)
-		log.Error("Could not save collector config - name for config not found")
+		APIError(ctx, req, resp, http.StatusInternalServerError, nil)
+		slog.ErrorContext(ctx, "Could not save collector config - name for config not found")
 		return
 	}
 	var config scrape.ScrapeHttpConfig
@@ -1336,23 +1363,24 @@ func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful
 	config.Headers = r.Headers
 	config.Body = r.Body
 	config.Other = r.Other
-	scrape.SaveScrapeHttpConfig(r.DomainKey, config)
+	scrape.SaveScrapeHttpConfig(ctx, r.DomainKey, config)
 }
 func (i ConfigResource) deleteCollectorConfig(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestSaveCollectorConfig
 
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
-		log.Error(err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	if r.DomainKey == "" {
-		APIError(req, resp, http.StatusInternalServerError, nil)
-		log.Error("Could not delete collector config - name for config not found")
+		APIError(ctx, req, resp, http.StatusInternalServerError, nil)
+		slog.ErrorContext(ctx, "Could not delete collector config - name for config not found")
 		return
 	}
 	var kv models.KV
 	kv.Key = r.DomainKey
-	kv.Delete()
+	kv.Delete(ctx)
 }

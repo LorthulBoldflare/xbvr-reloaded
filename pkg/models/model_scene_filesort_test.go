@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestQueryScenesSortsByFileAdded(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := RequestSceneList{Sort: optional.NewString(tt.sort)}
-			_, tx := queryScenes(db, r)
+			_, tx := queryScenes(context.Background(), db, r)
 
 			var got []uint
 			if err := tx.Pluck("scenes.id", &got).Error; err != nil {

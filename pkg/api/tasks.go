@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
+
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -123,26 +125,28 @@ func (i TaskResource) WebService() *restful.WebService {
 }
 
 func (i TaskResource) rescan(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	id, err := strconv.Atoi(req.PathParameter("storage-id"))
 	if err != nil {
 		// no storage-id, refresh all
-		go tasks.RescanVolumes(-1)
+		go tasks.RescanVolumes(ctx, -1)
 		return
 	} else {
 		// just refresh the specified path
-		go tasks.RescanVolumes(id)
+		go tasks.RescanVolumes(ctx, id)
 	}
 }
 
 func (i TaskResource) sceneRrefresh(req *restful.Request, resp *restful.Response) {
-	go tasks.RefreshSceneStatuses()
+	ctx := req.Request.Context()
+	go tasks.RefreshSceneStatuses(ctx)
 }
 
 // triggerWebhook executes one of the configured webhooks (Options -> Storage
 // -> Webhooks) server-side, so the browser is not subject to CORS and
 // configured headers are not exposed at trigger time.
 func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Response) {
-	tlog := log.WithField("task", "webhook")
+	ctx := req.Request.Context()
 
 	var webhook config.WebhookConfig
 	switch req.PathParameter("webhook-name") {
@@ -151,12 +155,12 @@ func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Respons
 	case "refresh-import":
 		webhook = config.Config.Webhooks.RefreshExternalImport
 	default:
-		APIError(req, resp, http.StatusBadRequest, errors.New("unknown webhook"))
+		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("unknown webhook"))
 		return
 	}
 
 	if webhook.URL == "" {
-		APIError(req, resp, http.StatusBadRequest, errors.New("webhook URL is not configured"))
+		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("webhook URL is not configured"))
 		return
 	}
 
@@ -170,7 +174,7 @@ func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Respons
 		headers[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 
-	r := resty.New().SetTimeout(60*time.Second).R().SetHeaders(headers)
+	r := resty.New().SetTimeout(60 * time.Second).R().SetHeaders(headers)
 
 	var whResp *resty.Response
 	var err error
@@ -183,50 +187,54 @@ func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Respons
 		whResp, err = r.Get(webhook.URL)
 	}
 	if err != nil {
-		tlog.Error("Webhook request failed: ", err)
-		APIError(req, resp, http.StatusBadGateway, err)
+		slog.ErrorContext(ctx, "Webhook request failed", "error", err)
+		APIError(ctx, req, resp, http.StatusBadGateway, err)
 		return
 	}
 	if whResp.IsError() {
-		tlog.Error("Webhook responded with status ", whResp.StatusCode())
-		APIError(req, resp, http.StatusBadGateway, fmt.Errorf("webhook responded with status %d", whResp.StatusCode()))
+		slog.ErrorContext(ctx, "Webhook responded with error status", "status", whResp.StatusCode())
+		APIError(ctx, req, resp, http.StatusBadGateway, fmt.Errorf("webhook responded with status %d", whResp.StatusCode()))
 		return
 	}
 
-	tlog.Info("Webhook triggered, got status ", whResp.StatusCode())
+	slog.InfoContext(ctx, "Webhook triggered", "status", whResp.StatusCode())
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i TaskResource) cleanTags(req *restful.Request, resp *restful.Response) {
-	go tasks.CleanTags()
+	ctx := req.Request.Context()
+	go tasks.CleanTags(ctx)
 }
 
 func (i TaskResource) index(req *restful.Request, resp *restful.Response) {
-	go tasks.SearchIndex()
+	ctx := req.Request.Context()
+	go tasks.SearchIndex(ctx)
 }
 
 func (i TaskResource) scrape(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	qSiteID := req.QueryParameter("site")
 	if qSiteID == "" {
 		qSiteID = "_enabled"
 	}
-	go tasks.Scrape(qSiteID, "", "")
+	go tasks.Scrape(ctx, qSiteID, "", "")
 }
 func (i TaskResource) singleScrape(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var scrapeParams RequestSingleScrape
 	if err := req.ReadEntity(&scrapeParams); err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		resp.WriteErrorString(http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := common.ValidateOutboundURL(scrapeParams.SceneUrl); err != nil {
-		log.Warnf("Rejected scene URL %q: %v", scrapeParams.SceneUrl, err)
+	if err := common.ValidateOutboundURL(ctx, scrapeParams.SceneUrl); err != nil {
+		slog.WarnContext(ctx, "Rejected scene URL", "url", scrapeParams.SceneUrl, "error", err)
 		resp.WriteErrorString(http.StatusBadRequest, "scene URL is not allowed: "+err.Error())
 		return
 	}
 	additionalInfo, _ := json.Marshal(scrapeParams.AdditionalInfo)
 
-	newScene := tasks.ScrapeSingleScene(scrapeParams.Site, scrapeParams.SceneUrl, string(additionalInfo))
+	newScene := tasks.ScrapeSingleScene(ctx, scrapeParams.Site, scrapeParams.SceneUrl, string(additionalInfo))
 
 	createResp := &ResponseSceneScrape{
 		Response: "OK",
@@ -236,14 +244,17 @@ func (i TaskResource) singleScrape(req *restful.Request, resp *restful.Response)
 }
 
 func (i TaskResource) exportAllFunscripts(req *restful.Request, resp *restful.Response) {
-	tasks.ExportFunscripts(resp.ResponseWriter, false)
+	ctx := req.Request.Context()
+	tasks.ExportFunscripts(ctx, resp.ResponseWriter, false)
 }
 
 func (i TaskResource) exportNewFunscripts(req *restful.Request, resp *restful.Response) {
-	tasks.ExportFunscripts(resp.ResponseWriter, true)
+	ctx := req.Request.Context()
+	tasks.ExportFunscripts(ctx, resp.ResponseWriter, true)
 }
 
 func (i TaskResource) backupBundle(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	inclAllSites, _ := strconv.ParseBool(req.QueryParameter("allSites"))
 	onlyIncludeOfficalSites, _ := strconv.ParseBool(req.QueryParameter("onlyIncludeOfficalSites"))
 	inclScenes, _ := strconv.ParseBool(req.QueryParameter("inclScenes"))
@@ -269,11 +280,11 @@ func (i TaskResource) backupBundle(req *restful.Request, resp *restful.Response)
 	// never scrubbed from the export — so a password is mandatory when
 	// config settings are included.
 	if inclConfig && bundlePassword == "" {
-		APIError(req, resp, http.StatusBadRequest, errors.New("a bundle password is required when including config settings"))
+		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("a bundle password is required when including config settings"))
 		return
 	}
 
-	bundle := tasks.BackupBundle(inclAllSites, onlyIncludeOfficalSites, inclScenes, inclFileLinks, inclCuepoints, inclHistory, inclPlaylists,
+	bundle := tasks.BackupBundle(ctx, inclAllSites, onlyIncludeOfficalSites, inclScenes, inclFileLinks, inclCuepoints, inclHistory, inclPlaylists,
 		inclActorAkas, inclTagGroups, inclVolumes, inclSites, inclActions, inclExtRefs, inclActors, inclActorActions, inclConfig, extRefSubset, playlistId, "", "", bundlePassword)
 	if download == "true" {
 		resp.WriteHeaderAndEntity(http.StatusOK, ResponseBackupBundle{Response: "Ready to Download from http://xxx.xxx.xxx.xxx:9999/download/xbvr-content-bundle.json"})
@@ -285,10 +296,11 @@ func (i TaskResource) backupBundle(req *restful.Request, resp *restful.Response)
 }
 
 func (i TaskResource) restoreBundle(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r tasks.RequestRestore
 
 	if err := req.ReadEntity(&r); err != nil {
-		APIError(req, resp, http.StatusInternalServerError, err)
+		APIError(ctx, req, resp, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -297,58 +309,64 @@ func (i TaskResource) restoreBundle(req *restful.Request, resp *restful.Response
 	// path can't be validated here — the data is only downloaded inside the
 	// async task, which aborts before any database writes on a decode error.
 	if r.UploadData != "" {
-		if err := tasks.ValidateBundle(r.UploadData); err != nil {
-			APIError(req, resp, http.StatusBadRequest, err)
+		if err := tasks.ValidateBundle(ctx, r.UploadData); err != nil {
+			APIError(ctx, req, resp, http.StatusBadRequest, err)
 			return
 		}
 	}
 
-	go tasks.RestoreBundle(r)
+	go tasks.RestoreBundle(ctx, r)
 }
 
 func (i TaskResource) previewGenerate(req *restful.Request, resp *restful.Response) {
-	go tasks.GeneratePreviews(nil)
+	ctx := req.Request.Context()
+	go tasks.GeneratePreviews(ctx, nil)
 }
 
 func (i TaskResource) previewStop(req *restful.Request, resp *restful.Response) {
-	tasks.StopPreviewGeneration()
+	ctx := req.Request.Context()
+	tasks.StopPreviewGeneration(ctx)
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i TaskResource) previewStatus(req *restful.Request, resp *restful.Response) {
-	resp.WriteHeaderAndEntity(http.StatusOK, tasks.GetPreviewQueueStatus())
+	ctx := req.Request.Context()
+	resp.WriteHeaderAndEntity(http.StatusOK, tasks.GetPreviewQueueStatus(ctx))
 }
 
 func (i TaskResource) scrapeJAVR(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestScrapeJAVR
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	if r.Query != "" {
-		go tasks.ScrapeJAVR(r.Query, r.Scraper)
+		go tasks.ScrapeJAVR(ctx, r.Query, r.Scraper)
 	}
 }
 
 func (i TaskResource) scrapeTPDB(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	var r RequestScrapeTPDB
 	err := req.ReadEntity(&r)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	if r.ApiToken != "" && r.SceneUrl != "" {
-		if err := common.ValidateOutboundURL(r.SceneUrl); err != nil {
-			log.Warnf("Rejected TPDB scene URL %q: %v", r.SceneUrl, err)
+		if err := common.ValidateOutboundURL(ctx, r.SceneUrl); err != nil {
+			slog.WarnContext(ctx, "Rejected TPDB scene URL", "url", r.SceneUrl, "error", err)
 			resp.WriteErrorString(http.StatusBadRequest, "scene URL is not allowed: "+err.Error())
 			return
 		}
-		go tasks.ScrapeTPDB(strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl))
+		go tasks.ScrapeTPDB(ctx, strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl))
 	}
 }
 func (i TaskResource) relink_alt_aource_scenes(req *restful.Request, resp *restful.Response) {
-	go tasks.MatchAlternateSources()
+	ctx := req.Request.Context()
+	go tasks.MatchAlternateSources(ctx)
 }

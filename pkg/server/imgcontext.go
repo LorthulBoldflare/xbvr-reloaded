@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -8,7 +10,6 @@ import (
 
 	"github.com/jinzhu/gorm"
 
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -78,7 +79,7 @@ var (
 
 // parseImageContext validates and splits the context segment; ok=false means
 // the segment does not match the established grammar.
-func parseImageContext(seg string) (kind, id string, ok bool) {
+func parseImageContext(ctx context.Context, seg string) (kind, id string, ok bool) {
 	if m := sceneContextRe.FindStringSubmatch(seg); m != nil {
 		return "scene", m[1], true
 	}
@@ -99,14 +100,14 @@ func (h *ImageProxyContextHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	}
 	seg, options, urlPart := m[1], m[2], m[3]
 
-	kind, id, ok := parseImageContext(seg)
+	kind, id, ok := parseImageContext(r.Context(), seg)
 	if !ok {
 		http.Error(w, "image proxy: invalid context, want scene-<id>|act-<id>|icon-<slug>", http.StatusBadRequest)
 		return
 	}
 
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		h.recordAssociation(seg, kind, id, options, urlPart, r.URL.RawQuery)
+		h.recordAssociation(r.Context(), seg, kind, id, options, urlPart, r.URL.RawQuery)
 	}
 
 	backend := h.caching
@@ -118,7 +119,7 @@ func (h *ImageProxyContextHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 
 // recordAssociation best-effort records the image<->entity association for
 // this request. It must never affect serving the image.
-func (h *ImageProxyContextHandler) recordAssociation(seg, kind, id, options, urlPart, rawQuery string) {
+func (h *ImageProxyContextHandler) recordAssociation(ctx context.Context, seg, kind, id, options, urlPart, rawQuery string) {
 	// literal 0 id = unattributed: pass-through, no recording
 	if id == "0" {
 		return
@@ -134,13 +135,13 @@ func (h *ImageProxyContextHandler) recordAssociation(seg, kind, id, options, url
 	}
 
 	// Cheap gate before any DB work: already recorded this process lifetime.
-	urlHash := models.ImageProxyURLHash(remoteURL, options)
+	urlHash := models.ImageProxyURLHash(ctx, remoteURL, options)
 	key := seg + "\x1f" + urlHash
 	if _, ok := h.recorded.Load(key); ok {
 		return
 	}
 
-	db, err := models.GetDB()
+	db, err := models.GetDB(ctx)
 	if err != nil || db == nil {
 		return
 	}
@@ -148,25 +149,25 @@ func (h *ImageProxyContextHandler) recordAssociation(seg, kind, id, options, url
 	switch kind {
 	case "scene":
 		// soft-deleted scenes are excluded by gorm's default scope
-		if !rowExists(db.Model(&models.Scene{}).Where("scene_id = ?", id)) {
+		if !rowExists(ctx, db.Model(&models.Scene{}).Where("scene_id = ?", id)) {
 			return
 		}
 	case "act":
-		if !rowExists(db.Model(&models.Actor{}).Where("id = ?", id)) {
+		if !rowExists(ctx, db.Model(&models.Actor{}).Where("id = ?", id)) {
 			return
 		}
 	case "icon":
 		// icons have no backing entity; always record
 	}
 
-	models.RecordImageProxyEntry(db, seg, remoteURL, options)
+	models.RecordImageProxyEntry(ctx, db, seg, remoteURL, options)
 	h.recorded.Store(key, struct{}{})
 }
 
-func rowExists(q *gorm.DB) bool {
+func rowExists(ctx context.Context, q *gorm.DB) bool {
 	var count int
 	if err := q.Count(&count).Error; err != nil {
-		common.Log.Debugf("imageproxy: existence check failed: %v", err)
+		slog.DebugContext(ctx, "imageproxy: existence check failed", "error", err)
 		return false
 	}
 	return count > 0

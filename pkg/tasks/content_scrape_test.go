@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"testing"
 
 	"github.com/jinzhu/gorm"
@@ -34,7 +35,7 @@ func TestSitesWithPendingUpdates(t *testing.T) {
 		}
 	}
 
-	pending := sitesWithPendingUpdates(db)
+	pending := sitesWithPendingUpdates(context.Background(), db)
 
 	if len(pending) != 1 {
 		t.Fatalf("expected 1 site with pending updates, got %d: %v", len(pending), pending)
@@ -50,7 +51,7 @@ func TestSitesWithPendingUpdates(t *testing.T) {
 	if err := db.Model(&models.Scene{}).Where("scene_id = ?", "scene-a1").Update("needs_update", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if pending := sitesWithPendingUpdates(db); len(pending) != 0 {
+	if pending := sitesWithPendingUpdates(context.Background(), db); len(pending) != 0 {
 		t.Errorf("expected no pending sites after clearing needs_update, got %v", pending)
 	}
 }

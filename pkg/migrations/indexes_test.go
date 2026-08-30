@@ -1,6 +1,8 @@
 package migrations
 
 import (
+	"context"
+
 	"testing"
 
 	"github.com/jinzhu/gorm"
@@ -10,7 +12,7 @@ import (
 // indexExistsMust is a test helper wrapping indexExists.
 func indexExistsMust(t *testing.T, db *gorm.DB, table, name string) bool {
 	t.Helper()
-	exists, err := indexExists(db, table, name)
+	exists, err := indexExists(context.Background(), db, table, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +41,7 @@ func TestAddPerformanceIndexes(t *testing.T) {
 		}
 	}
 
-	if err := addPerformanceIndexes(db); err != nil {
+	if err := addPerformanceIndexes(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -56,7 +58,7 @@ func TestAddPerformanceIndexes(t *testing.T) {
 	}
 
 	// idempotent: running again must not error
-	if err := addPerformanceIndexes(db); err != nil {
+	if err := addPerformanceIndexes(context.Background(), db); err != nil {
 		t.Fatalf("second run not idempotent: %v", err)
 	}
 }
@@ -83,12 +85,12 @@ func TestAddPerformanceIndexesDropsDuplicateSceneIDIndex(t *testing.T) {
 		}
 	}
 
-	if err := addPerformanceIndexes(db); err != nil {
+	if err := addPerformanceIndexes(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
 
-	if sceneIDIndexCount(db) != 1 {
-		t.Fatalf("expected exactly 1 index on scenes.scene_id after dedup, got %d", sceneIDIndexCount(db))
+	if sceneIDIndexCount(context.Background(), db) != 1 {
+		t.Fatalf("expected exactly 1 index on scenes.scene_id after dedup, got %d", sceneIDIndexCount(context.Background(), db))
 	}
 	if indexExistsMust(t, db, "scenes", "idx_scenes_scene_id") {
 		t.Error("duplicate idx_scenes_scene_id should have been dropped")

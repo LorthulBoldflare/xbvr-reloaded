@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"log/slog"
 )
 
 type RequestSceneList struct {
@@ -56,13 +58,13 @@ func (i *RequestSceneList) ToJSON() string {
 	return string(b)
 }
 
-func Migrate(migrateTo string) {
-	tlog := common.Log.WithField("task", "migration")
-	tlog.Info("Starting database migrations...")
+func Migrate(ctx context.Context, migrateTo string) {
+	tlog := slog.With("task", "migration")
+	tlog.InfoContext(ctx, "Starting database migrations...")
 	config.State.Migration.IsRunning = true
 
 	var retryMigration []string
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	migrations := []*gormigrate.Migration{
 		{
@@ -96,9 +98,9 @@ func Migrate(migrateTo string) {
 				tx.Model(&files).Find(&files)
 
 				for i := range files {
-					err := files[i].CalculateFramerate()
+					err := files[i].CalculateFramerate(ctx)
 					if err == nil {
-						files[i].Save()
+						files[i].Save(ctx)
 					}
 				}
 				return nil
@@ -132,7 +134,7 @@ func Migrate(migrateTo string) {
 				for i := range volumes {
 					if volumes[i].Type == "" {
 						volumes[i].Type = "local"
-						volumes[i].Save()
+						volumes[i].Save(ctx)
 					}
 				}
 				return nil
@@ -156,10 +158,10 @@ func Migrate(migrateTo string) {
 				db.Where("site = ?", "VRCONK").Find(&scenes)
 
 				for _, obj := range scenes {
-					files, _ := obj.GetFiles()
+					files, _ := obj.GetFiles(ctx)
 					for _, file := range files {
 						file.SceneID = 0
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 
@@ -202,7 +204,7 @@ func Migrate(migrateTo string) {
 					Ordering:     -100,
 					SearchParams: list.ToJSON(),
 				}
-				listDefault.Save()
+				listDefault.Save(ctx)
 
 				list = RequestSceneList{
 					IsAvailable:  optional.NewBool(true),
@@ -217,7 +219,7 @@ func Migrate(migrateTo string) {
 					Ordering:     -49,
 					SearchParams: list.ToJSON(),
 				}
-				listDeoRecent.Save()
+				listDeoRecent.Save(ctx)
 
 				list = RequestSceneList{
 					IsAvailable:  optional.NewBool(true),
@@ -233,7 +235,7 @@ func Migrate(migrateTo string) {
 					Ordering:     -48,
 					SearchParams: list.ToJSON(),
 				}
-				listDeoFav.Save()
+				listDeoFav.Save(ctx)
 
 				list = RequestSceneList{
 					IsAvailable:  optional.NewBool(true),
@@ -249,7 +251,7 @@ func Migrate(migrateTo string) {
 					Ordering:     -47,
 					SearchParams: list.ToJSON(),
 				}
-				listDeoWatch.Save()
+				listDeoWatch.Save(ctx)
 
 				return nil
 			},
@@ -295,10 +297,10 @@ func Migrate(migrateTo string) {
 				db.Where("site = ?", "WetVR").Find(&scenes)
 
 				for _, obj := range scenes {
-					files, _ := obj.GetFiles()
+					files, _ := obj.GetFiles(ctx)
 					for _, file := range files {
 						file.SceneID = 0
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 
@@ -313,10 +315,10 @@ func Migrate(migrateTo string) {
 				db.Where("site = ?", "EvilEyeVR").Find(&scenes)
 
 				for _, obj := range scenes {
-					files, _ := obj.GetFiles()
+					files, _ := obj.GetFiles(ctx)
 					for _, file := range files {
 						file.SceneID = 0
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 
@@ -332,7 +334,7 @@ func Migrate(migrateTo string) {
 		{
 			ID: "0016-action-value-size",
 			Migrate: func(tx *gorm.DB) error {
-				if models.GetDBConn().Driver == "mysql" {
+				if models.GetDBConn(ctx).Driver == "mysql" {
 					tx.Model(&models.Action{}).Exec("RENAME TABLE actions TO actions_old")
 				} else {
 					tx.Model(&models.Action{}).Exec("ALTER TABLE actions RENAME TO actions_old")
@@ -359,7 +361,7 @@ func Migrate(migrateTo string) {
 				db.Find(&files)
 				for _, file := range files {
 					file.Type = "video"
-					file.Save()
+					file.Save(ctx)
 				}
 				return err
 			},
@@ -396,7 +398,7 @@ func Migrate(migrateTo string) {
 						for _, part := range nameparts {
 							if part == "mkx200" {
 								file.VideoProjection = "mkx200"
-								file.Save()
+								file.Save(ctx)
 								break
 							}
 						}
@@ -419,7 +421,7 @@ func Migrate(migrateTo string) {
 						for _, part := range nameparts {
 							if part == "mkx200" || part == "mkx220" || part == "vrca220" {
 								file.VideoProjection = part
-								file.Save()
+								file.Save(ctx)
 								break
 							}
 						}
@@ -672,7 +674,7 @@ func Migrate(migrateTo string) {
 						PlaylistType: "actor",
 						SearchParams: string(b),
 					}
-					playlist.Save()
+					playlist.Save(ctx)
 				}
 				tx.Model(&models.Playlist{}).Where("playlist_type = ? and name = ?", "actor", "Possible Aka").First(&playlist)
 				if playlist.ID == 0 {
@@ -710,7 +712,7 @@ func Migrate(migrateTo string) {
 						PlaylistType: "actor",
 						SearchParams: string(b),
 					}
-					playlist.Save()
+					playlist.Save(ctx)
 				}
 				return nil
 			},
@@ -816,7 +818,7 @@ func Migrate(migrateTo string) {
 		{
 			ID: "0077-trailer-source-and-external-data-size-change",
 			Migrate: func(tx *gorm.DB) error {
-				if models.GetDBConn().Driver == "mysql" {
+				if models.GetDBConn(ctx).Driver == "mysql" {
 					err := tx.Debug().Model(&models.Scene{}).ModifyColumn("trailer_source", "longtext").Error
 					if err != nil {
 						return err
@@ -880,7 +882,7 @@ func Migrate(migrateTo string) {
 						}
 						if hasChanged {
 							playlist.SearchParams = jsonResult.ToJSON()
-							playlist.Save()
+							playlist.Save(ctx)
 						}
 					}
 				}
@@ -900,7 +902,7 @@ func Migrate(migrateTo string) {
 						if jsonResult.Lists == nil {
 							jsonResult.Lists = []optional.String{}
 							playlist.SearchParams = jsonResult.ToJSON()
-							playlist.Save()
+							playlist.Save(ctx)
 						}
 					}
 				}
@@ -963,7 +965,7 @@ func Migrate(migrateTo string) {
 						return err
 					}
 					if sceneID == "" {
-						common.Log.Warnf("Could not update scene %s", scene.SceneID)
+						tlog.WarnContext(ctx, "Could not update scene", "scene_id", scene.SceneID)
 						continue
 					}
 
@@ -984,7 +986,7 @@ func Migrate(migrateTo string) {
 				}
 
 				// since scenes have new IDs, we need to re-index them
-				tasks.SearchIndex()
+				tasks.SearchIndex(ctx)
 
 				return nil
 			},
@@ -1066,7 +1068,7 @@ func Migrate(migrateTo string) {
 						return err
 					}
 					if sceneID == "" {
-						common.Log.Warnf("Could not update scene %s", scene.SceneID)
+						tlog.WarnContext(ctx, "Could not update scene", "scene_id", scene.SceneID)
 						continue
 					}
 
@@ -1087,7 +1089,7 @@ func Migrate(migrateTo string) {
 				}
 
 				// since scenes have new IDs, we need to re-index them
-				tasks.SearchIndex()
+				tasks.SearchIndex(ctx)
 
 				return nil
 			},
@@ -1100,10 +1102,10 @@ func Migrate(migrateTo string) {
 				db.Where("site = ?", "VRP Films").Find(&scenes)
 
 				for _, obj := range scenes {
-					files, _ := obj.GetFiles()
+					files, _ := obj.GetFiles(ctx)
 					for _, file := range files {
 						file.SceneID = 0
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 
@@ -1133,7 +1135,7 @@ func Migrate(migrateTo string) {
 					}
 
 					playlist.SearchParams = jsonResult.ToJSON()
-					playlist.Save()
+					playlist.Save(ctx)
 				}
 				return nil
 			},
@@ -1202,7 +1204,7 @@ func Migrate(migrateTo string) {
 				}
 
 				// since scenes have new IDs, we need to re-index them
-				tasks.SearchIndex()
+				tasks.SearchIndex(ctx)
 
 				return nil
 			},
@@ -1215,8 +1217,8 @@ func Migrate(migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
-					tasks.SearchIndex()
-					tasks.CalculateCacheSizes()
+					tasks.SearchIndex(ctx)
+					tasks.CalculateCacheSizes(ctx)
 				}()
 				return nil
 			},
@@ -1307,14 +1309,14 @@ func Migrate(migrateTo string) {
 				// nicety to default scraping to a random start time, so everyone does not start scrapping on the hour, users can change it if they want
 				ms := rand.Intn(59)
 				config.Config.Cron.RescrapeSchedule.MinuteStart = ms
-				config.SaveConfig()
+				config.SaveConfig(ctx)
 				return nil
 			},
 		},
 		{
 			ID: "0039-title-size-change",
 			Migrate: func(tx *gorm.DB) error {
-				if models.GetDBConn().Driver == "mysql" {
+				if models.GetDBConn(ctx).Driver == "mysql" {
 					return tx.Model(&models.Scene{}).ModifyColumn("title", "varchar(1024)").Error
 				}
 				return nil
@@ -1337,7 +1339,7 @@ func Migrate(migrateTo string) {
 
 				if kv.Value == "" {
 					kv.Value = "{\"positions\":[\"standing\", \"sitting\", \"laying\", \"kneeling\"],\"actions\":[\"handjob\", \"blowjob\", \"doggy\", \"cowgirl\", \"revcowgirl\", \"missionary\", \"titfuck\", \"anal\", \"cumshot\", \"69\", \"facesit\"]}"
-					kv.Save()
+					kv.Save(ctx)
 				}
 				return nil
 			},
@@ -1505,7 +1507,7 @@ func Migrate(migrateTo string) {
 				db.Where("search_params not like '%\"attributes\":%'").Find(&playlists)
 				for _, playlist := range playlists {
 					playlist.SearchParams = strings.Replace(playlist.SearchParams, ",\"volume\":", ",\"attributes\":[],\"volume\":", 1)
-					playlist.Save()
+					playlist.Save(ctx)
 				}
 				return nil
 			},
@@ -1549,14 +1551,14 @@ func Migrate(migrateTo string) {
 
 				var returnErr error
 				for _, site := range manualSites {
-					common.Log.Infof("Setting scraper_id for %s", site.siteId)
+					tlog.InfoContext(ctx, "Setting scraper_id", "site", site.siteId)
 					err := tx.Model(models.Scene{}).Where("scene_id like ? and scraper_id is null", site.sceneIdPattern).Update("scraper_id", strings.ToLower(site.siteId)).Error
 					if err != nil {
 						returnErr = err
 					}
 				}
 				for _, site := range sites {
-					common.Log.Infof("Setting scraper_id for %s", site.Name)
+					tlog.InfoContext(ctx, "Setting scraper_id", "site", site.Name)
 					err := tx.Model(&models.Scene{}).Where("replace(scene_id,'-','') like ? and scraper_id is null", strings.Replace(site.ID, "-", "", -1)+"%").Update("scraper_id", strings.ToLower(site.ID)).Error
 					if err != nil {
 						returnErr = err
@@ -1577,10 +1579,10 @@ func Migrate(migrateTo string) {
 				// password so the backup contains all data without user
 				// interaction; the password is logged for later restores
 				bundlePassword := cryptorand.Text()
-				common.Log.Infof("Creating pre-migration backup, please waiit, backups can take some time on a system with a large number of scenes ")
-				common.Log.Infof("The pre-migration backup is encrypted with bundle password: %s", bundlePassword)
-				tasks.BackupBundle(true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, false, "", "0", "xbvr-premigration-bundle.json", "2", bundlePassword)
-				common.Log.Infof("Go to download/xbvr-premigration-bundle.json, or http://xxx.xxx.xxx.xxx:9999/download/xbvr-premigration-bundle.json if you need access to the backup")
+				tlog.InfoContext(ctx, "Creating pre-migration backup, please waiit, backups can take some time on a system with a large number of scenes")
+				tlog.InfoContext(ctx, "The pre-migration backup is encrypted with bundle password", "bundle_password", bundlePassword)
+				tasks.BackupBundle(ctx, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, false, "", "0", "xbvr-premigration-bundle.json", "2", bundlePassword)
+				tlog.InfoContext(ctx, "Go to download/xbvr-premigration-bundle.json, or http://xxx.xxx.xxx.xxx:9999/download/xbvr-premigration-bundle.json if you need access to the backup")
 				var sites []models.Site
 				officalSiteChanges := []SiteChange{
 					{"povr-originals", "povr"},
@@ -1698,17 +1700,17 @@ func Migrate(migrateTo string) {
 							case "(VRPorn)":
 								newSuffix = "vrporn"
 							default:
-								common.Log.Warnf("Unknown aggregator site (%s)", site.Name)
+								tlog.WarnContext(ctx, "Unknown aggregator site", "site", site.Name)
 							}
 							unofficalSiteChanges = append(unofficalSiteChanges, SiteChange{site.ID, newSuffix})
 						} else {
-							common.Log.Warnf("Unknown aggregator site (%s)", site.Name)
+							tlog.WarnContext(ctx, "Unknown aggregator site", "site", site.Name)
 						}
 					}
 				}
 
 				for _, siteChange := range append(unofficalSiteChanges, officalSiteChanges...) {
-					common.Log.Infof("Migrating scene_ids for %s to %s", siteChange.SiteId, siteChange.NewPrefix)
+					tlog.InfoContext(ctx, "Migrating scene_ids", "from", siteChange.SiteId, "to", siteChange.NewPrefix)
 					sql := `update actions set scene_id = replace(scene_id, LOWER("` + siteChange.SiteId + `-"), "` + siteChange.NewPrefix + `-") where scene_id like "` + siteChange.SiteId + `-%"`
 					tx.Exec(sql)
 					sql = `update actions set scene_id = replace(replace(scene_id, '-',''), LOWER("` + siteChange.SiteId + `"), "` + siteChange.NewPrefix + `-") where scene_id not like "` + siteChange.NewPrefix + `-%" and scraper_id = "` + strings.ToLower(siteChange.SiteId) + `"`
@@ -1720,7 +1722,7 @@ func Migrate(migrateTo string) {
 					tx.Exec(sql)
 				}
 
-				common.Log.Infof("Removing old sites")
+				tlog.InfoContext(ctx, "Removing old sites")
 				for _, site := range unofficalSiteChanges {
 					// update scene scraper_id with new suffix, in case they are added back as a Custom site in scraper.json.  Needs_update to refresh new site name
 					sql := fmt.Sprintf(`update scenes set scraper_id="%s", needs_update = 1 where scraper_id = "%s"`, strings.ToLower(site.SiteId+"-"+site.NewPrefix), strings.ToLower(site.SiteId))
@@ -1730,16 +1732,16 @@ func Migrate(migrateTo string) {
 					tx.Delete(&models.Site{ID: site.SiteId})
 				}
 
-				common.Log.Infof("Migrating Video Previews")
+				tlog.InfoContext(ctx, "Migrating Video Previews")
 				var scenes []models.Scene
 				tx.Where("legacy_scene_id is not null").Where(&models.Scene{HasVideoPreview: true}).Find(&scenes)
 				for _, scene := range scenes {
 					os.Rename(filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", scene.LegacySceneID)), filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", scene.SceneID)))
 				}
 
-				common.Log.Infof("Migration needs to Reindex scenes.. please wait")
-				tasks.SearchIndex()
-				common.Log.Infof("Reindex of scenes complete")
+				tlog.InfoContext(ctx, "Migration needs to Reindex scenes.. please wait")
+				tasks.SearchIndex(ctx)
+				tlog.InfoContext(ctx, "Reindex of scenes complete")
 				return nil
 			},
 		},
@@ -1747,7 +1749,7 @@ func Migrate(migrateTo string) {
 			// Fixes the filenames of scenes for Custom SLR Sites, which have a (SLR) prefix enbedded in the filename
 			ID: "0057-fix-slr-filenames-for-custom-studios",
 			Migrate: func(tx *gorm.DB) error {
-				common.Log.Infof("Migration updating filenames for Custom SLR Sites")
+				tlog.InfoContext(ctx, "Migration updating filenames for Custom SLR Sites")
 				var scenes []models.Scene
 				err := tx.Where("site like ?", "% (SLR)").Find(&scenes).Error
 				if err != nil {
@@ -1761,7 +1763,7 @@ func Migrate(migrateTo string) {
 						return err
 					}
 				}
-				common.Log.Infof("Migration update for Custom SLR Site filenames completed")
+				tlog.InfoContext(ctx, "Migration update for Custom SLR Site filenames completed")
 				return nil
 			},
 		},
@@ -1797,8 +1799,8 @@ func Migrate(migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
-					tasks.SearchIndex()
-					tasks.CalculateCacheSizes()
+					tasks.SearchIndex(ctx)
+					tasks.CalculateCacheSizes(ctx)
 				}()
 				return nil
 			},
@@ -1854,7 +1856,7 @@ func Migrate(migrateTo string) {
 				}
 
 				for _, actor := range actors {
-					common.Log.Infof("Removing actor %s", actor.Name)
+					tlog.InfoContext(ctx, "Removing actor", "actor", actor.Name)
 					db.Model(&actor).Association("Scenes").Clear()
 					db.Delete(&actor)
 				}
@@ -1894,7 +1896,7 @@ func Migrate(migrateTo string) {
 					b, _ := json.Marshal(list)
 
 					playlist.SearchParams = string(b)
-					playlist.Save()
+					playlist.Save(ctx)
 				}
 				return nil
 			},
@@ -1976,7 +1978,7 @@ func Migrate(migrateTo string) {
 		{
 			ID: "0077-Update-VirtualPorn-ids",
 			Migrate: func(tx *gorm.DB) error {
-				scrape.UpdateVirtualPornIds()
+				scrape.UpdateVirtualPornIds(ctx)
 				return nil
 			},
 		},
@@ -1988,10 +1990,10 @@ func Migrate(migrateTo string) {
 				db.Where("scene_id = ?", "virtualtaboo-").Find(&scenes)
 
 				for _, obj := range scenes {
-					files, _ := obj.GetFiles()
+					files, _ := obj.GetFiles(ctx)
 					for _, file := range files {
 						file.SceneID = 0
-						file.Save()
+						file.Save(ctx)
 					}
 				}
 
@@ -2003,7 +2005,7 @@ func Migrate(migrateTo string) {
 			ID: "0079-remove-unreferenced-tags",
 			Migrate: func(tx *gorm.DB) error {
 				// update tag counts
-				tasks.CountTags()
+				tasks.CountTags(ctx)
 
 				// check there are no Tags with a count of 0 that are in use, should not happen if CountTags is working properly,
 				//  but don't want to risk a referential integrity issue
@@ -2033,7 +2035,7 @@ func Migrate(migrateTo string) {
 					)
 
 					sceneCollector.OnError(func(r *colly.Response, err error) {
-						common.Log.Errorf("Error visiting %s %s", r.Request.URL, err)
+						tlog.ErrorContext(ctx, "Error visiting", "url", r.Request.URL, "error", err)
 						statusCode = r.StatusCode
 					})
 
@@ -2067,7 +2069,7 @@ func Migrate(migrateTo string) {
 					// Scene 600 is where the scene IDs start to merge when changing our scene ID source for SexBabesVR
 					if tmp[0] == "sexbabesvr" && sceneIDint >= 600 {
 
-						common.Log.Infoln("Checking sceneid:", scene.SceneID)
+						tlog.InfoContext(ctx, "Checking sceneid:", "scene_id", scene.SceneID)
 						sceneID, statusCode := newSceneId(scene.Site, scene.SceneURL)
 
 						if statusCode != 200 {
@@ -2075,7 +2077,7 @@ func Migrate(migrateTo string) {
 						}
 
 						if sceneID == "" {
-							common.Log.Warnf("Could not update scene %s", scene.SceneID)
+							tlog.WarnContext(ctx, "Could not update scene", "scene_id", scene.SceneID)
 							continue
 						}
 
@@ -2087,7 +2089,7 @@ func Migrate(migrateTo string) {
 							}
 
 							// update the scene itself
-							common.Log.Infoln("Updating sceneid:", scene.SceneID, "to", sceneID)
+							tlog.InfoContext(ctx, "Updating sceneid: to", "scene_id", scene.SceneID, "new_id", sceneID)
 							scene.SceneID = sceneID
 							err = tx.Save(&scene).Error
 							if err != nil {
@@ -2099,7 +2101,7 @@ func Migrate(migrateTo string) {
 				}
 
 				// since scenes have new IDs, we need to re-index them
-				tasks.SearchIndex()
+				tasks.SearchIndex(ctx)
 
 				return nil
 			},
@@ -2108,10 +2110,10 @@ func Migrate(migrateTo string) {
 			ID: "0081-Offical-Site-Removals-With-Main-Site-Aviable",
 			Migrate: func(tx *gorm.DB) error {
 
-				err := config.MigrateFromOfficalToCustom("ps-porn", "https://www.sexlikereal.com/studios/ps-porn-vr", "PS-Porn", "Paula Shy", "https://mcdn.vrporn.com/files/20201221090642/PS-Porn-400x400.jpg", "slr", "(SLR)")
-				err = config.MigrateFromOfficalToCustom("fuckpassvr", "https://www.sexlikereal.com/studios/fuckpassvr", "FuckPassVR", "FuckPassVR", "https://cdn-vr.sexlikereal.com/images/studio_creatives/logotypes/1/352/logo_crop_1635153994.png", "slr", "(SLR)")
-				err = config.MigrateFromOfficalToCustom("vrphub-vrhush", "https://vrphub.com/category/vr-hush", "VRHush", "VRHush", "https://cdn-nexpectation.secure.yourpornpartner.com/sites/vrh/favicon/apple-touch-icon-180x180.png", "vrphub", "(VRP Hub)")
-				err = config.MigrateFromOfficalToCustom("vrphub-stripzvr", "https://vrphub.com/category/stripzvr/", "StripzVR - VRP Hub", "StripzVR", "https://www.stripzvr.com/wp-content/uploads/2018/09/cropped-favicon-192x192.jpg", "vrphub", "(VRP Hub)")
+				err := config.MigrateFromOfficalToCustom(ctx, "ps-porn", "https://www.sexlikereal.com/studios/ps-porn-vr", "PS-Porn", "Paula Shy", "https://mcdn.vrporn.com/files/20201221090642/PS-Porn-400x400.jpg", "slr", "(SLR)")
+				err = config.MigrateFromOfficalToCustom(ctx, "fuckpassvr", "https://www.sexlikereal.com/studios/fuckpassvr", "FuckPassVR", "FuckPassVR", "https://cdn-vr.sexlikereal.com/images/studio_creatives/logotypes/1/352/logo_crop_1635153994.png", "slr", "(SLR)")
+				err = config.MigrateFromOfficalToCustom(ctx, "vrphub-vrhush", "https://vrphub.com/category/vr-hush", "VRHush", "VRHush", "https://cdn-nexpectation.secure.yourpornpartner.com/sites/vrh/favicon/apple-touch-icon-180x180.png", "vrphub", "(VRP Hub)")
+				err = config.MigrateFromOfficalToCustom(ctx, "vrphub-stripzvr", "https://vrphub.com/category/stripzvr/", "StripzVR - VRP Hub", "StripzVR", "https://www.stripzvr.com/wp-content/uploads/2018/09/cropped-favicon-192x192.jpg", "vrphub", "(VRP Hub)")
 				return err
 			},
 		},
@@ -2138,14 +2140,14 @@ func Migrate(migrateTo string) {
 				if _, err := os.Stat(bakName); os.IsNotExist(err) {
 					err := os.WriteFile(bakName, b, 0644)
 					if err != nil {
-						common.Log.Warnf("Warning: unable to create backup copy of actor_scraper_custom_config.json %s, proceeding", err)
+						tlog.WarnContext(ctx, "Warning: unable to create backup copy of actor_scraper_custom_config.json, proceeding", "error", err)
 					}
 				}
 
 				e := json.Unmarshal(b, &newCustomScrapeRules)
 				if e == nil {
 					// if we can read the file with the new model, it has already been converted
-					common.Log.Info("Ignoring migration of actor_scraper_custom_config.json, already appears to have been done")
+					tlog.InfoContext(ctx, "Ignoring migration of actor_scraper_custom_config.json, already appears to have been done")
 					return nil
 				}
 
@@ -2180,7 +2182,7 @@ func Migrate(migrateTo string) {
 						strParams, _ := json.Marshal(params)
 						scene.TrailerSource = string(strParams)
 
-						if err := scene.Save(); err != nil {
+						if err := scene.Save(ctx); err != nil {
 							return err
 						}
 					}
@@ -2197,7 +2199,7 @@ func Migrate(migrateTo string) {
 					params := models.TrailerScrape{SceneUrl: "https://api.naughtyapi.com/heresphere/" + strings.TrimLeft(scene.SceneID, "naughtyamerica-vr-")}
 					strParams, _ := json.Marshal(params)
 					scene.TrailerSource = string(strParams)
-					err = scene.Save()
+					err = scene.Save(ctx)
 					if err != nil {
 						return err
 					}
@@ -2272,7 +2274,7 @@ func Migrate(migrateTo string) {
 					)
 
 					sceneCollector.OnError(func(r *colly.Response, err error) {
-						common.Log.Errorf("Error visiting %s %s", r.Request.URL, err)
+						tlog.ErrorContext(ctx, "Error visiting", "url", r.Request.URL, "error", err)
 						statusCode = r.StatusCode
 					})
 
@@ -2302,7 +2304,7 @@ func Migrate(migrateTo string) {
 					// Don't change PornCorn. It is using scene URL.
 					if tmp[0] == "realjam" {
 
-						common.Log.Infoln("Checking sceneid:", scene.SceneID)
+						tlog.InfoContext(ctx, "Checking sceneid:", "scene_id", scene.SceneID)
 						sceneID, statusCode := newSceneId(scene.Site, scene.SceneURL)
 
 						if statusCode != 200 {
@@ -2310,7 +2312,7 @@ func Migrate(migrateTo string) {
 						}
 
 						if sceneID == "" {
-							common.Log.Warnf("Could not update scene %s", scene.SceneID)
+							tlog.WarnContext(ctx, "Could not update scene", "scene_id", scene.SceneID)
 							continue
 						}
 
@@ -2325,12 +2327,12 @@ func Migrate(migrateTo string) {
 							if scene.HasVideoPreview {
 								err := os.Rename(filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4"), filepath.Join(common.VideoPreviewDir, sceneID+".mp4"))
 								if err != nil {
-									common.Log.Warnf("Could not update preview %s", scene.SceneID)
+									slog.WarnContext(ctx, "Could not update preview", "scene_id", scene.SceneID)
 								}
 							}
 
 							// update the scene itself
-							common.Log.Infoln("Updating sceneid:", scene.SceneID, "to", sceneID)
+							tlog.InfoContext(ctx, "Updating sceneid: to", "scene_id", scene.SceneID, "new_id", sceneID)
 							scene.SceneID = sceneID
 							err = tx.Save(&scene).Error
 							if err != nil {
@@ -2344,7 +2346,7 @@ func Migrate(migrateTo string) {
 
 				// since scenes have new IDs, we need to re-index them (only if we actually changed any)
 				if scene_renum != 0 {
-					tasks.SearchIndex()
+					tasks.SearchIndex(ctx)
 				}
 
 				return nil
@@ -2353,7 +2355,7 @@ func Migrate(migrateTo string) {
 		{
 			ID: "0086-update-vrporn-ids",
 			Migrate: func(tx *gorm.DB) error {
-				common.Log.Info("Running migration 0086-update-vrporn-ids to convert VRPorn Scene Ids, this may take a while, check for completion message")
+				tlog.InfoContext(ctx, "Running migration 0086-update-vrporn-ids to convert VRPorn Scene Ids, this may take a while, check for completion message")
 				var customConverter = func(scene *models.Scene) {
 					slug := path.Base(scene.SceneURL)
 					params := models.TrailerScrape{SceneUrl: "https://vrporn.com/proxy/api/content/v1/post/" + slug}
@@ -2363,7 +2365,7 @@ func Migrate(migrateTo string) {
 				}
 				// var customSceneLookup = func(url string) models.Scene {
 				// 	var scene models.Scene
-				// 	scene.GetIfExistURL("https://vrporn.com" + url)
+				// 	scene.GetIfExistURL(ctx, "https://vrporn.com" + url)
 				// 	return scene
 				// }
 
@@ -2375,12 +2377,12 @@ func Migrate(migrateTo string) {
 				if len(scenes) == 0 {
 					return nil
 				}
-				err = RenameSceneIdsFromFile(tx, 1, "0086-update-vrporn-ids", "0086-update-vrporn-ids.json", scenes, false, customConverter, nil)
+				err = RenameSceneIdsFromFile(ctx, tx, 1, "0086-update-vrporn-ids", "0086-update-vrporn-ids.json", scenes, false, customConverter, nil)
 				if err != nil {
 					return err
 				}
 
-				common.Log.Info("Migration 0086-update-vrporn-ids has completed")
+				tlog.InfoContext(ctx, "Migration 0086-update-vrporn-ids has completed")
 				return nil
 			},
 		},
@@ -2395,7 +2397,7 @@ func Migrate(migrateTo string) {
 		{
 			ID: "0088-add-performance-indexes",
 			Migrate: func(tx *gorm.DB) error {
-				return addPerformanceIndexes(tx)
+				return addPerformanceIndexes(ctx, tx)
 			},
 		},
 		{
@@ -2417,8 +2419,8 @@ func Migrate(migrateTo string) {
 			Migrate: func(tx *gorm.DB) error {
 				// Update status before running migration
 				msg := fmt.Sprintf("Running migration %s", migrations[currentIndex].ID)
-				tlog.Info(msg)
-				config.UpdateMigrationStatus(migrations[currentIndex].ID, currentIndex+1, totalMigrations, msg)
+				tlog.InfoContext(ctx, msg)
+				config.UpdateMigrationStatus(ctx, migrations[currentIndex].ID, currentIndex+1, totalMigrations, msg)
 
 				// Run the actual migration
 				return originalMigrate(tx)
@@ -2430,35 +2432,38 @@ func Migrate(migrateTo string) {
 
 	if migrateTo != "" {
 		if err := m.MigrateTo(migrateTo); err != nil {
-			tlog.Fatalf("Could not migrate: %v", err)
+			tlog.ErrorContext(ctx, "Could not migrate", "error", err)
+			os.Exit(1)
 		}
 	} else {
 		if err := m.Migrate(); err != nil {
-			tlog.Fatalf("Could not migrate: %v", err)
+			tlog.ErrorContext(ctx, "Could not migrate", "error", err)
+			os.Exit(1)
 		}
 	}
 	if len(retryMigration) > 0 {
 		for _, migration := range retryMigration {
-			tlog.Warnf("*** MIGRATION WARNING ***: Could not migrate: '%v', this migration will retry the next time XBVR is started", migration)
+			tlog.WarnContext(ctx, "*** MIGRATION WARNING ***: Could not migrate, this migration will retry the next time XBVR is started", "migration", migration)
 			err := db.Exec("DELETE FROM migrations WHERE id = ?", migration).Error
 			if err != nil {
-				tlog.Fatalf("Failed to remove %v from the miigration table - will not be retried", err)
+				tlog.ErrorContext(ctx, "Failed to remove from the miigration table - will not be retried", "error", err)
+				os.Exit(1)
 			}
 		}
 	}
-	tlog.Info("Database migrations completed successfully")
-	config.CompleteMigration()
+	tlog.InfoContext(ctx, "Database migrations completed successfully")
+	config.CompleteMigration(ctx)
 
 }
 
-func ProcessCustomSceneRemappingFiles() {
+func ProcessCustomSceneRemappingFiles(ctx context.Context) {
 	dirName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom")
 	entries, err := os.ReadDir(dirName)
 	if err != nil {
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	for _, e := range entries {
 		fName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom", e.Name())
 		b, err := os.ReadFile(fName)
@@ -2471,7 +2476,7 @@ func ProcessCustomSceneRemappingFiles() {
 				if isCustom {
 					processed, _ := data["processed"].(bool)
 					if !processed {
-						err = RenameSceneIdsFromFile(db, 1, "Custom Scene Mapping", e.Name(), nil, gjson.Get(jsonData, "flag_scene_for_rescrape").Bool(), nil, nil)
+						err = RenameSceneIdsFromFile(ctx, db, 1, "Custom Scene Mapping", e.Name(), nil, gjson.Get(jsonData, "flag_scene_for_rescrape").Bool(), nil, nil)
 						if err == nil {
 							data["processed"] = true
 							b, err := json.MarshalIndent(data, "", "  ")
@@ -2485,7 +2490,8 @@ func ProcessCustomSceneRemappingFiles() {
 		}
 	}
 }
-func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename string, scenes []models.Scene, needs_update bool, customConverter func(*models.Scene), sceneLookup func(string) models.Scene) error {
+func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migration string, filename string, scenes []models.Scene, needs_update bool, customConverter func(*models.Scene), sceneLookup func(string) models.Scene) error {
+	tlog := slog.With("task", "migration")
 	fName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom", filename)
 
 	// if a custom version of the file exists, use that one first
@@ -2495,7 +2501,7 @@ func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename
 		b, err = os.ReadFile(fName)
 	} else {
 		// otherwise use the release migration data bundled with the binary
-		b, err = readReleaseMigrationFile(filename)
+		b, err = readReleaseMigrationFile(ctx, filename)
 		if err != nil {
 			// legacy installs may still have the file on disk
 			fName = filepath.Join(common.AppDir, "xbvr_data", "migrations", "release", filename)
@@ -2516,7 +2522,7 @@ func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename
 		return errors.New("No mappings found")
 	}
 	totalRecords := len(mappings.Array())
-	common.Log.Infof("Migrating Scene Ids for %s - %d mappings", migration, totalRecords)
+	tlog.InfoContext(ctx, "Migrating Scene Ids", "migration", migration, "mappings", totalRecords)
 	lastProgressUpdate := time.Now()
 	sceneCnt := len(mappings.Array())
 
@@ -2551,13 +2557,13 @@ func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename
 			if !exists {
 				mapping = mappingsMap[scene.SceneURL]
 			}
-			MigrationRenameSceneId(tx, scene, mapping.newId, mapping.newUrl, version, needs_update, customConverter)
+			MigrationRenameSceneId(ctx, tx, scene, mapping.newId, mapping.newUrl, version, needs_update, customConverter)
 			deleteSceneList = append(deleteSceneList, scene)
 			reindexRequired = true
 
 			if time.Since(lastProgressUpdate) > time.Duration(15*time.Second) {
 				msg := fmt.Sprintf("Migration %s has migrated %v scenes of %v", migration, cnt, sceneCnt)
-				config.UpdateMigrationStatus(migration, cnt+1, sceneCnt, msg)
+				config.UpdateMigrationStatus(ctx, migration, cnt+1, sceneCnt, msg)
 				lastProgressUpdate = time.Now()
 			}
 		}
@@ -2573,9 +2579,9 @@ func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename
 			if sceneLookup == nil {
 				// use standard lookup for the scene
 				if lookUpId == "" {
-					err = scene.GetIfExistURL(lookUpUrl)
+					err = scene.GetIfExistURL(ctx, lookUpUrl)
 				} else {
-					err = scene.GetIfExist(lookUpId)
+					err = scene.GetIfExist(ctx, lookUpId)
 				}
 			} else {
 				// use custom lookup for the scene
@@ -2587,27 +2593,27 @@ func RenameSceneIdsFromFile(tx *gorm.DB, version int, migration string, filename
 			}
 
 			if err == nil && scene.ID != 0 {
-				MigrationRenameSceneId(tx, scene, sceneMapping.Get("newId").String(), sceneMapping.Get("newUrl").String(), version, needs_update, customConverter)
+				MigrationRenameSceneId(ctx, tx, scene, sceneMapping.Get("newId").String(), sceneMapping.Get("newUrl").String(), version, needs_update, customConverter)
 				deleteSceneList = append(deleteSceneList, scene)
 				reindexRequired = true
 			}
 			if time.Since(lastProgressUpdate) > time.Duration(15*time.Second) {
 				msg := fmt.Sprintf("Migration %s has migrated %v scenes of %v", migration, cnt, sceneCnt)
-				config.UpdateMigrationStatus(migration, cnt+1, sceneCnt, msg)
+				config.UpdateMigrationStatus(ctx, migration, cnt+1, sceneCnt, msg)
 				lastProgressUpdate = time.Now()
 			}
 		}
 	}
 	if reindexRequired {
-		config.UpdateMigrationStatus(migration, sceneCnt, sceneCnt, "Reindexing scenes...")
-		common.Log.Infof("Migration %s reindexing scenes...", migration)
-		tasks.DeleteIndexScenes(&deleteSceneList) // remove the old scene id entries
-		tasks.SearchIndex()
+		config.UpdateMigrationStatus(ctx, migration, sceneCnt, sceneCnt, "Reindexing scenes...")
+		tlog.InfoContext(ctx, "Migration reindexing scenes...", "migration", migration)
+		tasks.DeleteIndexScenes(ctx, &deleteSceneList) // remove the old scene id entries
+		tasks.SearchIndex(ctx)
 	}
 	return nil
 }
 
-func MigrationRenameSceneId(tx *gorm.DB, scene models.Scene, newSceneID string, newSceneUrl string, version int, needs_update bool, customConverter func(*models.Scene)) error {
+func MigrationRenameSceneId(ctx context.Context, tx *gorm.DB, scene models.Scene, newSceneID string, newSceneUrl string, version int, needs_update bool, customConverter func(*models.Scene)) error {
 	// Common function to rename a scene id, if database changes require this function to do additional processing, use a new version
 	// to maintain backwards compatibility
 
@@ -2629,7 +2635,7 @@ func MigrationRenameSceneId(tx *gorm.DB, scene models.Scene, newSceneID string, 
 	if newSceneID == "" && newSceneUrl != "" {
 		// we just want a new url
 		scene.SceneURL = newSceneUrl
-		scene.Save()
+		scene.Save(ctx)
 		return nil
 	}
 
@@ -2652,7 +2658,7 @@ func MigrationRenameSceneId(tx *gorm.DB, scene models.Scene, newSceneID string, 
 		if scene.HasVideoPreview {
 			err := os.Rename(filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4"), filepath.Join(common.VideoPreviewDir, newSceneID+".mp4"))
 			if err != nil {
-				common.Log.Warnf("Could not update preview %s", scene.SceneID)
+				slog.WarnContext(ctx, "Could not update preview", "scene_id", scene.SceneID)
 			}
 		}
 

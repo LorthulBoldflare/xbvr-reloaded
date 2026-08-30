@@ -1,6 +1,8 @@
 package migrations
 
 import (
+	"context"
+
 	"github.com/jinzhu/gorm"
 )
 
@@ -28,7 +30,7 @@ var performanceIndexes = []struct {
 // table, for both sqlite and mysql. Errors are propagated — misdetecting an
 // existing index as missing would fail the migration with a duplicate-name
 // error and (via tlog.Fatalf in Migrate) block startup.
-func indexExists(tx *gorm.DB, table, name string) (bool, error) {
+func indexExists(ctx context.Context, tx *gorm.DB, table, name string) (bool, error) {
 	if tx.Dialect().GetName() == "mysql" {
 		var cnt int
 		if err := tx.Raw("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?", table, name).Row().Scan(&cnt); err != nil {
@@ -46,8 +48,8 @@ func indexExists(tx *gorm.DB, table, name string) (bool, error) {
 
 // addIndexIfNotExists creates the index in a dialect-appropriate,
 // idempotent way.
-func addIndexIfNotExists(tx *gorm.DB, table, name, column string) error {
-	exists, err := indexExists(tx, table, name)
+func addIndexIfNotExists(ctx context.Context, tx *gorm.DB, table, name, column string) error {
+	exists, err := indexExists(ctx, tx, table, name)
 	if err != nil {
 		return err
 	}
@@ -59,7 +61,7 @@ func addIndexIfNotExists(tx *gorm.DB, table, name, column string) error {
 
 // sceneIDIndexCount returns how many indexes on the scenes table have
 // scene_id as their first column.
-func sceneIDIndexCount(tx *gorm.DB) int {
+func sceneIDIndexCount(ctx context.Context, tx *gorm.DB) int {
 	if tx.Dialect().GetName() == "mysql" {
 		var cnt int
 		tx.Raw("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'scenes' AND column_name = 'scene_id' AND seq_in_index = 1").Row().Scan(&cnt)
@@ -92,9 +94,9 @@ func sceneIDIndexCount(tx *gorm.DB) int {
 
 // addPerformanceIndexes is migration 0088. It is idempotent: indexes are only
 // created when missing, so the migration body is safe to re-run.
-func addPerformanceIndexes(tx *gorm.DB) error {
+func addPerformanceIndexes(ctx context.Context, tx *gorm.DB) error {
 	for _, i := range performanceIndexes {
-		if err := addIndexIfNotExists(tx, i.table, i.name, i.column); err != nil {
+		if err := addIndexIfNotExists(ctx, tx, i.table, i.name, i.column); err != nil {
 			return err
 		}
 	}
@@ -102,10 +104,10 @@ func addPerformanceIndexes(tx *gorm.DB) error {
 	// scenes.scene_id was indexed twice (gorm:"index" tag and the manual
 	// CREATE INDEX in migration 0073); drop the duplicate if two indexes
 	// cover the column, otherwise keep whichever exists
-	if sceneIDIndexCount(tx) > 1 {
+	if sceneIDIndexCount(ctx, tx) > 1 {
 		// only drop when the index actually exists — the manual CREATE INDEX
 		// error was ignored in 0073, so it may never have been created
-		exists, err := indexExists(tx, "scenes", "idx_scenes_scene_id")
+		exists, err := indexExists(ctx, tx, "scenes", "idx_scenes_scene_id")
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,9 @@
 package models
 
 import (
+	"context"
+	"log/slog"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -19,8 +22,8 @@ type Aka struct {
 	Akas     []Actor `gorm:"many2many:actor_akas;" json:"actors"  xbvrbackup:"actors"`
 }
 
-func (i *Aka) Save() error {
-	commonDb, _ := GetCommonDB()
+func (i *Aka) Save(ctx context.Context) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	err := retry.Do(
 		func() error {
@@ -33,22 +36,23 @@ func (i *Aka) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (o *Aka) GetIfExistByPK(id uint) error {
-	commonDb, _ := GetCommonDB()
+func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Actors").
 		Where(&Aka{ID: id}).First(o).Error
 }
 
-func (o *Aka) UpdateAkaSceneCastRecords() {
-	commonDb, _ := GetCommonDB()
+func (o *Aka) UpdateAkaSceneCastRecords(ctx context.Context) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	// Queries to update the scene_cast table for the aka actor are comlex but fast.
 	//  Significating faster than iterating through the results of multiple simpler queries.
@@ -87,12 +91,12 @@ func (o *Aka) UpdateAkaSceneCastRecords() {
 			`)
 
 	var actor Actor
-	actor.CountActorTags()
-	o.RefreshAkaActorNames()
+	actor.CountActorTags(ctx)
+	o.RefreshAkaActorNames(ctx)
 }
 
-func (o *Aka) RefreshAkaActorNames() {
-	commonDb, _ := GetCommonDB()
+func (o *Aka) RefreshAkaActorNames(ctx context.Context) {
+	commonDb, _ := GetCommonDB(ctx)
 
 	type SortedList struct {
 		AkaActorId uint
@@ -118,7 +122,7 @@ func (o *Aka) RefreshAkaActorNames() {
 	}
 }
 
-func (o *Aka) AkaNameSortedAlphabetcally() string {
+func (o *Aka) AkaNameSortedAlphabetcally(ctx context.Context) string {
 	var names []string
 	for _, a := range o.Akas {
 		names = append(names, a.Name)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -124,20 +125,21 @@ type heresphereRequestBodyKeyT struct{}
 
 var heresphereRequestBodyKey heresphereRequestBodyKeyT
 
-func getHeresphereRequestBody(req *restful.Request) []byte {
-	if body, ok := req.Request.Context().Value(heresphereRequestBodyKey).([]byte); ok {
+func getHeresphereRequestBody(ctx context.Context, req *restful.Request) []byte {
+	if body, ok := ctx.Value(heresphereRequestBodyKey).([]byte); ok {
 		return body
 	}
 	return nil
 }
 
 func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
+	ctx := req.Request.Context()
 	requestBody, _ := io.ReadAll(req.Request.Body)
 	req.Request = req.Request.WithContext(context.WithValue(req.Request.Context(), heresphereRequestBodyKey, requestBody))
-	e := authlog.Start("heresphere", req.Request, requestBody)
+	e := authlog.Start(ctx, "heresphere", req.Request, requestBody)
 	defer e.Done()
 
-	if isDeoAuthEnabled() {
+	if isDeoAuthEnabled(ctx) {
 		authState := 0
 		var requestData HereSphereAuthRequest
 
@@ -176,7 +178,7 @@ func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *r
 	} else {
 		e.Note("player auth disabled, allowing request")
 	}
-	setPlayerSessionCookie(e, resp)
+	setPlayerSessionCookie(ctx, e, resp)
 	chain.ProcessFilter(req, resp)
 }
 
@@ -223,13 +225,14 @@ func (i HeresphereResource) WebService() *restful.WebService {
 }
 
 func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
 
 	var requestData HereSphereAuthRequest
-	if err := json.Unmarshal(getHeresphereRequestBody(req), &requestData); err != nil {
-		log.Warnf("Error decoding heresphere api POST request: %v %s", err, req.Request.RequestURI)
+	if err := json.Unmarshal(getHeresphereRequestBody(ctx, req), &requestData); err != nil {
+		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", req.Request.RequestURI)
 	}
 
 	dnt := ""
@@ -237,7 +240,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 		dnt = "?dnt=true"
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
@@ -263,7 +266,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 				Height:     height,
 				Width:      width,
 				Size:       file.Size,
-				URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(req), req.Request.Host, file.ID, dnt),
+				URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, req), req.Request.Host, file.ID, dnt),
 			},
 		},
 	})
@@ -272,29 +275,30 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 		Access:               1,
 		Title:                file.Filename,
 		Description:          file.Filename,
-		ThumbnailImage:       getProto(req) + "://" + req.Request.Host + "/ui/images/blank.png",
+		ThumbnailImage:       getProto(ctx, req) + "://" + req.Request.Host + "/ui/images/blank.png",
 		DateReleased:         file.CreatedTime.Format("2006-01-02"),
 		DateAdded:            file.CreatedTime.Format("2006-01-02"),
 		DurationMilliseconds: uint(file.VideoDuration * 1000),
 		Media:                media,
 	}
 	if requestData.DeleteFiles != nil && config.Config.Interfaces.Heresphere.AllowFileDeletes {
-		log.Infof("Got request by HereSphere to delete file %v", file.Filename)
-		removeFileByFileId(file.ID)
+		slog.InfoContext(ctx, "Got request by HereSphere to delete file", "filename", file.Filename)
+		removeFileByFileId(ctx, file.ID)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, video)
 }
 
 func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
 
 	var requestData HereSphereAuthRequest
 
-	if err := json.Unmarshal(getHeresphereRequestBody(req), &requestData); err != nil {
-		log.Warnf("Error decoding heresphere api POST request: %v %s", err, req.Request.RequestURI)
+	if err := json.Unmarshal(getHeresphereRequestBody(ctx, req), &requestData); err != nil {
+		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", req.Request.RequestURI)
 	}
 
 	sceneID := req.PathParameter("scene-id")
@@ -307,7 +311,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		dnt = "?dnt=true"
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var scene models.Scene
 	err := db.Preload("Cast").
@@ -316,7 +320,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		Preload("Files").
 		Where("id = ?", sceneID).First(&scene).Error
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to load scene", "error", err)
 		return
 	}
 	if len(scene.Cuepoints) == 0 {
@@ -328,16 +332,16 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	var videoFiles []models.File
-	videoFiles, err = scene.GetVideoFilesSorted(config.Config.Interfaces.Players.VideoSortSeq)
+	videoFiles, err = scene.GetVideoFilesSorted(ctx, config.Config.Interfaces.Players.VideoSortSeq)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get sorted video files", "error", err)
 		return
 	}
 
 	if len(videoFiles) == 0 {
-		ProcessHeresphereUpdates(&scene, requestData, models.File{})
+		ProcessHeresphereUpdates(ctx, &scene, requestData, models.File{})
 	} else {
-		ProcessHeresphereUpdates(&scene, requestData, videoFiles[0])
+		ProcessHeresphereUpdates(ctx, &scene, requestData, videoFiles[0])
 	}
 
 	features := make(map[string]bool, 30)
@@ -377,7 +381,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 					Height:     height,
 					Width:      width,
 					Size:       file.Size,
-					URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(req), req.Request.Host, file.ID, dnt),
+					URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, req), req.Request.Host, file.ID, dnt),
 				},
 			},
 		}
@@ -389,10 +393,10 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	if len(videoFiles) == 0 && config.Config.Web.SceneTrailerlist && requestData.NeedsMediaSource.OrElse(true) {
 		switch scene.TrailerType {
 		case "heresphere":
-			heresphereScene := LoadHeresphereScene(scene.TrailerSource)
+			heresphereScene := LoadHeresphereScene(ctx, scene.TrailerSource)
 			media = append(media, heresphereScene.Media...)
 		case "slr", "deovr":
-			deovrScene := LoadDeovrScene(scene.TrailerSource)
+			deovrScene := LoadDeovrScene(ctx, scene.TrailerSource)
 			var hsp HeresphereMedia
 			for _, encoding := range deovrScene.Encodings {
 				if len(encoding.VideoSources) > 0 {
@@ -406,25 +410,25 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 			}
 
 		case "url":
-			sources := LoadUrl(scene.TrailerSource)
-			media = copyVideoSourceResponse(sources, media)
+			sources := LoadUrl(ctx, scene.TrailerSource)
+			media = copyVideoSourceResponse(ctx, sources, media)
 		case "urls":
 			sources := models.VideoSourceResponse{}
 			if err := json.Unmarshal([]byte(scene.TrailerSource), &sources); err == nil {
-				media = copyVideoSourceResponse(sources, media)
+				media = copyVideoSourceResponse(ctx, sources, media)
 			}
 		case "scrape_html":
-			sources := ScrapeHtml(scene.TrailerSource)
-			media = copyVideoSourceResponse(sources, media)
+			sources := ScrapeHtml(ctx, scene.TrailerSource)
+			media = copyVideoSourceResponse(ctx, sources, media)
 		case "scrape_json":
-			sources := ScrapeJson(scene.TrailerSource)
-			media = copyVideoSourceResponse(sources, media)
+			sources := ScrapeJson(ctx, scene.TrailerSource)
+			media = copyVideoSourceResponse(ctx, sources, media)
 		case "load_json":
-			sources := LoadJson(scene.TrailerSource)
-			media = copyVideoSourceResponse(sources, media)
+			sources := LoadJson(ctx, scene.TrailerSource)
+			media = copyVideoSourceResponse(ctx, sources, media)
 		case "vrporn":
-			sources := scrape.VRPornTrailer(scene.TrailerSource)
-			media = copyVideoSourceResponse(sources, media)
+			sources := scrape.VRPornTrailer(ctx, scene.TrailerSource)
+			media = copyVideoSourceResponse(ctx, sources, media)
 		}
 	}
 
@@ -467,7 +471,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 					var cast []string
 					var cuepoints []string
 					for _, cuepointName := range strings.Split(scene.Cuepoints[i].Name, "-") {
-						if isCast(cuepointName, scene) {
+						if isCast(ctx, cuepointName, scene) {
 							cast = append(cast, cuepointName)
 						} else {
 							cuepoints = append(cuepoints, cuepointName)
@@ -476,7 +480,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 
 					if config.Config.Interfaces.Heresphere.MultitrackCuepoints {
 						for idx, cuepoint := range cuepoints {
-							track, _ := findTrack(idx, len(cuepoints), cuepoint, &trackAssignments, scene)
+							track, _ := findTrack(ctx, idx, len(cuepoints), cuepoint, &trackAssignments, scene)
 							if track == 0 && !config.Config.Interfaces.Heresphere.MultitrackCastCuepoints && len(cast) > 0 {
 								cuepoint = strings.Join(cast, "-") + "-" + cuepoint
 							}
@@ -499,7 +503,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 					if len(cast) > 0 {
 						if config.Config.Interfaces.Heresphere.MultitrackCastCuepoints {
 							for _, actor := range cast {
-								track, _ := findTrack(0, 0, actor, &trackAssignments, scene)
+								track, _ := findTrack(ctx, 0, 0, actor, &trackAssignments, scene)
 								tags = append(tags, HeresphereTag{
 									Name:              actor,
 									StartMilliseconds: float64(start),
@@ -583,9 +587,9 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 
 	var heresphereScriptFiles []HeresphereScript
 	var scriptFiles []models.File
-	scriptFiles, err = scene.GetScriptFilesSorted(config.Config.Interfaces.Players.ScriptSortSeq)
+	scriptFiles, err = scene.GetScriptFilesSorted(ctx, config.Config.Interfaces.Players.ScriptSortSeq)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get sorted script files", "error", err)
 		return
 	}
 
@@ -593,7 +597,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		addFeatureTag("Is scripted")
 		heresphereScriptFiles = append(heresphereScriptFiles, HeresphereScript{
 			Name: file.Filename,
-			URL:  fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(req), req.Request.Host, file.ID),
+			URL:  fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, file.ID),
 		})
 
 		if scene.HumanScript {
@@ -606,9 +610,9 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 
 	var heresphereSubtitlesFiles []HeresphereSubtitles
 	var subtitlesFiles []models.File
-	subtitlesFiles, err = scene.GetSubtitlesFilesSorted(config.Config.Interfaces.Players.SubtitleSortSeq)
+	subtitlesFiles, err = scene.GetSubtitlesFilesSorted(ctx, config.Config.Interfaces.Players.SubtitleSortSeq)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get sorted subtitles files", "error", err)
 		return
 	}
 
@@ -619,7 +623,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 			languageCode := path[index+1:]
 			languageTag, err := language.Parse(languageCode)
 			if err != nil {
-				log.Error(err)
+				slog.ErrorContext(ctx, "Failed to parse language", "error", err)
 				languageTag = language.MustParse("en")
 			}
 			en := display.English.Languages()
@@ -636,21 +640,21 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		heresphereSubtitlesFiles = append(heresphereSubtitlesFiles, HeresphereSubtitles{
 			Name:     file.Filename,
 			Language: getLanguage(file.Filename),
-			URL:      fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(req), req.Request.Host, file.ID),
+			URL:      fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, file.ID),
 		})
 	}
 
 	hspUrl := ""
 	var hspFiles []models.File
-	hspFiles, err = scene.GetHSPFiles()
+	hspFiles, err = scene.GetHSPFiles(ctx)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to get HSP files", "error", err)
 		return
 	}
 
 	if len(hspFiles) > 0 {
 		addFeatureTag("Has HSP file")
-		hspUrl = fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(req), req.Request.Host, hspFiles[0].ID)
+		hspUrl = fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, hspFiles[0].ID)
 	}
 
 	var projection string = "equirectangular"
@@ -720,12 +724,12 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	title := scene.Title
-	thumbnailURL := getProto(req) + "://" + req.Request.Host + "/img/scene-" + scene.SceneID + "/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
+	thumbnailURL := getProto(ctx, req) + "://" + req.Request.Host + "/img/scene-" + scene.SceneID + "/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
 
 	if scene.IsScripted {
-		title = scene.GetFunscriptTitle()
+		title = scene.GetFunscriptTitle(ctx)
 		if config.Config.Interfaces.DeoVR.RenderHeatmaps {
-			thumbnailURL = getProto(req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
+			thumbnailURL = getProto(ctx, req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
 		}
 	}
 
@@ -786,13 +790,13 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	if scene.HasVideoPreview {
-		video.ThumbnailVideo = fmt.Sprintf("%v://%v/api/dms/preview/%v", getProto(req), req.Request.Host, scene.SceneID)
+		video.ThumbnailVideo = fmt.Sprintf("%v://%v/api/dms/preview/%v", getProto(ctx, req), req.Request.Host, scene.SceneID)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, video)
 }
 
-func copyVideoSourceResponse(sources models.VideoSourceResponse, media []HeresphereMedia) []HeresphereMedia {
+func copyVideoSourceResponse(ctx context.Context, sources models.VideoSourceResponse, media []HeresphereMedia) []HeresphereMedia {
 	if len(sources.VideoSources) > 0 {
 		for _, source := range sources.VideoSources {
 			var hsp HeresphereMedia
@@ -809,16 +813,16 @@ func copyVideoSourceResponse(sources models.VideoSourceResponse, media []Heresph
 
 var lockHeresphereUpdates sync.Mutex
 
-func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthRequest, videoFile models.File) {
-	db, _ := models.GetDB()
+func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestData HereSphereAuthRequest, videoFile models.File) {
+	db, _ := models.GetDB(ctx)
 
 	if requestData.IsFavorite != nil && *requestData.IsFavorite != scene.Favourite && config.Config.Interfaces.Heresphere.AllowFavoriteUpdates {
 		scene.Favourite = *requestData.IsFavorite
-		scene.Save()
+		scene.Save(ctx)
 	}
 	if requestData.Rating != nil && *requestData.Rating != scene.StarRating && config.Config.Interfaces.Heresphere.AllowRatingUpdates {
 		scene.StarRating = *requestData.Rating
-		scene.Save()
+		scene.Save(ctx)
 	}
 
 	if requestData.Tags != nil && (config.Config.Interfaces.Heresphere.AllowTagUpdates || config.Config.Interfaces.Heresphere.AllowCuepointUpdates || config.Config.Interfaces.Heresphere.AllowWatchlistUpdates || config.Config.Web.SceneTrailerlist) {
@@ -840,8 +844,8 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 				newTags = append(newTags, tag.Name[9:])
 			}
 		}
-		ProcessTagChanges(scene, &newTags, db)
-		scene.Save()
+		ProcessTagChanges(ctx, scene, &newTags, db)
+		scene.Save(ctx)
 	}
 
 	if requestData.Tags != nil && (config.Config.Interfaces.Heresphere.AllowWatchlistUpdates || config.Config.Web.SceneTrailerlist) {
@@ -863,11 +867,11 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 		}
 		if scene.Watchlist != watchlist && config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
 			scene.Watchlist = watchlist
-			scene.Save()
+			scene.Save(ctx)
 		}
 		if scene.Trailerlist != trailerlist && config.Config.Web.SceneTrailerlist {
 			scene.Trailerlist = trailerlist
-			scene.Save()
+			scene.Save(ctx)
 		}
 	}
 
@@ -878,8 +882,8 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 		db.Preload("Cuepoints", "track is not null").Where("id = ?", scene.ID).First(&existingScene)
 
 		var replacementCuepoints []models.SceneCuepoint
-		endpos := findEndPos(requestData)
-		firstTrack := findTheMainTrack(requestData)
+		endpos := findEndPos(ctx, requestData)
+		firstTrack := findTheMainTrack(ctx, requestData)
 		// build new list of cuepoints
 		newTrack := -1
 		lastTrack := -1
@@ -932,34 +936,34 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 	}
 
 	if requestData.DeleteFiles != nil && config.Config.Interfaces.Heresphere.AllowFileDeletes {
-		log.Infof("Got request by HereSphere to delete files for scene %v", scene.ID)
+		slog.InfoContext(ctx, "Got request by HereSphere to delete files for scene", "scene", scene.ID)
 		for _, sceneFile := range scene.Files {
-			removeFileByFileId(sceneFile.ID)
+			removeFileByFileId(ctx, sceneFile.ID)
 		}
 	}
 
 	if requestData.Hsp != nil && config.Config.Interfaces.Heresphere.AllowHspData {
 		if len(scene.Files) == 0 {
-			log.Errorf("Cannot save hsp data for scene %v: scene has no files", scene.ID)
+			slog.ErrorContext(ctx, "Cannot save hsp data for scene: scene has no files", "scene", scene.ID)
 			return
 		}
 		hspContent, err := base64.StdEncoding.DecodeString(*requestData.Hsp)
 		if err != nil {
-			log.Errorf("Error decoding heresphere hsp data %v", err)
+			slog.ErrorContext(ctx, "Error decoding heresphere hsp data", "error", err)
 		}
 
 		fName := filepath.Join(scene.Files[0].Path, strings.TrimSuffix(scene.Files[0].Filename, filepath.Ext(videoFile.Filename))+".hsp")
 		os.WriteFile(fName, hspContent, 0644)
 
-		tasks.ScanLocalHspFile(fName, videoFile.VolumeID, scene.ID)
+		tasks.ScanLocalHspFile(ctx, fName, videoFile.VolumeID, scene.ID)
 	}
 }
 
-func findTheMainTrack(requestData HereSphereAuthRequest) int {
+func findTheMainTrack(ctx context.Context, requestData HereSphereAuthRequest) int {
 	// 99% of the time we want Track 0, but the user may have deleted and added whole track
 
 	// find the max duration
-	endpos := findEndPos(requestData)
+	endpos := findEndPos(ctx, requestData)
 	for _, tag := range *requestData.Tags {
 		if endpos < tag.EndMilliseconds {
 			endpos = tag.EndMilliseconds
@@ -994,7 +998,7 @@ func findTheMainTrack(requestData HereSphereAuthRequest) int {
 	return -1
 }
 
-func findEndPos(requestData HereSphereAuthRequest) float64 {
+func findEndPos(ctx context.Context, requestData HereSphereAuthRequest) float64 {
 	// find the max duration
 	endpos := float64(0)
 	for _, tag := range *requestData.Tags {
@@ -1006,12 +1010,13 @@ func findEndPos(requestData HereSphereAuthRequest) float64 {
 }
 
 func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *restful.Response) {
-	log.Infof("getHeresphereLibrary called, enabled %v", config.Config.Interfaces.DeoVR.Enabled)
+	ctx := req.Request.Context()
+	slog.InfoContext(ctx, "getHeresphereLibrary called", "enabled", config.Config.Interfaces.DeoVR.Enabled)
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var sceneLists []HeresphereListScenes
 
@@ -1025,10 +1030,10 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 			r.IsAccessible = optional.NewBool(true)
 			r.IsAvailable = optional.NewBool(true)
 
-			list := models.QuerySceneIDs(r)
+			list := models.QuerySceneIDs(ctx, r)
 
 			for i := range list {
-				list[i] = fmt.Sprintf("%v://%v/heresphere/%v", getProto(req), req.Request.Host, list[i])
+				list[i] = fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, req), req.Request.Host, list[i])
 			}
 
 			sceneLists = append(sceneLists, HeresphereListScenes{
@@ -1050,7 +1055,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 	if len(unmatched) > 0 {
 		list := make([]string, len(unmatched))
 		for i := range unmatched {
-			url := fmt.Sprintf("%v://%v/heresphere/file/%v", getProto(req), req.Request.Host, unmatched[i].ID)
+			url := fmt.Sprintf("%v://%v/heresphere/file/%v", getProto(ctx, req), req.Request.Host, unmatched[i].ID)
 			list[i] = url
 		}
 
@@ -1074,7 +1079,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 					}
 				}
 				if !downloadTag {
-					url := fmt.Sprintf("%v://%v/heresphere/%v", getProto(req), req.Request.Host, trailerlist[i].ID)
+					url := fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, req), req.Request.Host, trailerlist[i].ID)
 					list = append(list, url)
 				}
 			}
@@ -1093,13 +1098,13 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 	})
 }
 
-func findTrack(indexpos int, cuepointCount int, name string, trackAssignments *[]string, scene models.Scene) (int, bool) {
+func findTrack(ctx context.Context, indexpos int, cuepointCount int, name string, trackAssignments *[]string, scene models.Scene) (int, bool) {
 	// find the track number to use for the actor, actors get their own track
-	if isCast(name, scene) {
+	if isCast(ctx, name, scene) {
 		if config.Config.Interfaces.Heresphere.MultitrackCastCuepoints {
-			return getTrackAssignment(name, trackAssignments), true
+			return getTrackAssignment(ctx, name, trackAssignments), true
 		} else {
-			return getTrackAssignment("cast", trackAssignments), true
+			return getTrackAssignment(ctx, "cast", trackAssignments), true
 		}
 	}
 
@@ -1109,17 +1114,17 @@ func findTrack(indexpos int, cuepointCount int, name string, trackAssignments *[
 	// if a position & action exist, make the action track zero, it is more likely the main cuepoint
 	if cuepointCount > 1 {
 		if indexpos == 0 {
-			return getTrackAssignment(fmt.Sprintf("group%v", indexpos), trackAssignments), false
+			return getTrackAssignment(ctx, fmt.Sprintf("group%v", indexpos), trackAssignments), false
 		}
 		if indexpos == 1 {
 			return 0, false
 		}
-		getTrackAssignment(fmt.Sprintf("group%v", indexpos), trackAssignments)
+		getTrackAssignment(ctx, fmt.Sprintf("group%v", indexpos), trackAssignments)
 	}
 	return 0, false
 }
 
-func isCast(name string, scene models.Scene) bool {
+func isCast(ctx context.Context, name string, scene models.Scene) bool {
 	// check if the cuepoint is the same as a cast members name
 	for _, cast := range scene.Cast {
 		if strings.EqualFold(cast.Name, name) {
@@ -1129,7 +1134,7 @@ func isCast(name string, scene models.Scene) bool {
 	return false
 }
 
-func getTrackAssignment(name string, trackAssignments *[]string) int {
+func getTrackAssignment(ctx context.Context, name string, trackAssignments *[]string) int {
 	// find tracks allocated track or add a new one
 	for idx, track := range *trackAssignments {
 		if strings.EqualFold(track, name) {

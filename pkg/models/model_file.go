@@ -1,6 +1,8 @@
 package models
 
 import (
+	"context"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -45,12 +47,12 @@ type File struct {
 	RefreshHeatmapCache bool `json:"refresh_heatmap_cache" xbvrbackup:"-"`
 }
 
-func (f *File) GetPath() string {
+func (f *File) GetPath(ctx context.Context) string {
 	return filepath.Join(f.Path, f.Filename)
 }
 
-func (f *File) Save() error {
-	db, _ := GetDB()
+func (f *File) Save(ctx context.Context) error {
+	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -63,22 +65,23 @@ func (f *File) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (f *File) GetIfExistByPK(id uint) error {
-	db, _ := GetDB()
+func (f *File) GetIfExistByPK(ctx context.Context, id uint) error {
+	db, _ := GetDB(ctx)
 
 	return db.Where(&File{ID: id}).First(f).Error
 }
 
-func (f *File) Exists() bool {
+func (f *File) Exists(ctx context.Context) bool {
 	switch f.Volume.Type {
 	case "local":
-		if _, err := os.Stat(f.GetPath()); os.IsNotExist(err) {
+		if _, err := os.Stat(f.GetPath(ctx)); os.IsNotExist(err) {
 			return false
 		}
 		return true
@@ -90,7 +93,7 @@ func (f *File) Exists() bool {
 	}
 }
 
-func (f *File) CalculateFramerate() error {
+func (f *File) CalculateFramerate(ctx context.Context) error {
 	v1, err := strconv.ParseFloat(strings.Split(f.VideoAvgFrameRate, "/")[0], 64)
 	if err != nil {
 		return err

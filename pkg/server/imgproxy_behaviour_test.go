@@ -2,10 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"image"
-	_ "image/gif"  // decode registration for DecodeConfig
-	"image/jpeg" // decode registration for DecodeConfig
-	_ "image/png"  // decode registration for DecodeConfig
+	_ "image/gif" // decode registration for DecodeConfig
+	"image/jpeg"  // decode registration for DecodeConfig
+	_ "image/png" // decode registration for DecodeConfig
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -39,9 +40,9 @@ import (
 func mockImgHandler(t *testing.T) (h http.Handler, cacheDir string) {
 	t.Helper()
 	cacheDir = t.TempDir()
-	caching, noCache := newImageProxyBackends(cacheDir, true)
+	caching, noCache := newImageProxyBackends(context.Background(), cacheDir, true)
 	r := mux.NewRouter()
-	r.PathPrefix("/img/").Handler(newImageProxyHandler(caching, noCache))
+	r.PathPrefix("/img/").Handler(newImageProxyHandler(context.Background(), caching, noCache))
 	r.SkipClean(true)
 	return r, cacheDir
 }
@@ -181,7 +182,6 @@ func TestImageProxyBehaviourLiveNegative(t *testing.T) {
 		})
 	}
 }
-
 
 // The mock router must behave like StartServer's mux: only the /img/ subtree
 // is served; everything else (including bare "/img", which PathPrefix("/img/")

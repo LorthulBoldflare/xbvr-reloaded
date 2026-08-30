@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,7 +79,7 @@ func TestDeoVRFilterMintsSessionCookie(t *testing.T) {
 		if c == nil {
 			t.Fatal("expected session cookie on successful DeoVR auth")
 		}
-		if c.Value != config.PlayerSessionToken() {
+		if c.Value != config.PlayerSessionToken(context.Background()) {
 			t.Fatal("cookie value does not match PlayerSessionToken()")
 		}
 		if c.Path != "/" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
@@ -117,7 +118,7 @@ func TestHeresphereFilterMintsSessionCookie(t *testing.T) {
 		if c == nil {
 			t.Fatal("expected session cookie on successful HereSphere auth")
 		}
-		if c.Value != config.PlayerSessionToken() {
+		if c.Value != config.PlayerSessionToken(context.Background()) {
 			t.Fatal("cookie value does not match PlayerSessionToken()")
 		}
 	})

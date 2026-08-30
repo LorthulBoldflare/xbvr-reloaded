@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -24,7 +25,7 @@ const EncryptedValuePrefix = "xbvrenc:v2:"
 // IsEncryptedBundleValue reports whether an exported KV value is encrypted.
 // Unencrypted bundles contain no such values, which is how encrypted and
 // unencrypted bundles are told apart.
-func IsEncryptedBundleValue(value string) bool {
+func IsEncryptedBundleValue(ctx context.Context, value string) bool {
 	return strings.HasPrefix(value, EncryptedValuePrefix)
 }
 
@@ -32,7 +33,7 @@ func IsEncryptedBundleValue(value string) bool {
 // secrets: the app config (API keys, tokens, password hashes) and scraper
 // HTTP configs (cookies/headers, stored under "<domain>-trailers" and
 // "<domain>-scraper" keys).
-func IsCredentialKVKey(key string) bool {
+func IsCredentialKVKey(ctx context.Context, key string) bool {
 	return key == "config" ||
 		strings.HasSuffix(key, "-trailers") ||
 		strings.HasSuffix(key, "-scraper") ||
@@ -42,7 +43,7 @@ func IsCredentialKVKey(key string) bool {
 
 // deriveBundleKey derives the AES-256 key from the bundle password with
 // HKDF-SHA256, using a random per-value salt.
-func deriveBundleKey(password string, salt []byte) ([]byte, error) {
+func deriveBundleKey(ctx context.Context, password string, salt []byte) ([]byte, error) {
 	key := make([]byte, 32)
 	_, err := io.ReadFull(hkdf.New(sha256.New, []byte(password), salt, []byte("xbvr-bundle")), key)
 	return key, err
@@ -50,7 +51,7 @@ func deriveBundleKey(password string, salt []byte) ([]byte, error) {
 
 // encryptValue seals plaintext with a raw AES-256-GCM key and returns the
 // given prefix plus base64(salt || nonce || ciphertext).
-func encryptValue(key, salt []byte, prefix, plaintext string) (string, error) {
+func encryptValue(ctx context.Context, key, salt []byte, prefix, plaintext string) (string, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -68,7 +69,7 @@ func encryptValue(key, salt []byte, prefix, plaintext string) (string, error) {
 	return prefix + base64.StdEncoding.EncodeToString(payload), nil
 }
 
-func decryptValue(key, payload []byte) (string, error) {
+func decryptValue(ctx context.Context, key, payload []byte) (string, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -91,7 +92,7 @@ func decryptValue(key, payload []byte) (string, error) {
 // EncryptBundleSecret encrypts a value with the user-supplied bundle
 // password (HKDF-SHA256-derived AES-256-GCM) and returns an
 // EncryptedValuePrefix-tagged base64 string.
-func EncryptBundleSecret(password, plaintext string) (string, error) {
+func EncryptBundleSecret(ctx context.Context, password, plaintext string) (string, error) {
 	if password == "" {
 		return "", errors.New("bundle password required to encrypt credentials")
 	}
@@ -100,16 +101,16 @@ func EncryptBundleSecret(password, plaintext string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := deriveBundleKey(password, salt)
+	key, err := deriveBundleKey(ctx, password, salt)
 	if err != nil {
 		return "", err
 	}
-	return encryptValue(key, salt, EncryptedValuePrefix, plaintext)
+	return encryptValue(ctx, key, salt, EncryptedValuePrefix, plaintext)
 }
 
 // DecryptBundleSecret decrypts an exported bundle value with the bundle
 // password. Unencrypted values are rejected — callers restore those as-is.
-func DecryptBundleSecret(password, encoded string) (string, error) {
+func DecryptBundleSecret(ctx context.Context, password, encoded string) (string, error) {
 	if !strings.HasPrefix(encoded, EncryptedValuePrefix) {
 		return "", errors.New("not an encrypted bundle value")
 	}
@@ -123,11 +124,11 @@ func DecryptBundleSecret(password, encoded string) (string, error) {
 	if len(payload) < 16+12 {
 		return "", errors.New("encrypted value too short")
 	}
-	key, err := deriveBundleKey(password, payload[:16])
+	key, err := deriveBundleKey(ctx, password, payload[:16])
 	if err != nil {
 		return "", err
 	}
-	return decryptValue(key, payload[16:])
+	return decryptValue(ctx, key, payload[16:])
 }
 
 // VerifyBundlePassword pre-flights the bundle password against every
@@ -135,15 +136,15 @@ func DecryptBundleSecret(password, encoded string) (string, error) {
 // (unencrypted bundles restore without a password) and an error when the
 // password is missing or fails to decrypt any value — callers must abort
 // the restore instead of silently skipping fields.
-func VerifyBundlePassword(kvs []models.KV, bundlePassword string) error {
+func VerifyBundlePassword(ctx context.Context, kvs []models.KV, bundlePassword string) error {
 	for _, kv := range kvs {
-		if !IsEncryptedBundleValue(kv.Value) {
+		if !IsEncryptedBundleValue(ctx, kv.Value) {
 			continue
 		}
 		if bundlePassword == "" {
 			return errors.New("bundle contains password-encrypted credential settings — provide the bundle password")
 		}
-		if _, err := DecryptBundleSecret(bundlePassword, kv.Value); err != nil {
+		if _, err := DecryptBundleSecret(ctx, bundlePassword, kv.Value); err != nil {
 			return fmt.Errorf("bundle password does not match (cannot decrypt setting %q)", kv.Key)
 		}
 	}

@@ -1,11 +1,13 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/draw"
 	"image/png"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/lucasb-eyer/go-colorful"
-	"github.com/sirupsen/logrus"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -54,26 +55,28 @@ type GradientTable []struct {
 	Pos float64
 }
 
-func GenerateHeatmaps(tlog *logrus.Entry) {
-	if !models.CheckLock("heatmaps") {
-		models.CreateLock("heatmaps")
-		defer models.RemoveLock("heatmaps")
+func GenerateHeatmaps(ctx context.Context) {
+	if !models.CheckLock(ctx, "heatmaps") {
+		models.CreateLock(ctx, "heatmaps")
+		defer models.RemoveLock(ctx, "heatmaps")
 
-		db, _ := models.GetDB()
+		tlog := slog.With("task", "heatmaps")
+		db, _ := models.GetDB(ctx)
 
 		var scriptfiles []models.File
 		db.Model(&models.File{}).Preload("Volume").Where("type = ?", "script").Where("has_heatmap = ?", false).Find(&scriptfiles)
 
 		for i, file := range scriptfiles {
-			if tlog != nil && (i%50) == 0 {
-				tlog.Infof("Generating heatmaps (%v/%v)", i+1, len(scriptfiles))
+			if (i % 50) == 0 {
+				tlog.InfoContext(ctx, "Generating heatmaps", "index", i+1, "total", len(scriptfiles))
 			}
-			if file.Exists() {
-				path := file.GetPath()
+			if file.Exists(ctx) {
+				path := file.GetPath(ctx)
 				if strings.HasSuffix(path, ".funscript") {
-					log.Infof("Rendering %v", file.Filename)
+					tlog.InfoContext(ctx, "Rendering heatmap", "file", file.Filename)
 					destFile := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", file.ID))
 					err := RenderHeatmap(
+						ctx,
 						path,
 						destFile,
 						1000,
@@ -83,9 +86,9 @@ func GenerateHeatmaps(tlog *logrus.Entry) {
 					if err == nil {
 						file.HasHeatmap = true
 						file.RefreshHeatmapCache = true
-						file.Save()
+						file.Save(ctx)
 					} else {
-						log.Warn(err)
+						tlog.WarnContext(ctx, "Error rendering heatmap", "error", err)
 					}
 				}
 			}
@@ -93,7 +96,7 @@ func GenerateHeatmaps(tlog *logrus.Entry) {
 	}
 }
 
-func LoadFunscriptData(path string) (Script, error) {
+func LoadFunscriptData(ctx context.Context, path string) (Script, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Script{}, err
@@ -125,21 +128,21 @@ func LoadFunscriptData(path string) (Script, error) {
 	return funscript, nil
 }
 
-func RenderHeatmap(inputFile string, destFile string, width, height, numSegments int) error {
-	funscript, err := LoadFunscriptData(inputFile)
+func RenderHeatmap(ctx context.Context, inputFile string, destFile string, width, height, numSegments int) error {
+	funscript, err := LoadFunscriptData(ctx, inputFile)
 	if err != nil {
 		return err
 	}
-	if funscript.IsFunscriptToken() {
+	if funscript.IsFunscriptToken(ctx) {
 		return fmt.Errorf("funscript is a token: %s - heatmap can't be rendered", inputFile)
 	}
 
-	funscript.UpdateIntensity()
-	gradient := funscript.getGradientTable(numSegments)
+	funscript.UpdateIntensity(ctx)
+	gradient := funscript.getGradientTable(ctx, numSegments)
 
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for x := 0; x < width; x++ {
-		c := gradient.GetInterpolatedColorFor(float64(x) / float64(width))
+		c := gradient.GetInterpolatedColorFor(ctx, float64(x)/float64(width))
 		draw.Draw(img, image.Rect(x, 0, x+1, height), &image.Uniform{c}, image.Point{}, draw.Src)
 	}
 
@@ -164,7 +167,7 @@ func RenderHeatmap(inputFile string, destFile string, width, height, numSegments
 	return nil
 }
 
-func (gt GradientTable) GetInterpolatedColorFor(t float64) colorful.Color {
+func (gt GradientTable) GetInterpolatedColorFor(ctx context.Context, t float64) colorful.Color {
 	for i := 0; i < len(gt)-1; i++ {
 		c1 := gt[i]
 		c2 := gt[i+1]
@@ -179,7 +182,7 @@ func (gt GradientTable) GetInterpolatedColorFor(t float64) colorful.Color {
 	return gt[len(gt)-1].Col
 }
 
-func (funscript Script) UpdateIntensity() {
+func (funscript Script) UpdateIntensity(ctx context.Context) {
 
 	var t1, t2 int64
 	var p1, p2 int
@@ -200,7 +203,7 @@ func (funscript Script) UpdateIntensity() {
 	}
 }
 
-func getSegmentColor(intensity float64) colorful.Color {
+func getSegmentColor(ctx context.Context, intensity float64) colorful.Color {
 	colorBlue, _ := colorful.Hex("#1e90ff")   // DodgerBlue
 	colorGreen, _ := colorful.Hex("#228b22")  // ForestGreen
 	colorYellow, _ := colorful.Hex("#ffd700") // Gold
@@ -235,14 +238,14 @@ func getSegmentColor(intensity float64) colorful.Color {
 	return c
 }
 
-func (funscript Script) getGradientTable(numSegments int) GradientTable {
+func (funscript Script) getGradientTable(ctx context.Context, numSegments int) GradientTable {
 	segments := make([]struct {
 		count     int
 		intensity int
 	}, numSegments)
 	gradient := make(GradientTable, numSegments)
 
-	maxts := funscript.getDuration() * 1000.0
+	maxts := funscript.getDuration(ctx) * 1000.0
 
 	for _, a := range funscript.Actions {
 		segment := int(float64(a.At) / float64(maxts+1) * float64(numSegments))
@@ -253,16 +256,16 @@ func (funscript Script) getGradientTable(numSegments int) GradientTable {
 	for i := 0; i < numSegments; i++ {
 		gradient[i].Pos = float64(i) / float64(numSegments-1)
 		if segments[i].count > 0 {
-			gradient[i].Col = getSegmentColor(float64(segments[i].intensity) / float64(segments[i].count))
+			gradient[i].Col = getSegmentColor(ctx, float64(segments[i].intensity)/float64(segments[i].count))
 		} else {
-			gradient[i].Col = getSegmentColor(0.0)
+			gradient[i].Col = getSegmentColor(ctx, 0.0)
 		}
 	}
 
 	return gradient
 }
 
-func (funscript *Script) IsFunscriptToken() bool {
+func (funscript *Script) IsFunscriptToken(ctx context.Context) bool {
 	if len(funscript.Actions) > 100 {
 		return false
 	}
@@ -285,7 +288,7 @@ func (funscript *Script) IsFunscriptToken() bool {
 	return true
 }
 
-func (funscript Script) getDuration() float64 {
+func (funscript Script) getDuration(ctx context.Context) float64 {
 	maxts := funscript.Actions[len(funscript.Actions)-1].At
 	duration := float64(maxts) / 1000.0
 
@@ -303,18 +306,18 @@ func (funscript Script) getDuration() float64 {
 	return duration
 }
 
-func getFunscriptDuration(path string) (float64, error) {
+func getFunscriptDuration(ctx context.Context, path string) (float64, error) {
 	if !strings.HasSuffix(path, ".funscript") {
 		return 0.0, fmt.Errorf("not a funscript: %s", path)
 	}
 
-	funscript, err := LoadFunscriptData(path)
+	funscript, err := LoadFunscriptData(ctx, path)
 	if err != nil {
 		return 0.0, err
 	}
-	if funscript.IsFunscriptToken() {
+	if funscript.IsFunscriptToken(ctx) {
 		return 0.0, fmt.Errorf("funscript is a token: %s", path)
 	}
 
-	return funscript.getDuration(), nil
+	return funscript.getDuration(ctx), nil
 }

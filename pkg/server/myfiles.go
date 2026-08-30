@@ -10,5 +10,5 @@ type MyFilesHandler struct {
 }
 
 func (h MyFilesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveFileFromDir(w, r, common.MyFilesDir, false)
+	serveFileFromDir(r.Context(), w, r, common.MyFilesDir, false)
 }

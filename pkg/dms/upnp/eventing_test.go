@@ -1,6 +1,7 @@
 package upnp
 
 import (
+	"context"
 	"encoding/xml"
 	"testing"
 )
@@ -35,7 +36,7 @@ func TestMarshalPropertySet(t *testing.T) {
 }
 
 func TestParseCallbackURLs(t *testing.T) {
-	urls := ParseCallbackURLs("<http://hello><http://path>     <http://world>")
+	urls := ParseCallbackURLs(context.Background(), "<http://hello><http://path>     <http://world>")
 	if len(urls) != 3 {
 		t.Fatal(len(urls))
 	}

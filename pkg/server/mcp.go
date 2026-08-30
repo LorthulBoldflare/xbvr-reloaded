@@ -23,10 +23,10 @@ import (
 // under Options -> Interface -> Advanced. The /mcp route is only registered
 // when UI auth is enabled (see server.go), so this check is unconditional;
 // unlike apiAuthFilter it is also not exempted by XBVR_NO_API_AUTH.
-func mcpAuthMiddleware(next http.Handler) http.Handler {
+func mcpAuthMiddleware(ctx context.Context, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		expected := common.MCPToken()
+		expected := common.MCPToken(ctx)
 		if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 			http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
 			return
@@ -48,14 +48,14 @@ type mcpMatchFileArgs struct {
 	SceneID  string `json:"scene_id" jsonschema:"scene id as determined by the scraper (as returned by the scrape_scene tool)"`
 }
 
-func mcpTextResult(text string) *mcp.CallToolResult {
+func mcpTextResult(ctx context.Context, text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
 	}
 }
 
 // newMCPServer builds the MCP server exposing xbvr maintenance tools.
-func newMCPServer(version string) *mcp.Server {
+func newMCPServer(ctx context.Context, version string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "xbvr",
 		Version: version,
@@ -95,32 +95,32 @@ func newMCPServer(version string) *mcp.Server {
 }
 
 func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
-	if models.CheckLock("rescan") {
-		return mcpTextResult("A storage rescan is already running"), nil, nil
+	if models.CheckLock(ctx, "rescan") {
+		return mcpTextResult(ctx, "A storage rescan is already running"), nil, nil
 	}
 
-	go tasks.RescanVolumes(-1)
-	return mcpTextResult("Rescan of all storage folders started"), nil, nil
+	go tasks.RescanVolumes(ctx, -1)
+	return mcpTextResult(ctx, "Rescan of all storage folders started"), nil, nil
 }
 
 func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
-	if models.CheckLock("previews") {
-		status, _ := json.Marshal(tasks.GetPreviewQueueStatus())
-		return mcpTextResult("Preview generation is already running: " + string(status)), nil, nil
+	if models.CheckLock(ctx, "previews") {
+		status, _ := json.Marshal(tasks.GetPreviewQueueStatus(ctx))
+		return mcpTextResult(ctx, "Preview generation is already running: "+string(status)), nil, nil
 	}
 
-	go tasks.GeneratePreviews(nil)
-	return mcpTextResult("Preview generation started"), nil, nil
+	go tasks.GeneratePreviews(ctx, nil)
+	return mcpTextResult(ctx, "Preview generation started"), nil, nil
 }
 
 // mcpSiteForURL replicates the scraper (site) selection the web UI performs in
 // OptionsSceneCreate.vue: match the URL against registered scraper domains,
 // then apply the single-scene overrides for the vendor aggregators.
-func mcpSiteForURL(url string) string {
+func mcpSiteForURL(ctx context.Context, url string) string {
 	lowerURL := strings.ToLower(url)
 
 	site := ""
-	for _, scraper := range models.GetScrapers() {
+	for _, scraper := range models.GetScrapers(ctx) {
 		if scraper.Domain != "" && strings.Contains(lowerURL, strings.ToLower(scraper.Domain)) {
 			site = scraper.ID
 		}
@@ -151,7 +151,7 @@ func mcpSiteForURL(url string) string {
 // when the user confirms ("Save Scene Details"): fall back to the first
 // gallery image as cover, normalize the gallery (cover first, deduped), and
 // rebuild the images metadata preserving existing type/orientation.
-func mcpBuildEditRequest(scene models.Scene) api.RequestEditSceneDetails {
+func mcpBuildEditRequest(ctx context.Context, scene models.Scene) api.RequestEditSceneDetails {
 	type imageMeta struct {
 		URL         string `json:"url"`
 		Type        string `json:"type"`
@@ -244,17 +244,17 @@ func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrap
 	if args.URL == "" {
 		return nil, nil, fmt.Errorf("url is required")
 	}
-	if err := common.ValidateOutboundURL(args.URL); err != nil {
+	if err := common.ValidateOutboundURL(ctx, args.URL); err != nil {
 		return nil, nil, fmt.Errorf("scene URL is not allowed: %v", err)
 	}
 
 	// Already present? Return the existing scene-id without re-scraping.
 	var existing models.Scene
-	if err := existing.GetIfExistByURL(args.URL); err == nil && existing.ID != 0 {
-		return mcpTextResult(existing.SceneID), nil, nil
+	if err := existing.GetIfExistByURL(ctx, args.URL); err == nil && existing.ID != 0 {
+		return mcpTextResult(ctx, existing.SceneID), nil, nil
 	}
 
-	site := mcpSiteForURL(args.URL)
+	site := mcpSiteForURL(ctx, args.URL)
 	if site == "" {
 		return nil, nil, fmt.Errorf("no scrapers exist for this domain")
 	}
@@ -277,22 +277,22 @@ func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrap
 		additionalInfo = string(info)
 	}
 
-	if models.CheckLock("scrape") {
+	if models.CheckLock(ctx, "scrape") {
 		return nil, nil, fmt.Errorf("a scrape is already running")
 	}
 
-	scene := tasks.ScrapeSingleScene(site, args.URL, additionalInfo)
+	scene := tasks.ScrapeSingleScene(ctx, site, args.URL, additionalInfo)
 	if scene.ID == 0 {
 		return nil, nil, fmt.Errorf("the scene could not be scraped: the %q scraper produced no scene for %s (the URL may not be a scene page, the site may require a login, or the scrape may have failed upstream - check the xbvr log for details)", site, args.URL)
 	}
 
 	// Confirm the scraped scene the same way the EditScene modal's
 	// "Save Scene Details" button would.
-	if _, err := api.ApplySceneEdit(scene.ID, mcpBuildEditRequest(scene)); err != nil {
+	if _, err := api.ApplySceneEdit(ctx, scene.ID, mcpBuildEditRequest(ctx, scene)); err != nil {
 		return nil, nil, fmt.Errorf("scene was scraped but saving it failed: %v", err)
 	}
 
-	return mcpTextResult(scene.SceneID), nil, nil
+	return mcpTextResult(ctx, scene.SceneID), nil, nil
 }
 
 func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFileArgs) (*mcp.CallToolResult, any, error) {
@@ -304,7 +304,7 @@ func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFi
 	}
 
 	// The scene id must resolve to exactly one scene.
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	var scenes []models.Scene
 	commonDb.Where("scene_id = ?", args.SceneID).Find(&scenes)
 	if len(scenes) == 0 {
@@ -320,7 +320,7 @@ func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFi
 	scene := scenes[0]
 
 	// The filename must resolve to exactly one known file.
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 	var files []models.File
 	db.Preload("Volume").Where("filename = ?", args.Filename).Find(&files)
 	if len(files) == 0 {
@@ -329,7 +329,7 @@ func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFi
 	if len(files) > 1 {
 		paths := make([]string, 0, len(files))
 		for _, f := range files {
-			paths = append(paths, f.GetPath())
+			paths = append(paths, f.GetPath(ctx))
 		}
 		return nil, nil, fmt.Errorf("filename %q matches %d files (%s) - refusing to guess", args.Filename, len(files), strings.Join(paths, ", "))
 	}
@@ -337,27 +337,27 @@ func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFi
 
 	// The file must actually exist on disk.
 	if f.Volume.Type == "local" {
-		if _, err := os.Stat(f.GetPath()); err != nil {
-			return nil, nil, fmt.Errorf("file record for %q exists but the file is missing on disk (%s) - run rescan_storage", args.Filename, f.GetPath())
+		if _, err := os.Stat(f.GetPath(ctx)); err != nil {
+			return nil, nil, fmt.Errorf("file record for %q exists but the file is missing on disk (%s) - run rescan_storage", args.Filename, f.GetPath(ctx))
 		}
 	}
 
 	// Refuse to silently re-assign a file that is already matched.
 	if f.SceneID != 0 {
 		if f.SceneID == scene.ID {
-			return mcpTextResult(fmt.Sprintf("File %s is already matched to scene %s (%q)", f.GetPath(), scene.SceneID, scene.Title)), nil, nil
+			return mcpTextResult(ctx, fmt.Sprintf("File %s is already matched to scene %s (%q)", f.GetPath(ctx), scene.SceneID, scene.Title)), nil, nil
 		}
 		var other models.Scene
 		otherDesc := fmt.Sprintf("db id %d", f.SceneID)
-		if err := other.GetIfExistByPK(f.SceneID); err == nil {
+		if err := other.GetIfExistByPK(ctx, f.SceneID); err == nil {
 			otherDesc = fmt.Sprintf("%s (%q)", other.SceneID, other.Title)
 		}
 		return nil, nil, fmt.Errorf("file %q is already matched to scene %s - unmatch it in the web UI first", args.Filename, otherDesc)
 	}
 
-	if err := api.MatchFileToScene(scene.SceneID, f.ID); err != nil {
+	if err := api.MatchFileToScene(ctx, scene.SceneID, f.ID); err != nil {
 		return nil, nil, fmt.Errorf("matching failed: %v", err)
 	}
 
-	return mcpTextResult(fmt.Sprintf("Matched %s to scene %s (%q)", f.GetPath(), scene.SceneID, scene.Title)), nil, nil
+	return mcpTextResult(ctx, fmt.Sprintf("Matched %s to scene %s (%q)", f.GetPath(ctx), scene.SceneID, scene.Title)), nil, nil
 }

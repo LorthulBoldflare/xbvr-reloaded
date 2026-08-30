@@ -1,7 +1,9 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -57,55 +59,55 @@ var State ObjectState
 
 const migrationStateTopic = "state.change.migration"
 
-var dispatchMigrationWS = func(topic string, message map[string]interface{}) {
+var dispatchMigrationWS = func(ctx context.Context, topic string, message map[string]interface{}) {
 	go func() {
-		if err := common.PublishWS(topic, message); err != nil {
-			common.Log.Debugf("Could not publish migration state: %v", err)
+		if err := common.PublishWS(ctx, topic, message); err != nil {
+			slog.DebugContext(ctx, "Could not publish migration state", "error", err)
 		}
 	}()
 }
 
-func LoadState() {
-	db, _ := models.GetDB()
+func LoadState(ctx context.Context) {
+	db, _ := models.GetDB(ctx)
 
 	var obj models.KV
 	err := db.Where(&models.KV{Key: "state"}).First(&obj).Error
 	if err == nil {
 		if err := json.Unmarshal([]byte(obj.Value), &State); err != nil {
-			common.Log.Error("Failed to load state from database")
+			slog.ErrorContext(ctx, "Failed to load state from database", "error", err)
 		}
 	}
 }
 
-func SaveState() {
+func SaveState(ctx context.Context) {
 	data, err := json.Marshal(State)
 	if err == nil {
 		obj := models.KV{Key: "state", Value: string(data)}
-		obj.Save()
-		common.Log.Info("Saved state")
+		obj.Save(ctx)
+		slog.InfoContext(ctx, "Saved state")
 	}
 }
 
-func UpdateMigrationStatus(current string, progress int, total int, message string) {
+func UpdateMigrationStatus(ctx context.Context, current string, progress int, total int, message string) {
 	State.Migration.Current = current
 	State.Migration.Progress = progress
 	State.Migration.Total = total
 	State.Migration.Message = message
 	State.Migration.IsRunning = true
-	publishMigrationState()
+	publishMigrationState(ctx)
 }
 
-func CompleteMigration() {
+func CompleteMigration(ctx context.Context) {
 	State.Migration.IsRunning = false
 	State.Migration.Current = ""
 	State.Migration.Progress = 0
 	State.Migration.Total = 0
 	State.Migration.Message = ""
-	publishMigrationState()
+	publishMigrationState(ctx)
 }
 
-func publishMigrationState() {
-	dispatchMigrationWS(migrationStateTopic, map[string]interface{}{
+func publishMigrationState(ctx context.Context) {
+	dispatchMigrationWS(ctx, migrationStateTopic, map[string]interface{}{
 		"is_running": State.Migration.IsRunning,
 		"current":    State.Migration.Current,
 		"total":      State.Migration.Total,

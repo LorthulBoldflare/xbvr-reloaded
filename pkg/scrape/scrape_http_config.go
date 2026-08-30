@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -34,8 +35,8 @@ type ScrapeHttpKeyAndConfig struct {
 	Config ScrapeHttpConfig `json:"config"`
 }
 
-func SetupHtmlRequest(kvKey string, req *http.Request) *http.Request {
-	conf := GetScrapeHttpConfig(kvKey)
+func SetupHtmlRequest(ctx context.Context, kvKey string, req *http.Request) *http.Request {
+	conf := GetScrapeHttpConfig(ctx, kvKey)
 	for _, header := range conf.Headers {
 		req.Header.Add(header.Key, header.Value)
 	}
@@ -48,8 +49,8 @@ func SetupHtmlRequest(kvKey string, req *http.Request) *http.Request {
 	}
 	return req
 }
-func SetupRestyRequest(kvKey string, req *resty.Request) *resty.Request {
-	conf := GetScrapeHttpConfig(kvKey)
+func SetupRestyRequest(ctx context.Context, kvKey string, req *resty.Request) *resty.Request {
+	conf := GetScrapeHttpConfig(ctx, kvKey)
 	for _, header := range conf.Headers {
 		req.SetHeader(header.Key, header.Value)
 	}
@@ -62,8 +63,8 @@ func SetupRestyRequest(kvKey string, req *resty.Request) *resty.Request {
 	}
 	return req
 }
-func SetupCollector(kvKey string, collector *colly.Collector) *colly.Collector {
-	conf := GetScrapeHttpConfig(kvKey)
+func SetupCollector(ctx context.Context, kvKey string, collector *colly.Collector) *colly.Collector {
+	conf := GetScrapeHttpConfig(ctx, kvKey)
 	// setup header for the OnRequest Function
 	if len(conf.Headers) > 0 || conf.Body != "" {
 		collector.OnRequest(func(r *colly.Request) {
@@ -86,8 +87,8 @@ func SetupCollector(kvKey string, collector *colly.Collector) *colly.Collector {
 	return collector
 
 }
-func GetScrapeHttpConfig(kvKey string) ScrapeHttpConfig {
-	db, _ := models.GetCommonDB()
+func GetScrapeHttpConfig(ctx context.Context, kvKey string) ScrapeHttpConfig {
+	db, _ := models.GetCommonDB(ctx)
 
 	c := ScrapeHttpConfig{}
 	var kv models.KV
@@ -97,16 +98,16 @@ func GetScrapeHttpConfig(kvKey string) ScrapeHttpConfig {
 	return c
 }
 
-func SaveScrapeHttpConfig(kvKey string, config ScrapeHttpConfig) {
+func SaveScrapeHttpConfig(ctx context.Context, kvKey string, config ScrapeHttpConfig) {
 	var kv models.KV
 	kv.Key = kvKey
 	jsonStr, _ := json.MarshalIndent(config, "", "  ")
 	kv.Value = string(jsonStr)
-	kv.Save()
+	kv.Save(ctx)
 }
 
-func GetAllScrapeHttpConfigs() []ScrapeHttpKeyAndConfig {
-	db, _ := models.GetCommonDB()
+func GetAllScrapeHttpConfigs(ctx context.Context) []ScrapeHttpKeyAndConfig {
+	db, _ := models.GetCommonDB(ctx)
 
 	configList := []ScrapeHttpKeyAndConfig{}
 	var kvs []models.KV

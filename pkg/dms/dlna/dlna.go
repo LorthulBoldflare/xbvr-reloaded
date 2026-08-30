@@ -1,6 +1,7 @@
 package dlna
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ type ContentFeatures struct {
 	Transcoded bool
 }
 
-func BinaryInt(b bool) uint {
+func BinaryInt(ctx context.Context, b bool) uint {
 	if b {
 		return 1
 	} else {
@@ -30,7 +31,7 @@ func BinaryInt(b bool) uint {
 
 // flags are in hex. trailing 24 zeroes, 26 are after the space
 // "DLNA.ORG_OP=" time-seek-range-supp bytes-range-header-supp
-func (cf ContentFeatures) String() (ret string) {
+func (cf ContentFeatures) String(ctx context.Context) (ret string) {
 	// DLNA.ORG_PN=[a-zA-Z0-9_]*
 	params := make([]string, 0, 2)
 	if cf.ProfileName != "" {
@@ -38,13 +39,13 @@ func (cf ContentFeatures) String() (ret string) {
 	}
 	params = append(params, fmt.Sprintf(
 		"DLNA.ORG_OP=%b%b;DLNA.ORG_CI=%b",
-		BinaryInt(cf.SupportTimeSeek),
-		BinaryInt(cf.SupportRange),
-		BinaryInt(cf.Transcoded)))
+		BinaryInt(ctx, cf.SupportTimeSeek),
+		BinaryInt(ctx, cf.SupportRange),
+		BinaryInt(ctx, cf.Transcoded)))
 	return strings.Join(params, ";")
 }
 
-func ParseNPTTime(s string) (time.Duration, error) {
+func ParseNPTTime(ctx context.Context, s string) (time.Duration, error) {
 	var h, m, sec, ms time.Duration
 	n, err := fmt.Sscanf(s, "%d:%2d:%2d.%3d", &h, &m, &sec, &ms)
 	if err != nil {
@@ -60,7 +61,7 @@ func ParseNPTTime(s string) (time.Duration, error) {
 	return ret, nil
 }
 
-func FormatNPTTime(npt time.Duration) string {
+func FormatNPTTime(ctx context.Context, npt time.Duration) string {
 	npt /= time.Millisecond
 	ms := npt % 1000
 	npt /= 1000
@@ -76,16 +77,16 @@ type NPTRange struct {
 	Start, End time.Duration
 }
 
-func ParseNPTRange(s string) (ret NPTRange, err error) {
+func ParseNPTRange(ctx context.Context, s string) (ret NPTRange, err error) {
 	ss := strings.SplitN(s, "-", 2)
 	if ss[0] != "" {
-		ret.Start, err = ParseNPTTime(ss[0])
+		ret.Start, err = ParseNPTTime(ctx, ss[0])
 		if err != nil {
 			return
 		}
 	}
 	if ss[1] != "" {
-		ret.End, err = ParseNPTTime(ss[1])
+		ret.End, err = ParseNPTTime(ctx, ss[1])
 		if err != nil {
 			return
 		}

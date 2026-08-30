@@ -1,7 +1,9 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -196,7 +198,7 @@ type ObjectConfig struct {
 		MatchOhash bool     `default:"false" json:"match_ohash"`
 		VideoExt   []string `json:"video_ext"`
 	} `json:"storage"`
-	Webhooks WebhooksConfig `json:"webhooks"`
+	Webhooks        WebhooksConfig `json:"webhooks"`
 	ScraperSettings struct {
 		TMWVRNet struct {
 			TmwMembersDomain string `default:"members.tmwvrnet.com" json:"tmwMembersDomain"`
@@ -214,18 +216,18 @@ var (
 	DefaultVideoExtensions   = []string{".mp4", ".avi", ".wmv", ".mpeg4", ".mov", ".mkv"}
 )
 
-func LoadConfig() {
-	db, _ := models.GetDB()
+func LoadConfig(ctx context.Context) {
+	db, _ := models.GetDB(ctx)
 
 	var obj models.KV
 	err := db.Where(&models.KV{Key: "config"}).First(&obj).Error
 	if err == nil {
 		if err := json.Unmarshal([]byte(obj.Value), &Config); err != nil {
-			common.Log.Error("Failed to load config from database")
+			slog.ErrorContext(ctx, "Failed to load config from database", "error", err)
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort
-			SaveConfig()
+			SaveConfig(ctx)
 		}
 	}
 
@@ -238,10 +240,10 @@ func LoadConfig() {
 	// first real options save, or on the next boot once the row exists.
 	// Removing the env var later keeps the last persisted value.
 	if common.EnvConfig.PublicURL != "" {
-		if normalized := NormalizePublicURL(common.EnvConfig.PublicURL); normalized != Config.Server.PublicURL {
+		if normalized := NormalizePublicURL(ctx, common.EnvConfig.PublicURL); normalized != Config.Server.PublicURL {
 			Config.Server.PublicURL = normalized
 			if err == nil {
-				SaveConfig()
+				SaveConfig(ctx)
 			}
 		}
 	}
@@ -251,7 +253,7 @@ func LoadConfig() {
 // configured public base URL and requires an absolute http(s) URL. Anything
 // else — including a bare scheme like "https://" — normalizes to ""
 // (feature off) rather than half-enabling it with a broken base URL.
-func NormalizePublicURL(s string) string {
+func NormalizePublicURL(ctx context.Context, s string) string {
 	s = strings.TrimRight(strings.TrimSpace(s), "/")
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -260,12 +262,12 @@ func NormalizePublicURL(s string) string {
 	return s
 }
 
-func SaveConfig() {
+func SaveConfig(ctx context.Context) {
 	data, err := json.Marshal(Config)
 	if err == nil {
 		obj := models.KV{Key: "config", Value: string(data)}
-		obj.Save()
-		common.Log.Info("Saved config")
+		obj.Save(ctx)
+		slog.InfoContext(ctx, "Saved config")
 	}
 }
 
@@ -276,7 +278,7 @@ const RedactedSecret = "***"
 // RedactSecrets masks credential fields on a config copy before it is sent
 // to API clients, so the state endpoint does not expose API tokens or
 // password hashes.
-func RedactSecrets(c *ObjectConfig) {
+func RedactSecrets(ctx context.Context, c *ObjectConfig) {
 	if c.Advanced.StashApiKey != "" {
 		c.Advanced.StashApiKey = RedactedSecret
 	}

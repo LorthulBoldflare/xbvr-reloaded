@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -19,127 +21,127 @@ var actorScrapeTask cron.EntryID
 var stashdbScrapeTask cron.EntryID
 var linkScenesTask cron.EntryID
 
-func SetupCron() {
+func SetupCron(ctx context.Context) {
 	cronInstance = cron.New()
-	if _, err := cronInstance.AddFunc("@every 2s", session.CheckForDeadSession); err != nil {
-		log.Printf("Failed to setup dead-session check task: %v", err)
+	if _, err := cronInstance.AddFunc("@every 2s", func() { session.CheckForDeadSession(ctx) }); err != nil {
+		slog.WarnContext(ctx, "Failed to setup dead-session check task", "error", err)
 	}
-	if _, err := cronInstance.AddFunc("@every 6h", tasks.CalculateCacheSizes); err != nil {
-		log.Printf("Failed to setup cache-size task: %v", err)
+	if _, err := cronInstance.AddFunc("@every 6h", func() { tasks.CalculateCacheSizes(ctx) }); err != nil {
+		slog.WarnContext(ctx, "Failed to setup cache-size task", "error", err)
 	}
 	addCron := func(name string, schedule config.CronSchedule, fn func()) cron.EntryID {
-		spec := formatCronSchedule(schedule)
-		log.Println(fmt.Sprintf("Setup %s Task %v", name, spec))
+		spec := formatCronSchedule(ctx, schedule)
+		slog.InfoContext(ctx, "Setup task", "task", name, "spec", spec)
 		id, err := cronInstance.AddFunc(spec, fn)
 		if err != nil {
 			// previously discarded: an invalid schedule (e.g. "@every 0h")
 			// silently disabled the task
-			log.Printf("Failed to setup %s task with schedule %q: %v", name, spec, err)
+			slog.WarnContext(ctx, "Failed to setup task with schedule", "task", name, "spec", spec, "error", err)
 		}
 		return id
 	}
 	if config.Config.Cron.RescrapeSchedule.Enabled {
-		rescrapTask = addCron("Rescrape", config.CronSchedule(config.Config.Cron.RescrapeSchedule), scrapeCron)
+		rescrapTask = addCron("Rescrape", config.CronSchedule(config.Config.Cron.RescrapeSchedule), func() { scrapeCron(ctx) })
 	}
 	if config.Config.Cron.RescanSchedule.Enabled {
-		rescanTask = addCron("Rescan", config.CronSchedule(config.Config.Cron.RescanSchedule), rescanCron)
+		rescanTask = addCron("Rescan", config.CronSchedule(config.Config.Cron.RescanSchedule), func() { rescanCron(ctx) })
 	}
 	if config.Config.Cron.PreviewSchedule.Enabled {
-		previewTask = addCron("Preview Generation", config.CronSchedule(config.Config.Cron.PreviewSchedule), generatePreviewCron)
+		previewTask = addCron("Preview Generation", config.CronSchedule(config.Config.Cron.PreviewSchedule), func() { generatePreviewCron(ctx) })
 	}
 	if config.Config.Cron.ActorRescrapeSchedule.Enabled {
-		actorScrapeTask = addCron("Actor Rescrape", config.CronSchedule(config.Config.Cron.ActorRescrapeSchedule), actorRescrapeCron)
+		actorScrapeTask = addCron("Actor Rescrape", config.CronSchedule(config.Config.Cron.ActorRescrapeSchedule), func() { actorRescrapeCron(ctx) })
 	}
 	if config.Config.Cron.StashdbRescrapeSchedule.Enabled {
-		stashdbScrapeTask = addCron("Stashdb Rescrape", config.CronSchedule(config.Config.Cron.StashdbRescrapeSchedule), stashdbRescrapeCron)
+		stashdbScrapeTask = addCron("Stashdb Rescrape", config.CronSchedule(config.Config.Cron.StashdbRescrapeSchedule), func() { stashdbRescrapeCron(ctx) })
 	}
 	if config.Config.Cron.LinkScenesSchedule.Enabled {
-		linkScenesTask = addCron("Link Scenes", config.CronSchedule(config.Config.Cron.LinkScenesSchedule), linkScenesCron)
+		linkScenesTask = addCron("Link Scenes", config.CronSchedule(config.Config.Cron.LinkScenesSchedule), func() { linkScenesCron(ctx) })
 	}
 	cronInstance.Start()
 
-	go tasks.CalculateCacheSizes()
+	go tasks.CalculateCacheSizes(ctx)
 
 	if config.Config.Cron.RescrapeSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.RescrapeSchedule.RunAtStartDelay)*time.Minute, scrapeCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.RescrapeSchedule.RunAtStartDelay)*time.Minute, func() { scrapeCron(ctx) })
 	}
 	if config.Config.Cron.RescanSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.RescanSchedule.RunAtStartDelay)*time.Minute, rescanCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.RescanSchedule.RunAtStartDelay)*time.Minute, func() { rescanCron(ctx) })
 	}
 	if config.Config.Cron.PreviewSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.PreviewSchedule.RunAtStartDelay)*time.Minute, generatePreviewCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.PreviewSchedule.RunAtStartDelay)*time.Minute, func() { generatePreviewCron(ctx) })
 	}
 	if config.Config.Cron.ActorRescrapeSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.ActorRescrapeSchedule.RunAtStartDelay)*time.Minute, actorRescrapeCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.ActorRescrapeSchedule.RunAtStartDelay)*time.Minute, func() { actorRescrapeCron(ctx) })
 	}
 	if config.Config.Cron.StashdbRescrapeSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.StashdbRescrapeSchedule.RunAtStartDelay)*time.Minute, stashdbRescrapeCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.StashdbRescrapeSchedule.RunAtStartDelay)*time.Minute, func() { stashdbRescrapeCron(ctx) })
 	}
 	if config.Config.Cron.LinkScenesSchedule.RunAtStartDelay > 0 {
-		time.AfterFunc(time.Duration(config.Config.Cron.LinkScenesSchedule.RunAtStartDelay)*time.Minute, linkScenesCron)
+		time.AfterFunc(time.Duration(config.Config.Cron.LinkScenesSchedule.RunAtStartDelay)*time.Minute, func() { linkScenesCron(ctx) })
 	}
 
-	log.Println(fmt.Sprintf("Next Rescrape Task at %v", cronInstance.Entry(rescrapTask).Next))
-	log.Println(fmt.Sprintf("Next Rescan Task at %v", cronInstance.Entry(rescanTask).Next))
-	log.Println(fmt.Sprintf("Next Preview Generation Task at %v", cronInstance.Entry(previewTask).Next))
-	log.Println(fmt.Sprintf("Next Actor Rescripe Task at %v", cronInstance.Entry(actorScrapeTask).Next))
-	log.Println(fmt.Sprintf("Next Stashdb Rescrape Task at %v", cronInstance.Entry(stashdbScrapeTask).Next))
-	log.Println(fmt.Sprintf("Next Link Scenes Task at %v", cronInstance.Entry(linkScenesTask).Next))
+	slog.InfoContext(ctx, "Next Rescrape Task at "+fmt.Sprint(cronInstance.Entry(rescrapTask).Next))
+	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
+	slog.InfoContext(ctx, "Next Preview Generation Task at "+fmt.Sprint(cronInstance.Entry(previewTask).Next))
+	slog.InfoContext(ctx, "Next Actor Rescripe Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
+	slog.InfoContext(ctx, "Next Stashdb Rescrape Task at "+fmt.Sprint(cronInstance.Entry(stashdbScrapeTask).Next))
+	slog.InfoContext(ctx, "Next Link Scenes Task at "+fmt.Sprint(cronInstance.Entry(linkScenesTask).Next))
 }
 
-func scrapeCron() {
-	if !session.HasActiveSession() {
-		tasks.Scrape("_enabled", "", "")
+func scrapeCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) {
+		tasks.Scrape(ctx, "_enabled", "", "")
 	}
-	log.Println(fmt.Sprintf("Next Rescrape Task at %v", cronInstance.Entry(rescrapTask).Next))
+	slog.InfoContext(ctx, "Next Rescrape Task at "+fmt.Sprint(cronInstance.Entry(rescrapTask).Next))
 }
 
-func rescanCron() {
-	if !session.HasActiveSession() {
-		tasks.RescanVolumes(-1)
+func rescanCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) {
+		tasks.RescanVolumes(ctx, -1)
 	}
-	log.Println(fmt.Sprintf("Next Rescan Task at %v", cronInstance.Entry(rescanTask).Next))
+	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
 }
-func actorRescrapeCron() {
-	if !session.HasActiveSession() {
-		tasks.ScrapeActors()
+func actorRescrapeCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) {
+		tasks.ScrapeActors(ctx)
 	}
-	log.Println(fmt.Sprintf("Next Actor Rescrape Task at %v", cronInstance.Entry(actorScrapeTask).Next))
+	slog.InfoContext(ctx, "Next Actor Rescrape Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
 }
-func stashdbRescrapeCron() {
-	if !session.HasActiveSession() {
-		api.StashdbRunAll()
+func stashdbRescrapeCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) {
+		api.StashdbRunAll(ctx)
 	}
-	log.Println(fmt.Sprintf("Next Stashdb Rescrape Task at %v", cronInstance.Entry(stashdbScrapeTask).Next))
+	slog.InfoContext(ctx, "Next Stashdb Rescrape Task at "+fmt.Sprint(cronInstance.Entry(stashdbScrapeTask).Next))
 }
 
-func linkScenesCron() {
-	if !session.HasActiveSession() {
-		tasks.MatchAlternateSources()
+func linkScenesCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) {
+		tasks.MatchAlternateSources(ctx)
 	}
-	log.Println(fmt.Sprintf("Next Link Scenes Task at %v", cronInstance.Entry(rescrapTask).Next))
+	slog.InfoContext(ctx, "Next Link Scenes Task at "+fmt.Sprint(cronInstance.Entry(rescrapTask).Next))
 }
 
 var previewGenerateInProgress = false
 
-func generatePreviewCron() {
-	if !session.HasActiveSession() || !previewGenerateInProgress {
+func generatePreviewCron(ctx context.Context) {
+	if !session.HasActiveSession(ctx) || !previewGenerateInProgress {
 		previewGenerateInProgress = true
 		defer func() {
 			previewGenerateInProgress = false
 		}()
 
 		if !config.Config.Cron.PreviewSchedule.UseRange {
-			tasks.GeneratePreviews(nil)
+			tasks.GeneratePreviews(ctx, nil)
 		} else {
-			endTime := calcEndTime(config.Config.Cron.PreviewSchedule.HourStart, config.Config.Cron.PreviewSchedule.HourEnd, config.Config.Cron.PreviewSchedule.MinuteStart)
-			log.Infof("Preview Generation will stop at %v", endTime)
-			tasks.GeneratePreviews(&endTime)
+			endTime := calcEndTime(ctx, config.Config.Cron.PreviewSchedule.HourStart, config.Config.Cron.PreviewSchedule.HourEnd, config.Config.Cron.PreviewSchedule.MinuteStart)
+			slog.InfoContext(ctx, "Preview Generation will stop at "+fmt.Sprint(endTime))
+			tasks.GeneratePreviews(ctx, &endTime)
 		}
 	}
-	log.Println(fmt.Sprintf("Next Preview Generation Task at %v", cronInstance.Entry(previewTask).Next))
+	slog.InfoContext(ctx, "Next Preview Generation Task at "+fmt.Sprint(cronInstance.Entry(previewTask).Next))
 }
-func formatCronSchedule(schedule config.CronSchedule) string {
+func formatCronSchedule(ctx context.Context, schedule config.CronSchedule) string {
 	// 	this routine will format a crontab range description, https://crontab.guru is a good tool to decode the range description generated
 	// 	if the start hour > end hour then the time range will extend across midnight into the next day
 	//		to achieve this with cron you create a range from the start until midnight and then a second from from midnight to the end time
@@ -168,7 +170,7 @@ func formatCronSchedule(schedule config.CronSchedule) string {
 	}
 	return fmt.Sprintf("%v %v * * *", schedule.MinuteStart, formattedHourSchedule)
 }
-func calcEndTime(startHour int, endHour int, minuteStart int) time.Time {
+func calcEndTime(ctx context.Context, startHour int, endHour int, minuteStart int) time.Time {
 
 	dt := time.Now()
 	if startHour > endHour {

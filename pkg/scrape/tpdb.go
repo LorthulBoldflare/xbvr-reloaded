@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -11,7 +12,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func ScrapeTPDB(knownScenes []string, out *[]models.ScrapedScene, apiToken string, sceneUrl string) error {
+func ScrapeTPDB(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, apiToken string, sceneUrl string) error {
 	sc := models.ScrapedScene{}
 	sc.ScraperID = "tpdb"
 	sc.SceneType = "VR"

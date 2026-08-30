@@ -3,9 +3,10 @@ package ssdp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math/rand"
 	"net"
 	"net/http"
@@ -30,7 +31,7 @@ const (
 )
 
 // parseMX parses and clamps an M-SEARCH MX header value to [1, maxMX].
-func parseMX(header string) (uint, error) {
+func parseMX(ctx context.Context, header string) (uint, error) {
 	i, err := strconv.ParseUint(header, 0, 0)
 	if err != nil {
 		return 0, err
@@ -52,7 +53,8 @@ func init() {
 	var err error
 	NetAddr, err = net.ResolveUDPAddr("udp4", AddrString)
 	if err != nil {
-		log.Panicf("Could not resolve %s: %s", AddrString, err)
+		slog.Error("could not resolve SSDP address", "addr", AddrString, "error", err)
+		panic(err)
 	}
 }
 
@@ -63,7 +65,7 @@ type badStringError struct {
 
 func (e *badStringError) Error() string { return fmt.Sprintf("%s %q", e.what, e.str) }
 
-func ReadRequest(b *bufio.Reader) (req *http.Request, err error) {
+func ReadRequest(ctx context.Context, b *bufio.Reader) (req *http.Request, err error) {
 	tp := textproto.NewReader(b)
 	var s string
 	if s, err = tp.ReadLine(); err != nil {
@@ -111,22 +113,22 @@ type Server struct {
 	closed         chan struct{}
 }
 
-func makeConn(ifi net.Interface) (ret *net.UDPConn, err error) {
+func makeConn(ctx context.Context, ifi net.Interface) (ret *net.UDPConn, err error) {
 	ret, err = net.ListenMulticastUDP("udp", &ifi, NetAddr)
 	if err != nil {
 		return
 	}
 	p := ipv4.NewPacketConn(ret)
 	if err := p.SetMulticastTTL(2); err != nil {
-		log.Println(err)
+		slog.WarnContext(ctx, "error setting multicast TTL", "error", err)
 	}
 	if err := p.SetMulticastLoopback(true); err != nil {
-		log.Println(err)
+		slog.WarnContext(ctx, "error setting multicast loopback", "error", err)
 	}
 	return
 }
 
-func (me *Server) serve() {
+func (me *Server) serve(ctx context.Context) {
 	for {
 		b := make([]byte, me.Interface.MTU)
 		n, addr, err := me.conn.ReadFromUDP(b)
@@ -136,27 +138,27 @@ func (me *Server) serve() {
 		default:
 		}
 		if err != nil {
-			log.Printf("error reading from UDP socket: %s", err)
+			slog.ErrorContext(ctx, "error reading from UDP socket", "error", err)
 			break
 		}
-		go me.handle(b[:n], addr)
+		go me.handle(ctx, b[:n], addr)
 	}
 }
 
-func (me *Server) Init() (err error) {
+func (me *Server) Init(ctx context.Context) (err error) {
 	me.closed = make(chan struct{})
-	me.conn, err = makeConn(me.Interface)
+	me.conn, err = makeConn(ctx, me.Interface)
 	return
 }
 
-func (me *Server) Close() {
+func (me *Server) Close(ctx context.Context) {
 	close(me.closed)
-	me.sendByeBye()
+	me.sendByeBye(ctx)
 	me.conn.Close()
 }
 
-func (me *Server) Serve() (err error) {
-	go me.serve()
+func (me *Server) Serve(ctx context.Context) (err error) {
+	go me.serve(ctx)
 	for {
 		addrs, err := me.Interface.Addrs()
 		if err != nil {
@@ -170,7 +172,7 @@ func (me *Server) Serve() (err error) {
 				case *net.IPAddr:
 					return val.IP
 				}
-				me.log("unexpected addr type:", addr)
+				slog.DebugContext(ctx, "unexpected addr type", "addr", addr)
 				return nil
 			}()
 			if ip == nil {
@@ -180,7 +182,7 @@ func (me *Server) Serve() (err error) {
 				{"CACHE-CONTROL", fmt.Sprintf("max-age=%d", 5*me.NotifyInterval/2/time.Second)},
 				{"LOCATION", me.Location(ip)},
 			}
-			me.notifyAll(aliveNTS, extraHdrs)
+			me.notifyAll(ctx, aliveNTS, extraHdrs)
 		}
 		time.Sleep(me.NotifyInterval)
 	}
@@ -216,41 +218,36 @@ func (me *Server) makeNotifyMessage(target, nts string, extraHdrs [][2]string) [
 	return buf.Bytes()
 }
 
-func (me *Server) send(buf []byte, addr *net.UDPAddr) {
+func (me *Server) send(ctx context.Context, buf []byte, addr *net.UDPAddr) {
 	if n, err := me.conn.WriteToUDP(buf, addr); err != nil {
-		log.Printf("error writing to UDP socket: %s", err)
+		slog.ErrorContext(ctx, "error writing to UDP socket", "error", err)
 	} else if n != len(buf) {
-		log.Printf("short write: %d/%d bytes", n, len(buf))
+		slog.WarnContext(ctx, "short write", "written", n, "total", len(buf))
 	}
 }
 
-func (me *Server) delayedSend(delay time.Duration, buf []byte, addr *net.UDPAddr) {
+func (me *Server) delayedSend(ctx context.Context, delay time.Duration, buf []byte, addr *net.UDPAddr) {
 	go func() {
 		select {
 		case <-time.After(delay):
-			me.send(buf, addr)
+			me.send(ctx, buf, addr)
 		case <-me.closed:
 		}
 	}()
 }
 
-func (me *Server) log(args ...interface{}) {
-	args = append([]interface{}{me.Interface.Name + ":"}, args...)
-	log.Print(args...)
-}
-
-func (me *Server) sendByeBye() {
+func (me *Server) sendByeBye(ctx context.Context) {
 	for _, type_ := range me.allTypes() {
 		buf := me.makeNotifyMessage(type_, byebyeNTS, nil)
-		me.send(buf, NetAddr)
+		me.send(ctx, buf, NetAddr)
 	}
 }
 
-func (me *Server) notifyAll(nts string, extraHdrs [][2]string) {
+func (me *Server) notifyAll(ctx context.Context, nts string, extraHdrs [][2]string) {
 	for _, type_ := range me.allTypes() {
 		buf := me.makeNotifyMessage(type_, nts, extraHdrs)
 		delay := time.Duration(rand.Int63n(int64(100 * time.Millisecond)))
-		me.delayedSend(delay, buf, NetAddr)
+		me.delayedSend(ctx, delay, buf, NetAddr)
 	}
 }
 
@@ -265,10 +262,10 @@ func (me *Server) allTypes() (ret []string) {
 	return
 }
 
-func (me *Server) handle(buf []byte, sender *net.UDPAddr) {
-	req, err := ReadRequest(bufio.NewReader(bytes.NewReader(buf)))
+func (me *Server) handle(ctx context.Context, buf []byte, sender *net.UDPAddr) {
+	req, err := ReadRequest(ctx, bufio.NewReader(bytes.NewReader(buf)))
 	if err != nil {
-		log.Println(err)
+		slog.DebugContext(ctx, "error parsing SSDP request", "error", err)
 		return
 	}
 	if req.Method != "M-SEARCH" || req.Header.Get("man") != `"ssdp:discover"` {
@@ -277,9 +274,9 @@ func (me *Server) handle(buf []byte, sender *net.UDPAddr) {
 	var mx uint
 	if req.Header.Get("Host") == AddrString {
 		mxHeader := req.Header.Get("mx")
-		i, err := parseMX(mxHeader)
+		i, err := parseMX(ctx, mxHeader)
 		if err != nil {
-			log.Printf("Invalid mx header %q: %s", mxHeader, err)
+			slog.DebugContext(ctx, "invalid mx header", "mx", mxHeader, "error", err)
 			return
 		}
 		mx = i
@@ -300,7 +297,7 @@ func (me *Server) handle(buf []byte, sender *net.UDPAddr) {
 	for _, ip := range func() (ret []net.IP) {
 		addrs, err := me.Interface.Addrs()
 		if err != nil {
-			me.log("error getting interface addresses:", err)
+			slog.ErrorContext(ctx, "error getting interface addresses", "error", err)
 			return
 		}
 		for _, addr := range addrs {
@@ -314,7 +311,7 @@ func (me *Server) handle(buf []byte, sender *net.UDPAddr) {
 				case *net.IPAddr:
 					return data.IP, true
 				}
-				me.log("unexpected addr type:", addr)
+				slog.DebugContext(ctx, "unexpected addr type", "addr", addr)
 				return nil, false
 			}(); ok {
 				ret = append(ret, ip)
@@ -323,17 +320,17 @@ func (me *Server) handle(buf []byte, sender *net.UDPAddr) {
 		return
 	}() {
 		for _, type_ := range types {
-			resp := me.makeResponse(ip, type_, req)
+			resp := me.makeResponse(ctx, ip, type_, req)
 			if resp == nil {
 				continue
 			}
 			delay := time.Duration(rand.Int63n(int64(time.Second) * int64(mx)))
-			me.delayedSend(delay, resp, sender)
+			me.delayedSend(ctx, delay, resp, sender)
 		}
 	}
 }
 
-func (me *Server) makeResponse(ip net.IP, targ string, req *http.Request) (ret []byte) {
+func (me *Server) makeResponse(ctx context.Context, ip net.IP, targ string, req *http.Request) (ret []byte) {
 	resp := &http.Response{
 		StatusCode: 200,
 		ProtoMajor: 1,
@@ -353,7 +350,7 @@ func (me *Server) makeResponse(ip net.IP, targ string, req *http.Request) (ret [
 	}
 	buf := &bytes.Buffer{}
 	if err := resp.Write(buf); err != nil {
-		me.log("error writing SSDP response:", err)
+		slog.ErrorContext(ctx, "error writing SSDP response", "error", err)
 		return nil
 	}
 	return buf.Bytes()

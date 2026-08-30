@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestQueryFilters(t *testing.T) {
 	boolPtr := func(b bool) *bool { return &b }
 
 	t.Run("no filters", func(t *testing.T) {
-		sites, tags, cast, months := queryFilters(db, nil, nil)
+		sites, tags, cast, months := queryFilters(context.Background(), db, nil, nil)
 		if len(sites) != 2 {
 			t.Errorf("sites = %v, want 2 entries", sites)
 		}
@@ -59,7 +60,7 @@ func TestQueryFilters(t *testing.T) {
 	})
 
 	t.Run("is_available filter", func(t *testing.T) {
-		sites, tags, cast, months := queryFilters(db, boolPtr(true), nil)
+		sites, tags, cast, months := queryFilters(context.Background(), db, boolPtr(true), nil)
 		if len(sites) != 1 || sites[0] != "SiteA" {
 			t.Errorf("sites = %v, want [SiteA]", sites)
 		}
@@ -75,7 +76,7 @@ func TestQueryFilters(t *testing.T) {
 	})
 
 	t.Run("is_available false", func(t *testing.T) {
-		sites, tags, cast, _ := queryFilters(db, boolPtr(false), nil)
+		sites, tags, cast, _ := queryFilters(context.Background(), db, boolPtr(false), nil)
 		if len(sites) != 1 || sites[0] != "SiteB" {
 			t.Errorf("sites = %v, want [SiteB]", sites)
 		}
@@ -95,7 +96,7 @@ func TestQueryFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sites, tags, _, _ := queryFilters(db, nil, nil)
+		sites, tags, _, _ := queryFilters(context.Background(), db, nil, nil)
 		for _, s := range sites {
 			if s == "DeletedSite" {
 				t.Errorf("sites %v includes soft-deleted scene site", sites)

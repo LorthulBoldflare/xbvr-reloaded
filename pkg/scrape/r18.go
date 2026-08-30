@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"html"
 	"strconv"
 	"strings"
@@ -12,9 +13,9 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func ScrapeR18(knownScenes []string, out *[]models.ScrapedScene, queryString string) error {
-	sceneCollector := createCollector("www.r18.com")
-	siteCollector := createCollector("www.r18.com")
+func ScrapeR18(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, queryString string) error {
+	sceneCollector := createCollector(ctx, "www.r18.com")
+	siteCollector := createCollector(ctx, "www.r18.com")
 	siteCollector.CacheDir = ""
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {

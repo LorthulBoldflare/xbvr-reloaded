@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"context"
 	"embed"
 	"path"
 )
@@ -15,6 +16,6 @@ var releaseMigrations embed.FS
 
 // readReleaseMigrationFile returns the contents of a bundled release
 // migration data file.
-func readReleaseMigrationFile(filename string) ([]byte, error) {
+func readReleaseMigrationFile(ctx context.Context, filename string) ([]byte, error) {
 	return releaseMigrations.ReadFile(path.Join("release", filename))
 }

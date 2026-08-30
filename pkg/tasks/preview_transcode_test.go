@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -43,25 +44,26 @@ func testCaps() *ffmpegCapabilities {
 }
 
 func TestHasToken(t *testing.T) {
+	ctx := context.Background()
 	caps := testCaps()
-	if !caps.hasHwaccel("videotoolbox") {
+	if !caps.hasHwaccel(ctx, "videotoolbox") {
 		t.Error("expected videotoolbox hwaccel")
 	}
-	if !caps.hasEncoder("h264_videotoolbox") {
+	if !caps.hasEncoder(ctx, "h264_videotoolbox") {
 		t.Error("expected h264_videotoolbox encoder")
 	}
-	if !caps.hasDecoder("h264") {
+	if !caps.hasDecoder(ctx, "h264") {
 		t.Error("expected h264 decoder")
 	}
-	if !caps.hasFilter("scale_vt") {
+	if !caps.hasFilter(ctx, "scale_vt") {
 		t.Error("expected scale_vt filter")
 	}
 	for _, missing := range []string{"cuda", "h264_nvenc_fake", "vp8", "scale_cuda"} {
-		if caps.hasHwaccel(missing) || caps.hasFilter(missing) || caps.hasDecoder(missing) {
+		if caps.hasHwaccel(ctx, missing) || caps.hasFilter(ctx, missing) || caps.hasDecoder(ctx, missing) {
 			t.Errorf("unexpected token match for %q", missing)
 		}
 	}
-	if caps.hasEncoder("h264_nvenc_fake") {
+	if caps.hasEncoder(ctx, "h264_nvenc_fake") {
 		t.Error("unexpected encoder match")
 	}
 }
@@ -84,8 +86,9 @@ func newTestTranscoder(flat bool, resolution int) *previewTranscoder {
 }
 
 func TestSoftwareCandidateAlwaysLast(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 400)
-	candidates := tr.buildCandidates(testCaps())
+	candidates := tr.buildCandidates(ctx, testCaps())
 	last := candidates[len(candidates)-1]
 	if last.name != "software" {
 		t.Errorf("last candidate = %q, want software", last.name)
@@ -93,20 +96,22 @@ func TestSoftwareCandidateAlwaysLast(t *testing.T) {
 }
 
 func TestOddResolutionSkipsHardware(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 401)
-	candidates := tr.buildCandidates(testCaps())
+	candidates := tr.buildCandidates(ctx, testCaps())
 	if len(candidates) != 1 || candidates[0].name != "software" {
 		t.Errorf("odd resolution should yield only software, got %v", candidateNames(candidates))
 	}
 }
 
 func TestEncodeOnlyCandidateWithoutHwaccel(t *testing.T) {
+	ctx := context.Background()
 	caps := testCaps()
 	caps.hwaccels = "" // encoder present, hwaccel method absent
 	tr := newTestTranscoder(false, 400)
 
 	var names []string
-	for _, c := range tr.buildCandidates(caps) {
+	for _, c := range tr.buildCandidates(ctx, caps) {
 		names = append(names, c.name)
 	}
 	for _, n := range names {
@@ -125,9 +130,10 @@ func candidateNames(candidates []previewCandidate) []string {
 }
 
 func TestUnsupportedCodecSkipsHardwareDecode(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 400)
 	tr.codec = "wmv3"
-	for _, c := range tr.buildCandidates(testCaps()) {
+	for _, c := range tr.buildCandidates(ctx, testCaps()) {
 		if strings.HasSuffix(c.name, "-full") || strings.HasSuffix(c.name, "-partial") {
 			t.Errorf("codec wmv3 must not produce decode candidates, got %q", c.name)
 		}
@@ -135,8 +141,9 @@ func TestUnsupportedCodecSkipsHardwareDecode(t *testing.T) {
 }
 
 func TestSoftwareArgsPreserveExistingBehavior(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 400)
-	args := tr.softwareArgs(70*time.Second, "/tmp/out.mp4")
+	args := tr.softwareArgs(ctx, 70*time.Second, "/tmp/out.mp4")
 	joined := strings.Join(args, " ")
 
 	for _, want := range []string{
@@ -158,10 +165,11 @@ func TestSoftwareArgsPreserveExistingBehavior(t *testing.T) {
 }
 
 func TestPartialArgsUseHwaccelAndEncoder(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 400)
-	args := tr.snippetArgs(
+	args := tr.snippetArgs(ctx,
 		[]string{"-hwaccel", "videotoolbox"},
-		tr.cpuFilter("yuv420p"),
+		tr.cpuFilter(ctx, "yuv420p"),
 		[]string{"-c:v", "h264_videotoolbox"},
 		70*time.Second, "/tmp/out.mp4",
 	)
@@ -187,22 +195,24 @@ func TestQSVFullFilterIncludesCrop(t *testing.T) {
 }
 
 func TestVideoToolboxOptIn(t *testing.T) {
+	ctx := context.Background()
 	tr := newTestTranscoder(false, 400)
 
-	if got := tr.backendCandidates(videoToolboxBackend, testCaps()); got != nil {
+	if got := tr.backendCandidates(ctx, videoToolboxBackend, testCaps()); got != nil {
 		t.Errorf("videotoolbox must be opt-in, got %v without env var", candidateNames(got))
 	}
 
 	t.Setenv("XBVR_PREVIEW_VIDEOTOOLBOX", "1")
-	if got := tr.backendCandidates(videoToolboxBackend, testCaps()); len(got) == 0 {
+	if got := tr.backendCandidates(ctx, videoToolboxBackend, testCaps()); len(got) == 0 {
 		t.Error("videotoolbox candidates expected when XBVR_PREVIEW_VIDEOTOOLBOX=1")
 	}
 }
 
 func TestVideoToolboxCandidatesLimitThreadsAndRate(t *testing.T) {
+	ctx := context.Background()
 	t.Setenv("XBVR_PREVIEW_VIDEOTOOLBOX", "true")
 	tr := newTestTranscoder(false, 400)
-	candidates := tr.backendCandidates(videoToolboxBackend, testCaps())
+	candidates := tr.backendCandidates(ctx, videoToolboxBackend, testCaps())
 	if len(candidates) == 0 {
 		t.Fatal("expected videotoolbox candidates")
 	}
@@ -222,17 +232,18 @@ func TestVideoToolboxCandidatesLimitThreadsAndRate(t *testing.T) {
 }
 
 func TestRenderSnippetFallsBackAndSticks(t *testing.T) {
-	defer func(orig func(string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
+	ctx := context.Background()
+	defer func(orig func(context.Context, string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
 
 	tr := newTestTranscoder(false, 400)
 	ran := ""
 	track := func(name string) func(time.Duration, string) []string {
 		return func(start time.Duration, dest string) []string {
 			ran = name
-			return tr.softwareArgs(start, dest)
+			return tr.softwareArgs(ctx, start, dest)
 		}
 	}
-	runFFmpeg = func(path string, args ...string) error {
+	runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 		if ran == "broken" {
 			return errors.New("boom")
 		}
@@ -244,7 +255,7 @@ func TestRenderSnippetFallsBackAndSticks(t *testing.T) {
 		{name: "working", build: track("working")},
 	}
 
-	if err := tr.renderSnippet(70*time.Second, t.TempDir()+"/1.mp4"); err != nil {
+	if err := tr.renderSnippet(ctx, 70*time.Second, t.TempDir()+"/1.mp4"); err != nil {
 		t.Fatalf("renderSnippet should succeed via fallback: %v", err)
 	}
 	if tr.current != 1 {
@@ -252,7 +263,7 @@ func TestRenderSnippetFallsBackAndSticks(t *testing.T) {
 	}
 
 	// Subsequent snippets keep using the successful candidate.
-	if err := tr.renderSnippet(80*time.Second, t.TempDir()+"/2.mp4"); err != nil {
+	if err := tr.renderSnippet(ctx, 80*time.Second, t.TempDir()+"/2.mp4"); err != nil {
 		t.Fatal(err)
 	}
 	if tr.current != 1 || ran != "working" {
@@ -261,36 +272,44 @@ func TestRenderSnippetFallsBackAndSticks(t *testing.T) {
 }
 
 func TestRenderSnippetExhaustsCandidates(t *testing.T) {
-	defer func(orig func(string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
+	ctx := context.Background()
+	defer func(orig func(context.Context, string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
 
-	runFFmpeg = func(path string, args ...string) error {
+	runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 		return errors.New("boom")
 	}
 
 	tr := newTestTranscoder(false, 400)
 	tr.candidates = []previewCandidate{
-		{name: "a", build: tr.softwareArgs},
-		{name: "b", build: tr.softwareArgs},
+		{name: "a", build: func(start time.Duration, dest string) []string {
+			return tr.softwareArgs(ctx, start, dest)
+		}},
+		{name: "b", build: func(start time.Duration, dest string) []string {
+			return tr.softwareArgs(ctx, start, dest)
+		}},
 	}
 
-	if err := tr.renderSnippet(70*time.Second, t.TempDir()+"/1.mp4"); err == nil {
+	if err := tr.renderSnippet(ctx, 70*time.Second, t.TempDir()+"/1.mp4"); err == nil {
 		t.Fatal("expected error when all candidates fail")
 	}
 }
 
 func TestProbeUsesNullMuxerAndCachesSuccess(t *testing.T) {
-	defer func(orig func(string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
+	ctx := context.Background()
+	defer func(orig func(context.Context, string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
 
 	var gotArgs []string
-	runFFmpeg = func(path string, args ...string) error {
+	runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 		gotArgs = args
 		return nil
 	}
 
 	tr := newTestTranscoder(false, 400)
-	candidate := previewCandidate{name: "probe-test-vt", build: tr.softwareArgs}
+	candidate := previewCandidate{name: "probe-test-vt", build: func(start time.Duration, dest string) []string {
+		return tr.softwareArgs(ctx, start, dest)
+	}}
 
-	if !tr.probe(candidate) {
+	if !tr.probe(ctx, candidate) {
 		t.Fatal("probe should succeed")
 	}
 	joined := strings.Join(gotArgs, " ")
@@ -302,32 +321,35 @@ func TestProbeUsesNullMuxerAndCachesSuccess(t *testing.T) {
 	}
 
 	// A cached success must not invoke ffmpeg again.
-	runFFmpeg = func(path string, args ...string) error {
+	runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 		t.Error("cached probe should not run ffmpeg")
 		return nil
 	}
-	if !tr.probe(candidate) {
+	if !tr.probe(ctx, candidate) {
 		t.Error("cached probe should succeed")
 	}
 	probeCache.Delete(probeKey{tr.ffmpegPath, candidate.name, tr.codec, tr.pixFmt, tr.width, tr.height})
 }
 
 func TestProbeFailureNotCached(t *testing.T) {
-	defer func(orig func(string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
+	ctx := context.Background()
+	defer func(orig func(context.Context, string, ...string) error) { runFFmpeg = orig }(runFFmpeg)
 
 	calls := 0
-	runFFmpeg = func(path string, args ...string) error {
+	runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 		calls++
 		return errors.New("boom")
 	}
 
 	tr := newTestTranscoder(false, 400)
-	candidate := previewCandidate{name: "probe-test-fail", build: tr.softwareArgs}
+	candidate := previewCandidate{name: "probe-test-fail", build: func(start time.Duration, dest string) []string {
+		return tr.softwareArgs(ctx, start, dest)
+	}}
 
-	if tr.probe(candidate) {
+	if tr.probe(ctx, candidate) {
 		t.Fatal("probe should fail")
 	}
-	tr.probe(candidate)
+	tr.probe(ctx, candidate)
 	if calls != 2 {
 		t.Errorf("failed probe should not be cached, ffmpeg ran %d times", calls)
 	}

@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -16,12 +18,12 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func RealJamSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, domain string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, domain string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 	defer wg.Done()
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
-	sceneCollector := createCollector(domain)
-	siteCollector := createCollector(domain)
+	sceneCollector := createCollector(ctx, domain)
+	siteCollector := createCollector(ctx, domain)
 
 	c := siteCollector.Cookies(domain)
 	cookie := http.Cookie{Name: "age_confirmed", Value: "Tru", Domain: domain, Path: "/", Expires: time.Now().Add(time.Hour)}
@@ -89,7 +91,7 @@ func RealJamSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 			p := e.DOM.Parent().Next()
 			d, err := goment.New(p.Text(), "MMM DD, YYYY")
 			if err != nil {
-				log.Infof("%v", err)
+				slog.InfoContext(ctx, "Failed to parse released date", "error", err)
 			}
 			sc.Released = d.Format("YYYY-MM-DD")
 		})
@@ -167,9 +169,9 @@ func RealJamSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 
 		switch trailerId {
 		case "":
-			log.Errorf("Could not determine Scene Id for %v, Id not found", sc.HomepageURL)
+			slog.ErrorContext(ctx, "Could not determine Scene Id, Id not found", "url", sc.HomepageURL)
 		case "mismatch":
-			log.Errorf("Could not determine Scene Id for %v, inconsistent trailer filenames", sc.HomepageURL)
+			slog.ErrorContext(ctx, "Could not determine Scene Id, inconsistent trailer filenames", "url", sc.HomepageURL)
 		default:
 			out <- sc
 		}
@@ -199,20 +201,24 @@ func RealJamSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
 
-func RealJamVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-	return RealJamSite(wg, updateSite, knownScenes, out, singleSceneURL, "realjamvr", "RealJam VR", "realjamvr.com", singeScrapeAdditionalInfo, limitScraping)
+func RealJamVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	return RealJamSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "realjamvr", "RealJam VR", "realjamvr.com", singeScrapeAdditionalInfo, limitScraping)
 }
-func PornCornVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-	return RealJamSite(wg, updateSite, knownScenes, out, singleSceneURL, "porncornvr", "PornCorn VR", "porncornvr.com", singeScrapeAdditionalInfo, limitScraping)
+func PornCornVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	return RealJamSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "porncornvr", "PornCorn VR", "porncornvr.com", singeScrapeAdditionalInfo, limitScraping)
 }
 
 func init() {
-	registerScraper("realjamvr", "RealJam VR", "https://styles.redditmedia.com/t5_3iym1/styles/communityIcon_kqzp15xw0r361.png", "realjamvr.com", RealJamVR)
-	registerScraper("porncornvr", "PornCorn VR", "https://pbs.twimg.com/profile_images/1700944751837458433/IWZqucQ__400x400.jpg", "porncornvr.com", PornCornVR)
+	registerScraper("realjamvr", "RealJam VR", "https://styles.redditmedia.com/t5_3iym1/styles/communityIcon_kqzp15xw0r361.png", "realjamvr.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return RealJamVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
+	registerScraper("porncornvr", "PornCorn VR", "https://pbs.twimg.com/profile_images/1700944751837458433/IWZqucQ__400x400.jpg", "porncornvr.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+		return PornCornVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
+	})
 }

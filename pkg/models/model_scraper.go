@@ -1,14 +1,16 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"sync/atomic"
 	"time"
 )
 
 var scrapers []Scraper
 
-type ScraperFunc func(*ScrapeWG, bool, []string, chan<- ScrapedScene, string, string, bool) error
+type ScraperFunc func(ctx context.Context, wg *ScrapeWG, doForcedSite bool, knownFilenames []string, out chan<- ScrapedScene, filename string, prefix string, limitScraping bool) error
 
 type Scraper struct {
 	ID           string      `json:"id"`
@@ -74,13 +76,13 @@ func (s *ScrapedScene) ToJSON() ([]byte, error) {
 	return json.Marshal(s)
 }
 
-func (s *ScrapedScene) Log() error {
+func (s *ScrapedScene) Log(ctx context.Context) error {
 	j, err := json.MarshalIndent(s, "", "  ")
-	log.Debugf("\n%v", string(j))
+	slog.DebugContext(ctx, "\n"+string(j))
 	return err
 }
 
-func GetScrapers() []Scraper {
+func GetScrapers(ctx context.Context) []Scraper {
 	return scrapers
 }
 

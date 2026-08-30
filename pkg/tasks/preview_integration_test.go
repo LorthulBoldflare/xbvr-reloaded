@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestRenderPreviewIntegration(t *testing.T) {
 			}
 
 			dest := filepath.Join(common.VideoPreviewDir, tt.name+".mp4")
-			if err := RenderPreview(input, dest, tt.projection, 2, 0.4, 4, 400, true); err != nil {
+			if err := RenderPreview(context.Background(), input, dest, tt.projection, 2, 0.4, 4, 400, true); err != nil {
 				t.Fatalf("RenderPreview failed: %v", err)
 			}
 
@@ -52,7 +53,7 @@ func TestRenderPreviewIntegration(t *testing.T) {
 				t.Fatalf("preview missing or empty: %v", err)
 			}
 
-			data, err := ffprobe.GetProbeData(dest, 10*time.Second)
+			data, err := ffprobe.GetProbeData(context.Background(), dest, 10*time.Second)
 			if err != nil {
 				t.Fatalf("failed to probe preview: %v", err)
 			}

@@ -1,7 +1,10 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -98,8 +101,8 @@ type ActorLink struct {
 	Type string `json:"type"`
 }
 
-func (i *Actor) Save() error {
-	commonDb, _ := GetCommonDB()
+func (i *Actor) Save(ctx context.Context) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
 		func() error {
@@ -112,18 +115,19 @@ func (i *Actor) Save() error {
 	)
 
 	if err != nil {
-		log.Fatal("Failed to save ", err)
+		slog.ErrorContext(ctx, "Failed to save", "error", err)
+		os.Exit(1)
 	}
 
 	return nil
 }
 
-func (i *Actor) CountActorTags() {
-	commonDb, _ := GetCommonDB()
-	countActorTags(commonDb)
+func (i *Actor) CountActorTags(ctx context.Context) {
+	commonDb, _ := GetCommonDB(ctx)
+	countActorTags(ctx, commonDb)
 }
 
-func countActorTags(db *gorm.DB) {
+func countActorTags(ctx context.Context, db *gorm.DB) {
 	type CountResults struct {
 		ID            int
 		Cnt           int
@@ -151,17 +155,17 @@ func countActorTags(db *gorm.DB) {
 		}
 	}
 }
-func QueryActorFull(r RequestActorList) ResponseActorList {
+func QueryActorFull(ctx context.Context, r RequestActorList) ResponseActorList {
 	var actors []Actor
 	r.Limit = optional.NewInt(100)
 	r.Offset = optional.NewInt(0)
 
-	q := QueryActors(r, true)
+	q := QueryActors(ctx, r, true)
 	actors = q.Actors
 
 	for len(actors) < q.Results {
 		r.Offset = optional.NewInt(len(actors))
-		q := QueryActors(r, true)
+		q := QueryActors(ctx, r, true)
 		if len(q.Actors) == 0 {
 			// no more rows (count changed between queries); avoid infinite loop
 			break
@@ -187,17 +191,17 @@ func QueryActorFull(r RequestActorList) ResponseActorList {
 // ~14ms on 30k actors/120k scene_cast rows in sqlite without the index).
 const actorAccessibleSceneExists = "actors.id in (select sc.actor_id from scene_cast sc join scenes s on s.id=sc.scene_id and s.deleted_at is null and s.is_hidden = 0 and s.is_available = 1 and s.is_accessible = 1)"
 
-func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
+func QueryActors(ctx context.Context, r RequestActorList, enablePreload bool) ResponseActorList {
 	limit := r.Limit.OrElse(100)
 	offset := r.Offset.OrElse(0)
 
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 
 	var out ResponseActorList
 
-	preCountTx, tx := queryActors(commonDb, r)
+	preCountTx, tx := queryActors(ctx, commonDb, r)
 
-	countActorAvailability(preCountTx, &out)
+	countActorAvailability(ctx, preCountTx, &out)
 
 	tx.Count(&out.Results)
 
@@ -223,23 +227,23 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 	// the number of matched actors instead of the rows displayed.
 	var ids []uint
 	if err := tx.Limit(limit).Offset(offset).Pluck("actors.id", &ids).Error; err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to pluck actor ids", "error", err)
 	}
 
 	// Phase 2: full rows, the Scenes preload, and scene_rating_average for
 	// just this page (the AVG subquery runs once per displayed row).
-	actors, err := GetActorsWithSceneAvgByPKs(ids)
+	actors, err := GetActorsWithSceneAvgByPKs(ctx, ids)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Failed to load actors with scene average", "error", err)
 	}
-	out.Actors = orderActorsByIDs(actors, ids)
+	out.Actors = orderActorsByIDs(ctx, actors, ids)
 
 	return out
 }
 
 // orderActorsByIDs restores the phase-1 page order — the IN(...) fetch in
 // phase 2 does not preserve it.
-func orderActorsByIDs(actors []Actor, ids []uint) []Actor {
+func orderActorsByIDs(ctx context.Context, actors []Actor, ids []uint) []Actor {
 	byID := make(map[uint]Actor, len(actors))
 	for _, a := range actors {
 		byID[a.ID] = a
@@ -257,7 +261,7 @@ func orderActorsByIDs(actors []Actor, ids []uint) []Actor {
 // under the other active filters (mirrors QueryScenes); CountHidden stays 0 —
 // actors have no hidden flag. Each count applies its preset's clause, see
 // queryActors.
-func countActorAvailability(preCountTx *gorm.DB, out *ResponseActorList) {
+func countActorAvailability(ctx context.Context, preCountTx *gorm.DB, out *ResponseActorList) {
 	preCountTx.Count(&out.CountAny)
 	preCountTx.Where(actorAccessibleSceneExists).Count(&out.CountAvailable)
 	preCountTx.Where("actors.avail_count > 0").Count(&out.CountDownloaded)
@@ -272,7 +276,7 @@ func countActorAvailability(preCountTx *gorm.DB, out *ResponseActorList) {
 // Availability is driven solely by the isAvailable/isAccessible flags;
 // r.DlState is deliberately ignored for actors (the old UI always sends
 // dlState:"available" but has no control for it).
-func queryActors(db *gorm.DB, r RequestActorList) (*gorm.DB, *gorm.DB) {
+func queryActors(ctx context.Context, db *gorm.DB, r RequestActorList) (*gorm.DB, *gorm.DB) {
 	tx := db.Model(&Actor{})
 
 	for _, i := range r.Lists {
@@ -303,7 +307,7 @@ func queryActors(db *gorm.DB, r RequestActorList) (*gorm.DB, *gorm.DB) {
 		value := ""
 		where := ""
 
-		countries := GetCountryList()
+		countries := GetCountryList(ctx)
 		attributes := [][2]string{{"Cup Size ", "cup_size"}, {"Hair Color ", "hair_color"}, {"Eye Color ", "eye_color"}, {"Nationality ", "nationality"}, {"Gender ", "gender"}, {"Ethnicity ", "ethnicity"}, {"Breast Type ", "breast_type"}}
 		for _, attribute := range attributes {
 			if strings.HasPrefix(fieldName, attribute[0]) {
@@ -595,8 +599,8 @@ func queryActors(db *gorm.DB, r RequestActorList) (*gorm.DB, *gorm.DB) {
 	return preCountTx, tx
 }
 
-func (o *Actor) GetIfExist(id string) error {
-	commonDb, _ := GetCommonDB()
+func (o *Actor) GetIfExist(ctx context.Context, id string) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
@@ -605,8 +609,8 @@ func (o *Actor) GetIfExist(id string) error {
 		Where(&Actor{Name: id}).First(o).Error
 }
 
-func (o *Actor) GetIfExistByPK(id uint) error {
-	commonDb, _ := GetCommonDB()
+func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
 		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
@@ -615,8 +619,8 @@ func (o *Actor) GetIfExistByPK(id uint) error {
 		Where(&Actor{ID: id}).First(o).Error
 }
 
-func (o *Actor) GetIfExistByPKWithSceneAvg(id uint) error {
-	commonDb, _ := GetCommonDB()
+func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
+	commonDb, _ := GetCommonDB(ctx)
 
 	tx := commonDb.Model(&Actor{})
 	tx = tx.Select(`actors.*, 
@@ -632,12 +636,12 @@ func (o *Actor) GetIfExistByPKWithSceneAvg(id uint) error {
 // GetActorsWithSceneAvgByPKs batch-loads actors with their scene rating
 // average and visible scenes, replacing per-actor GetIfExistByPKWithSceneAvg
 // calls in loops (N+1 with full scene preloads per actor).
-func GetActorsWithSceneAvgByPKs(ids []uint) ([]Actor, error) {
+func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) ([]Actor, error) {
 	var actors []Actor
 	if len(ids) == 0 {
 		return actors, nil
 	}
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 
 	err := commonDb.Model(&Actor{}).
 		Select(`actors.*,
@@ -649,7 +653,7 @@ func GetActorsWithSceneAvgByPKs(ids []uint) ([]Actor, error) {
 	return actors, err
 }
 
-func (i *Actor) AddToImageArray(newValue string) bool {
+func (i *Actor) AddToImageArray(ctx context.Context, newValue string) bool {
 	var array []string
 	if newValue == "" {
 		return false
@@ -681,7 +685,7 @@ func (i *Actor) AddToImageArray(newValue string) bool {
 	i.ImageArr = string(jsonString)
 	return true
 }
-func (i *Actor) AddToActorUrlArray(newValue ActorLink) bool {
+func (i *Actor) AddToActorUrlArray(ctx context.Context, newValue ActorLink) bool {
 	if newValue.Url == "" {
 		return false
 	}
@@ -701,28 +705,28 @@ func (i *Actor) AddToActorUrlArray(newValue ActorLink) bool {
 	i.URLs = string(jsonString)
 	return true
 }
-func (i *Actor) AddToTattoos(newValue string) bool {
+func (i *Actor) AddToTattoos(ctx context.Context, newValue string) bool {
 	updated := false
 	if newValue != "" {
-		i.Tattoos, updated = addToStringArray(i.Tattoos, newValue)
+		i.Tattoos, updated = addToStringArray(ctx, i.Tattoos, newValue)
 	}
 	return updated
 }
-func (i *Actor) AddToPiercings(newValue string) bool {
+func (i *Actor) AddToPiercings(ctx context.Context, newValue string) bool {
 	updated := false
 	if newValue != "" {
-		i.Piercings, updated = addToStringArray(i.Piercings, newValue)
+		i.Piercings, updated = addToStringArray(ctx, i.Piercings, newValue)
 	}
 	return updated
 }
-func (i *Actor) AddToAliases(newValue string) bool {
+func (i *Actor) AddToAliases(ctx context.Context, newValue string) bool {
 	updated := false
 	if newValue != "" {
-		i.Aliases, updated = addToStringArray(i.Aliases, newValue)
+		i.Aliases, updated = addToStringArray(ctx, i.Aliases, newValue)
 	}
 	return updated
 }
-func addToStringArray(inputArray string, newValue string) (string, bool) {
+func addToStringArray(ctx context.Context, inputArray string, newValue string) (string, bool) {
 	var array []string
 	if inputArray == "" {
 		inputArray = "[]"
@@ -738,17 +742,17 @@ func addToStringArray(inputArray string, newValue string) (string, bool) {
 	return string(jsonString), true
 }
 
-func (a *Actor) CheckForSetImage() bool {
+func (a *Actor) CheckForSetImage(ctx context.Context) bool {
 	// check if the field was deleted by the user,
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 	var action ActionActor
 	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = 'image_url' and action_type = 'setimage'", a.ID).Order("ID desc").First(&action)
 	return action.ID != 0
 }
 
-func (a *Actor) CheckForUserDeletes(fieldName string, newValue string) bool {
+func (a *Actor) CheckForUserDeletes(ctx context.Context, fieldName string, newValue string) bool {
 	// check if the field was deleted by the user,
-	commonDb, _ := GetCommonDB()
+	commonDb, _ := GetCommonDB(ctx)
 	var action ActionActor
 	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = ? and new_value = ?", a.ID, fieldName, newValue).Order("ID desc").First(&action)
 	if action.ID != 0 && action.ActionType == "delete" {

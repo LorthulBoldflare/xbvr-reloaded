@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"math/rand"
 	"sync"
 	"time"
@@ -26,8 +27,8 @@ type ScraperRateLimiter struct {
 	maxDelay    time.Duration
 }
 
-func ScraperRateLimiterWait(rateLimiter string) {
-	limiter := GetRateLimiter(rateLimiter)
+func ScraperRateLimiterWait(ctx context.Context, rateLimiter string) {
+	limiter := GetRateLimiter(ctx, rateLimiter)
 	if limiter == nil {
 		return
 	}
@@ -52,34 +53,34 @@ func ScraperRateLimiterWait(rateLimiter string) {
 	limiter.lastRequest = time.Now()
 }
 
-func WaitBeforeVisit(rateLimiter string, visitFunc func(string) error, pageURL string) {
-	ScraperRateLimiterWait(rateLimiter)
+func WaitBeforeVisit(ctx context.Context, rateLimiter string, visitFunc func(string) error, pageURL string) {
+	ScraperRateLimiterWait(ctx, rateLimiter)
 	err := visitFunc(pageURL)
 	if err != nil {
 		// if an err is returned, then a html a call was not made by colly.  These are errors colly checks before calling the URL
 		//		ie the url has not been called.  No need to wait before the next call, as the site was never visited
-		limiter := GetRateLimiter(rateLimiter)
+		limiter := GetRateLimiter(ctx, rateLimiter)
 		if limiter != nil {
 			limiter.lastRequest = time.Time{}
 		}
 	}
 }
-func ScraperRateLimiterCheckErrors(domain string, err error) {
+func ScraperRateLimiterCheckErrors(ctx context.Context, domain string, err error) {
 	if err != nil {
-		limiter := GetRateLimiter(domain)
+		limiter := GetRateLimiter(ctx, domain)
 		if limiter != nil {
 			limiter.lastRequest = time.Time{}
 		}
 	}
 }
 
-func LoadScraperRateLimits() {
+func LoadScraperRateLimits(ctx context.Context) {
 	var mutex sync.Mutex
 	mutex.Lock()
 	defer mutex.Unlock()
 
 	var limiters []*ScraperRateLimiter
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	var kv models.KV
 	commonDb.Where(models.KV{Key: "scraper_rate_limits"}).Find(&kv)
 	if kv.Key == "scraper_rate_limits" {
@@ -97,7 +98,7 @@ func LoadScraperRateLimits() {
 	}
 }
 
-func GetRateLimiter(id string) *ScraperRateLimiter {
+func GetRateLimiter(ctx context.Context, id string) *ScraperRateLimiter {
 	for _, limiter := range Limiters {
 		if limiter.id == id {
 			return limiter

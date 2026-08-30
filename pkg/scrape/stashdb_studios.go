@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"strings"
 
 	"github.com/jinzhu/gorm"
@@ -11,41 +12,41 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-func StashStudio(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, scraper string, name string, limitScraping bool, stashGuid string, masterSiteId string) error {
+func StashStudio(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, scraper string, name string, limitScraping bool, stashGuid string, masterSiteId string) error {
 	defer wg.Done()
-	commonDb, _ := models.GetCommonDB()
+	commonDb, _ := models.GetCommonDB(ctx)
 	stashGuid = strings.TrimPrefix(stashGuid, "https://stashdb.org/studios/")
 
 	scraperID := scraper
 	siteID := name
-	logScrapeStart(scraperID, siteID)
+	logScrapeStart(ctx, scraperID, siteID)
 
 	if singleSceneURL != "" {
 		stashGuid := strings.TrimPrefix(strings.ToLower(singleSceneURL), "https://stashdb.org/scenes/")
-		stashScene := GetSceneFromStash(stashGuid)
+		stashScene := GetSceneFromStash(ctx, stashGuid)
 		if stashScene.ID != "" {
-			sc := processScrapedScene(stashScene, "", commonDb)
+			sc := processScrapedScene(ctx, stashScene, "", commonDb)
 			out <- sc
 		}
 	} else {
-		scenes := getStashdbScenes(stashGuid, "", "", limitScraping)
+		scenes := getStashdbScenes(ctx, stashGuid, "", "", limitScraping)
 		for _, stashScene := range scenes.Data.QueryScenes.Scenes {
 			if !funk.ContainsString(knownScenes, "https://stashdb.org/scenes/"+stashScene.ID) {
-				sc := processScrapedScene(stashScene, masterSiteId, commonDb)
+				sc := processScrapedScene(ctx, stashScene, masterSiteId, commonDb)
 				out <- sc
 			}
 		}
 	}
 
 	if updateSite {
-		updateSiteLastUpdate(scraperID)
+		updateSiteLastUpdate(ctx, scraperID)
 	}
-	logScrapeFinished(scraperID, siteID)
+	logScrapeFinished(ctx, scraperID, siteID)
 	return nil
 }
-func processScrapedScene(stashScene models.StashScene, masterSiteId string, commonDb *gorm.DB) models.ScrapedScene {
+func processScrapedScene(ctx context.Context, stashScene models.StashScene, masterSiteId string, commonDb *gorm.DB) models.ScrapedScene {
 	var scene models.Scene
-	scene.GetIfExist("stash-" + stashScene.ID)
+	scene.GetIfExist(ctx, "stash-"+stashScene.ID)
 
 	sc := models.ScrapedScene{}
 	sc.MasterSiteId = masterSiteId
@@ -92,8 +93,8 @@ func processScrapedScene(stashScene models.StashScene, masterSiteId string, comm
 		commonDb.Where(&models.Actor{Name: strings.Replace(modelName, ".", "", -1)}).First(&tmpActor)
 		if tmpActor.ID == 0 {
 			commonDb.Where(&models.Actor{Name: strings.Replace(modelName, ".", "", -1)}).FirstOrCreate(&tmpActor)
-			stashPerformer := GetStashPerformer(model.Performer.ID)
-			externalreference.UpdateXbvrActor(stashPerformer.Data.Performer, tmpActor.ID)
+			stashPerformer := GetStashPerformer(ctx, model.Performer.ID)
+			externalreference.UpdateXbvrActor(ctx, stashPerformer.Data.Performer, tmpActor.ID)
 		}
 	}
 
@@ -102,51 +103,51 @@ func processScrapedScene(stashScene models.StashScene, masterSiteId string, comm
 }
 
 func init() {
-	addStashScraper("single_scene", "Stashdb - Other", "https://stashapp.cc/images/stash.svg", "", "")
+	addStashScraper(context.Background(), "single_scene", "Stashdb - Other", "https://stashapp.cc/images/stash.svg", "", "")
 	var scrapers config.ScraperList
-	scrapers.Load()
+	scrapers.Load(context.Background())
 	for _, scraper := range scrapers.XbvrScrapers.StashDbScrapers {
-		addStashScraper(slugify.Slugify(scraper.Name), scraper.Name, scraper.AvatarUrl, scraper.URL, scraper.MasterSiteId)
+		addStashScraper(context.Background(), slugify.Slugify(scraper.Name), scraper.Name, scraper.AvatarUrl, scraper.URL, scraper.MasterSiteId)
 	}
 	for _, scraper := range scrapers.CustomScrapers.StashDbScrapers {
-		addStashScraper(slugify.Slugify(scraper.Name), scraper.Name, scraper.AvatarUrl, scraper.URL, scraper.MasterSiteId)
+		addStashScraper(context.Background(), slugify.Slugify(scraper.Name), scraper.Name, scraper.AvatarUrl, scraper.URL, scraper.MasterSiteId)
 	}
 }
-func addStashScraper(id string, name string, avatarURL string, stashGuid string, masterSiteId string) {
+func addStashScraper(ctx context.Context, id string, name string, avatarURL string, stashGuid string, masterSiteId string) {
 	if masterSiteId == "" {
-		registerScraper(id+"-stashdb", name+" (Stashdb)", avatarURL, "stashdb.org", func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return StashStudio(wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, id, name, limitScraping, stashGuid, masterSiteId)
+		registerScraper(id+"-stashdb", name+" (Stashdb)", avatarURL, "stashdb.org", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return StashStudio(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, id, name, limitScraping, stashGuid, masterSiteId)
 		})
 	} else {
-		registerAlternateScraper(id+"-stashdb", name+" (Stashdb)", avatarURL, "stashdb.org", masterSiteId, func(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
-			return StashStudio(wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, id, name, limitScraping, stashGuid, masterSiteId)
+		registerAlternateScraper(id+"-stashdb", name+" (Stashdb)", avatarURL, "stashdb.org", masterSiteId, func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+			return StashStudio(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, id, name, limitScraping, stashGuid, masterSiteId)
 		})
 	}
 }
 
-func getStashdbScenes(studioId string, parentId string, tagId string, limitScraping bool) QueryScenesResult {
+func getStashdbScenes(ctx context.Context, studioId string, parentId string, tagId string, limitScraping bool) QueryScenesResult {
 	const count = 25
 	page := 1
 	var sceneList QueryScenesResult
 	var nextList QueryScenesResult
 	var variables string
 	if parentId != "" {
-		variables = getParentSceneQueryVariable(parentId, tagId, page, count)
+		variables = getParentSceneQueryVariable(ctx, parentId, tagId, page, count)
 	} else {
-		variables = getStudioSceneQueryVariable(studioId, page, count)
+		variables = getStudioSceneQueryVariable(ctx, studioId, page, count)
 	}
-	sceneList = GetScenePage(variables)
+	sceneList = GetScenePage(ctx, variables)
 	nextList = sceneList
 	for limitScraping == false &&
 		len(nextList.Data.QueryScenes.Scenes) > 0 &&
 		len(sceneList.Data.QueryScenes.Scenes) < sceneList.Data.QueryScenes.Count {
 		page += 1
 		if parentId != "" {
-			variables = getParentSceneQueryVariable(parentId, tagId, page, count)
+			variables = getParentSceneQueryVariable(ctx, parentId, tagId, page, count)
 		} else {
-			variables = getStudioSceneQueryVariable(studioId, page, count)
+			variables = getStudioSceneQueryVariable(ctx, studioId, page, count)
 		}
-		nextList = GetScenePage(variables)
+		nextList = GetScenePage(ctx, variables)
 		sceneList.Data.QueryScenes.Scenes = append(sceneList.Data.QueryScenes.Scenes, nextList.Data.QueryScenes.Scenes...)
 	}
 	return sceneList

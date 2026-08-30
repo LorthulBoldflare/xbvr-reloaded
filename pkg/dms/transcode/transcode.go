@@ -3,9 +3,10 @@
 package transcode
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -33,9 +34,9 @@ func (k killOnCloseReadCloser) Close() error {
 
 // Invokes an external command and returns a reader from its stdout. The
 // command is waited on asynchronously.
-func transcodePipe(args []string, stderr io.Writer) (r io.ReadCloser, err error) {
-	log.Println("transcode command:", args)
-	cmd := exec.Command(args[0], args[1:]...)
+func transcodePipe(ctx context.Context, args []string, stderr io.Writer) (r io.ReadCloser, err error) {
+	slog.InfoContext(ctx, "transcode command", "args", args)
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -48,7 +49,7 @@ func transcodePipe(args []string, stderr io.Writer) (r io.ReadCloser, err error)
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
-			log.Printf("command %s failed: %s", args, err)
+			slog.ErrorContext(ctx, "transcode command failed", "args", args, "error", err)
 		}
 	}()
 	return killOnCloseReadCloser{ReadCloser: pipe, cmd: cmd}, nil
@@ -56,7 +57,7 @@ func transcodePipe(args []string, stderr io.Writer) (r io.ReadCloser, err error)
 
 // Return a series of ffmpeg arguments that pick specific codecs for specific
 // streams. This requires use of the -map flag.
-func streamArgs(s map[string]interface{}) (ret []string) {
+func streamArgs(ctx context.Context, s map[string]interface{}) (ret []string) {
 	defer func() {
 		if len(ret) != 0 {
 			ret = append(ret, []string{
@@ -86,7 +87,7 @@ func streamArgs(s map[string]interface{}) (ret []string) {
 	return
 }
 
-func FormatDurationSexagesimal(d time.Duration) string {
+func FormatDurationSexagesimal(ctx context.Context, d time.Duration) string {
 	ns := d % time.Second
 	d /= time.Second
 	s := d % 60
@@ -101,16 +102,16 @@ func FormatDurationSexagesimal(d time.Duration) string {
 }
 
 // Streams the desired file in the MPEG_PS_PAL DLNA profile.
-func Transcode(path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
+func Transcode(ctx context.Context, path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
 	args := []string{
 		"ffmpeg",
 		"-threads", strconv.FormatInt(int64(runtime.NumCPU()), 10),
 		"-async", "1",
-		"-ss", FormatDurationSexagesimal(start),
+		"-ss", FormatDurationSexagesimal(ctx, start),
 	}
 	if length >= 0 {
 		args = append(args, []string{
-			"-t", FormatDurationSexagesimal(length),
+			"-t", FormatDurationSexagesimal(ctx, length),
 		}...)
 	}
 	args = append(args, []string{
@@ -121,23 +122,23 @@ func Transcode(path string, start, length time.Duration, stderr io.Writer) (r io
 		return
 	}
 	for _, s := range info.Streams {
-		args = append(args, streamArgs(s)...)
+		args = append(args, streamArgs(ctx, s)...)
 	}
 	args = append(args, []string{"-f", "mpegts", "pipe:"}...)
-	return transcodePipe(args, stderr)
+	return transcodePipe(ctx, args, stderr)
 }
 
 // Returns a stream of Chromecast supported VP8.
-func VP8Transcode(path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
+func VP8Transcode(ctx context.Context, path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
 	args := []string{
 		"avconv",
 		"-threads", strconv.FormatInt(int64(runtime.NumCPU()), 10),
 		"-async", "1",
-		"-ss", FormatDurationSexagesimal(start),
+		"-ss", FormatDurationSexagesimal(ctx, start),
 	}
 	if length > 0 {
 		args = append(args, []string{
-			"-t", FormatDurationSexagesimal(length),
+			"-t", FormatDurationSexagesimal(ctx, length),
 		}...)
 	}
 	args = append(args, []string{
@@ -146,25 +147,25 @@ func VP8Transcode(path string, start, length time.Duration, stderr io.Writer) (r
 		// "-c:v", "libvpx", "-crf", "10",
 		"-f", "webm",
 		"pipe:"}...)
-	return transcodePipe(args, stderr)
+	return transcodePipe(ctx, args, stderr)
 }
 
 // Returns a stream of Chromecast supported matroska.
-func ChromecastTranscode(path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
+func ChromecastTranscode(ctx context.Context, path string, start, length time.Duration, stderr io.Writer) (r io.ReadCloser, err error) {
 	args := []string{
 		"ffmpeg",
-		"-ss", FormatDurationSexagesimal(start),
+		"-ss", FormatDurationSexagesimal(ctx, start),
 		"-i", path,
 		"-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "high", "-level", "5.0",
 		"-movflags", "+faststart",
 	}
 	if length > 0 {
 		args = append(args, []string{
-			"-t", FormatDurationSexagesimal(length),
+			"-t", FormatDurationSexagesimal(ctx, length),
 		}...)
 	}
 	args = append(args, []string{
 		"-f", "mp4",
 		"pipe:"}...)
-	return transcodePipe(args, stderr)
+	return transcodePipe(ctx, args, stderr)
 }

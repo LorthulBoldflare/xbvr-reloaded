@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -18,7 +20,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/session"
@@ -158,7 +159,7 @@ type DeoScenePassthrough struct {
 	ChromaKey        DeoSceneChromaKey    `json:"chromakey"`
 }
 
-func isDeoAuthEnabled() bool {
+func isDeoAuthEnabled(ctx context.Context) bool {
 	if config.Config.Interfaces.DeoVR.AuthEnabled &&
 		config.Config.Interfaces.DeoVR.Username != "" &&
 		config.Config.Interfaces.DeoVR.Password != "" {
@@ -173,8 +174,8 @@ func isDeoAuthEnabled() bool {
 // authenticated request is idempotent and self-heals the shared cookie jar
 // after a server restart. No-op when player auth is disabled; clients that
 // ignore Set-Cookie are unaffected. Marks the auth log entry accordingly.
-func setPlayerSessionCookie(e *authlog.Entry, resp *restful.Response) {
-	cookie := config.PlayerSessionCookie()
+func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, resp *restful.Response) {
+	cookie := config.PlayerSessionCookie(ctx)
 	if cookie == nil {
 		return
 	}
@@ -182,7 +183,7 @@ func setPlayerSessionCookie(e *authlog.Entry, resp *restful.Response) {
 	e.CookieMinted = true
 }
 
-func getProto(req *restful.Request) string {
+func getProto(ctx context.Context, req *restful.Request) string {
 	// If XBVR is being run behind a reverse proxy, we will use the industry
 	// standard header X-Forwarded-Proto to set the correct protocol (HTTP or HTTPS)
 	// for the generated links.
@@ -193,7 +194,7 @@ func getProto(req *restful.Request) string {
 	return proto
 }
 
-func setDeoPlayerHost(req *restful.Request) {
+func setDeoPlayerHost(ctx context.Context, req *restful.Request) {
 	deoIP := req.Request.RemoteAddr
 	lastColon := strings.LastIndex(deoIP, ":")
 
@@ -201,13 +202,14 @@ func setDeoPlayerHost(req *restful.Request) {
 		deoIP = deoIP[:lastColon]
 	}
 	if deoIP != session.DeoPlayerHost {
-		common.Log.Infof("DeoVR Player connecting from %v", deoIP)
+		slog.InfoContext(ctx, "DeoVR Player connecting", "addr", deoIP)
 		session.DeoPlayerHost = deoIP
-		session.DeoRequestHost = getProto(req) + "://" + req.Request.Host
+		session.DeoRequestHost = getProto(ctx, req) + "://" + req.Request.Host
 	}
 }
 
 func restfulAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
+	ctx := req.Request.Context()
 	// Buffer the raw body for the auth log and restore it for downstream
 	// consumers (BodyParameter reads the form body).
 	var rawBody []byte
@@ -215,10 +217,10 @@ func restfulAuthFilter(req *restful.Request, resp *restful.Response, chain *rest
 		rawBody, _ = io.ReadAll(req.Request.Body)
 		req.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	}
-	e := authlog.Start("deovr", req.Request, rawBody)
+	e := authlog.Start(ctx, "deovr", req.Request, rawBody)
 	defer e.Done()
 
-	if isDeoAuthEnabled() {
+	if isDeoAuthEnabled(ctx) {
 		authState := "0"
 
 		username, _ := req.BodyParameter("login")
@@ -257,7 +259,7 @@ func restfulAuthFilter(req *restful.Request, resp *restful.Response, chain *rest
 	} else {
 		e.Note("player auth disabled, allowing request")
 	}
-	setPlayerSessionCookie(e, resp)
+	setPlayerSessionCookie(ctx, e, resp)
 	chain.ProcessFilter(req, resp)
 }
 
@@ -322,6 +324,7 @@ func (i DeoVRDeeplinkResource) WebService() *restful.WebService {
 }
 
 func (i DeoVRDeeplinkResource) getSceneDeeplink(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		resp.WriteErrorString(http.StatusNotFound, "DeoVR interface is disabled")
 		return
@@ -340,12 +343,12 @@ func (i DeoVRDeeplinkResource) getSceneDeeplink(req *restful.Request, resp *rest
 	// Host / X-Forwarded-Proto.
 	baseURL := config.Config.Server.PublicURL
 	if baseURL == "" {
-		baseURL = getProto(req) + "://" + req.Request.Host
+		baseURL = getProto(ctx, req) + "://" + req.Request.Host
 	}
 
-	payload, err := buildDeoScenePayload(sceneID, baseURL)
+	payload, err := buildDeoScenePayload(ctx, sceneID, baseURL)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		resp.WriteErrorString(http.StatusNotFound, "scene not found")
 		return
 	}
@@ -354,18 +357,19 @@ func (i DeoVRDeeplinkResource) getSceneDeeplink(req *restful.Request, resp *rest
 }
 
 func (i DeoVRResource) getDeoFile(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
 
-	setDeoPlayerHost(req)
+	setDeoPlayerHost(ctx, req)
 
 	dnt := ""
 	if config.Config.Interfaces.DeoVR.RemoteEnabled || !config.Config.Interfaces.DeoVR.TrackWatchTime {
 		dnt = "?dnt=true"
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
@@ -407,6 +411,7 @@ func (i DeoVRResource) getDeoFile(req *restful.Request, resp *restful.Response) 
 }
 
 func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
@@ -416,11 +421,11 @@ func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response)
 		return
 	}
 
-	setDeoPlayerHost(req)
+	setDeoPlayerHost(ctx, req)
 
-	payload, err := buildDeoScenePayload(sceneID, session.DeoRequestHost)
+	payload, err := buildDeoScenePayload(ctx, sceneID, session.DeoRequestHost)
 	if err != nil {
-		log.Error(err)
+		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
@@ -433,13 +438,13 @@ func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response)
 // player endpoint passes session.DeoRequestHost, the deeplink endpoint the
 // configured public URL (falling back to the request host). The helper
 // deliberately does not touch session globals.
-func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
+func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (interface{}, error) {
 	dnt := ""
 	if config.Config.Interfaces.DeoVR.RemoteEnabled || !config.Config.Interfaces.DeoVR.TrackWatchTime {
 		dnt = "?dnt=true"
 	}
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var scene models.Scene
 	err := db.Preload("Cast").
@@ -483,7 +488,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 	var sources []DeoSceneEncoding
 	var sourcesSpatial []DeoSceneEncoding
 	var videoFiles []models.File
-	videoFiles, err = scene.GetVideoFilesSorted(config.Config.Interfaces.Players.VideoSortSeq)
+	videoFiles, err = scene.GetVideoFilesSorted(ctx, config.Config.Interfaces.Players.VideoSortSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +506,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 					Height:     height,
 					Width:      width,
 					Size:       file.Size,
-					URL:        fmt.Sprintf("%v/api/dms/file/%v/%v%v", baseURL, file.ID, scene.GetFunscriptTitle(), dnt),
+					URL:        fmt.Sprintf("%v/api/dms/file/%v/%v%v", baseURL, file.ID, scene.GetFunscriptTitle(ctx), dnt),
 				},
 			},
 		}
@@ -521,7 +526,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 
 	var deoScriptFiles []DeoSceneScriptFile
 	var scriptFiles []models.File
-	scriptFiles, err = scene.GetScriptFilesSorted(config.Config.Interfaces.Players.ScriptSortSeq)
+	scriptFiles, err = scene.GetScriptFilesSorted(ctx, config.Config.Interfaces.Players.ScriptSortSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +542,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 
 	var deoHSPFiles []DeoSceneHSPFile
 	var hspFiles []models.File
-	hspFiles, err = scene.GetHSPFiles()
+	hspFiles, err = scene.GetHSPFiles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +616,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 	_ = chromaKey
 	if gjson.Valid(scene.ChromaKey) {
 		if err := json.Unmarshal([]byte(scene.ChromaKey), &ckdata); err != nil {
-			fmt.Println("Error:", err)
+			slog.ErrorContext(ctx, "Error", "error", err)
 		}
 		result := gjson.Get(scene.ChromaKey, "hasAlpha")
 		if !result.Exists() || ckdata["hasAlpha"] == "" {
@@ -623,7 +628,7 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 		// Convert back to JSON string
 		ckup, err := json.Marshal(ckdata)
 		if err != nil {
-			fmt.Println("Error:", err)
+			slog.ErrorContext(ctx, "Error", "error", err)
 		}
 		chromaKey = gjson.ParseBytes(ckup)
 	} else if hasAlpha {
@@ -711,14 +716,15 @@ func buildDeoScenePayload(sceneID string, baseURL string) (interface{}, error) {
 }
 
 func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Response) {
-	common.Log.Infof("getDeoLibrary called, enabled %v", config.Config.Interfaces.DeoVR.Enabled)
+	ctx := req.Request.Context()
+	slog.InfoContext(ctx, "getDeoLibrary called", "enabled", config.Config.Interfaces.DeoVR.Enabled)
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
 
-	setDeoPlayerHost(req)
+	setDeoPlayerHost(ctx, req)
 
-	db, _ := models.GetDB()
+	db, _ := models.GetDB(ctx)
 
 	var sceneLists []DeoListScenes
 
@@ -732,10 +738,10 @@ func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Respons
 			r.IsAccessible = optional.NewBool(true)
 			r.IsAvailable = optional.NewBool(true)
 
-			summaries := models.QuerySceneSummaries(r)
+			summaries := models.QuerySceneSummaries(ctx, r)
 			sceneLists = append(sceneLists, DeoListScenes{
 				Name: savedPlaylists[i].Name,
-				List: scenesToDeoList(req, summaries),
+				List: scenesToDeoList(ctx, req, summaries),
 			})
 		}
 	}
@@ -751,7 +757,7 @@ func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Respons
 
 	sceneLists = append(sceneLists, DeoListScenes{
 		Name: "Unmatched",
-		List: filesToDeoList(req, unmatched),
+		List: filesToDeoList(ctx, req, unmatched),
 	})
 
 	resp.WriteHeaderAndEntity(http.StatusOK, DeoLibrary{
@@ -760,8 +766,8 @@ func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Respons
 	})
 }
 
-func scenesToDeoList(req *restful.Request, scenes []models.SceneSummary) []DeoListItem {
-	setDeoPlayerHost(req)
+func scenesToDeoList(ctx context.Context, req *restful.Request, scenes []models.SceneSummary) []DeoListItem {
+	setDeoPlayerHost(ctx, req)
 
 	list := make([]DeoListItem, 0)
 	for i := range scenes {
@@ -776,8 +782,8 @@ func scenesToDeoList(req *restful.Request, scenes []models.SceneSummary) []DeoLi
 	return list
 }
 
-func filesToDeoList(req *restful.Request, files []models.File) []DeoListItem {
-	setDeoPlayerHost(req)
+func filesToDeoList(ctx context.Context, req *restful.Request, files []models.File) []DeoListItem {
+	setDeoPlayerHost(ctx, req)
 
 	dnt := ""
 	if config.Config.Interfaces.DeoVR.RemoteEnabled || !config.Config.Interfaces.DeoVR.TrackWatchTime {
