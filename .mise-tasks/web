@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Build the new UI (React/Vite)"
+set -e
+cd "${MISE_ORIGINAL_CWD:-$PWD}"
+npm --prefix web install
+npm --prefix web run build

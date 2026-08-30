@@ -19,4 +19,7 @@ yarn-error.log
 xbvr.exe
 
 .kilo/
-mise.*
+mise.local.toml
+
+.mise-tasks/*-local
+/bin/
