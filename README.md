@@ -61,12 +61,9 @@ Enjoy!
 
 Make sure you have following installed:
 
-- Go 1.24
-- Node.js 22.x
-- Yarn 1.17.x
-- air (run `go install github.com/cosmtrek/air@latest` outside project directory)
+- Mise-en-place 2026.8.14
 
-Once all of the above is installed, running `yarn dev` from project directory launches file-watchers providing livereload for both Go and JavaScript.
+Just run `mise run build`.
 
 ### How To
 

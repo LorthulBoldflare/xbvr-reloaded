@@ -1,5 +1,5 @@
 [tools]
 ffmpeg = "9.0.1"
-go = "1.25.0"
+go = "1.27.0"
 node = "26.7.0"
-npm = "latest"
+yarn = "1.22.22"

@@ -5,14 +5,14 @@ XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving tw
 ## Repository layout
 
 - `pkg/` — Go backend. `pkg/api` REST resources (go-restful), `pkg/server` static/media serving + auth, `pkg/models` GORM models + query builders, `pkg/config` config/state (envconfig defaults, KV store), `pkg/tasks` background jobs/cron, `pkg/scrape` scrapers.
-- `ui/` — **old UI** (Vue 2 + Buefy + vue-cli). Feature-complete; kept for reference/back-compat. Do not extend unless asked; do not break it.
+- `ui/` — **old UI** (Vue 2 + Buefy + vue-cli). Feature-complete; kept for reference/back-compat. Do not extend unless asked; do not break it. Fully self-contained: `ui/package.json` + `ui/yarn.lock` + `ui/eslint.config.js` live inside `ui/` (install with `cd ui && yarn install --ignore-engines`). The project root holds no npm/yarn files; all installs use yarn.
 - `web/` — **new UI** (React 18 + TypeScript strict + Vite + Tailwind v4, `@tanstack/react-query`, `zustand`, `wampy`), served at `/web/` via `web/fs.go` (embeds `web/dist`, SPA history-mode fallback). This is where new UI work happens.
 
 ## Build & test
 
-- Tasks live as file tasks in `.mise-tasks/`. `mise run web` — install + build the new UI (`npm --prefix web install && npm --prefix web run build`).
+- Tasks live as file tasks in `.mise-tasks/`. `mise run web` — install + build the new UI (`cd web && yarn install && yarn build`); `mise run dev` — dev watchers (air + both UIs).
 - `mise run ui` / `mise run build` — old UI / full local binary (embeds both UIs; `go build` requires both `ui/dist` and `web/dist` to exist). Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds the worktree; `build` injects `main.version/commit/branch/date` from git via ldflags (version = current short commit, not the `CURRENT` default) and writes the binary to `bin/xbvr`.
-- `cd web && npm run build` runs `tsc --noEmit` + `vite build` — must stay clean.
+- `cd web && yarn build` runs `tsc --noEmit` + `vite build` — must stay clean.
 - `go build -tags=json1 ./...`, `go vet ./...`, `go test ./pkg/...` — must stay clean. Add Go tests for new server behavior (see `pkg/models/model_scene_filesort_test.go` for the in-memory sqlite pattern).
 
 ## New UI (`web/`) styleguide

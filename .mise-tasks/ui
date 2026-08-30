@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build the old UI (Vue 2)"
 set -e
-cd "${MISE_ORIGINAL_CWD:-$PWD}"
-npm install
-npm run build
+cd "${MISE_ORIGINAL_CWD:-$PWD}/ui"
+yarn install --ignore-engines
+yarn build

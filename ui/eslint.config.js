@@ -6,19 +6,19 @@ const babelParser = require('@babel/eslint-parser')
 module.exports = [
   ...pluginVue.configs['flat/essential'],
   {
-    files: ['ui/src/**/*.{js,vue}'],
+    files: ['src/**/*.{js,vue}'],
     languageOptions: {
       parserOptions: {
         parser: babelParser,
         sourceType: 'module',
         ecmaVersion: 'latest',
         requireConfigFile: false,
-        babelOptions: { configFile: './ui/babel.config.js' }
+        babelOptions: { configFile: './babel.config.js' }
       }
     },
     rules: {}
   },
   {
-    ignores: ['ui/dist/**', 'node_modules/**']
+    ignores: ['dist/**', 'node_modules/**']
   }
 ]

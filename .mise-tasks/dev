@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run dev watchers: air (Go) + old UI + new UI"
+set -e
+cd "${MISE_ORIGINAL_CWD:-$PWD}"
+trap 'kill 0' EXIT
+go generate
+(cd ui && yarn build:watch) &
+(cd web && yarn dev) &
+air
