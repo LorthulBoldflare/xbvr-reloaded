@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
-	_ "github.com/xbapps/xbvr/pkg/otel"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // Player detection: a request looks like it comes from a known VR player
