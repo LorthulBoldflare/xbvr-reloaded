@@ -357,9 +357,15 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 
 	httpAddr := fmt.Sprintf("%v:%v", config.Config.Server.BindAddress, config.Config.Server.Port)
 	if common.EnvConfig.DebugRequests {
-		slog.ErrorContext(ctx, "HTTP server failed", "error", http.ListenAndServe(httpAddr, requestLogMiddleware(ctx, handler)))
+		if err := http.ListenAndServe(httpAddr, requestLogMiddleware(handler)); err != nil {
+			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
+			os.Exit(1)
+		}
 	} else {
-		slog.ErrorContext(ctx, "HTTP server failed", "error", http.ListenAndServe(httpAddr, handler))
+		if err := http.ListenAndServe(httpAddr, handler); err != nil {
+			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
+			os.Exit(1)
+		}
 	}
 }
 
@@ -411,11 +417,13 @@ func diskCache(ctx context.Context, path string) *diskcache.Cache {
 	return diskcache.NewWithDiskv(d)
 }
 
-// requestLogMiddleware logs each request at Debug level; it replaces the
-// former third-party gowww/log DebugRequests middleware.
-func requestLogMiddleware(ctx context.Context, next http.Handler) http.Handler {
+// requestLogMiddleware logs each request at Info level; it replaces the
+// former third-party gowww/log DebugRequests middleware. The middleware is
+// only installed when DebugRequests is set, so Info keeps DEBUG_REQUESTS
+// working independently of the DEBUG flag (which controls the global level).
+func requestLogMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		slog.DebugContext(r.Context(), "request", "method", r.Method, "path", r.URL.RequestURI(), "remote", r.RemoteAddr)
+		slog.InfoContext(r.Context(), "request", "method", r.Method, "path", r.URL.RequestURI(), "remote", r.RemoteAddr)
 		next.ServeHTTP(w, r)
 	})
 }

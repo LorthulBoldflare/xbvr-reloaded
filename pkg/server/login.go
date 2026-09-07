@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
+	_ "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // Player detection: a request looks like it comes from a known VR player
@@ -113,6 +114,8 @@ const loginPage = `<!DOCTYPE html>
 `
 
 func serveLoginPage(ctx context.Context, w http.ResponseWriter, status int) {
+	ctx, span := XBVRTrace.Start(ctx, "server.serveLoginPage")
+	defer span.End()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	io.WriteString(w, loginPage)

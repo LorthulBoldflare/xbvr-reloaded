@@ -99,7 +99,7 @@ func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoA
 		return mcpTextResult(ctx, "A storage rescan is already running"), nil, nil
 	}
 
-	go tasks.RescanVolumes(ctx, -1)
+	go tasks.RescanVolumes(context.Background(), -1) // TODO: Get from ctx
 	return mcpTextResult(ctx, "Rescan of all storage folders started"), nil, nil
 }
 
@@ -109,7 +109,7 @@ func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcp
 		return mcpTextResult(ctx, "Preview generation is already running: "+string(status)), nil, nil
 	}
 
-	go tasks.GeneratePreviews(ctx, nil)
+	go tasks.GeneratePreviews(context.Background(), nil) // TODO: Get from ctx
 	return mcpTextResult(ctx, "Preview generation started"), nil, nil
 }
 

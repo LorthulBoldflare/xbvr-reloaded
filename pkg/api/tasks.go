@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,8 +139,7 @@ func (i TaskResource) rescan(req *restful.Request, resp *restful.Response) {
 }
 
 func (i TaskResource) sceneRrefresh(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.RefreshSceneStatuses(ctx)
+	go tasks.RefreshSceneStatuses(context.Background()) // TODO: Get from req.Request.Context()
 }
 
 // triggerWebhook executes one of the configured webhooks (Options -> Storage
@@ -202,22 +202,19 @@ func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Respons
 }
 
 func (i TaskResource) cleanTags(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.CleanTags(ctx)
+	go tasks.CleanTags(context.Background()) // TODO: Get from req.Request.Context()
 }
 
 func (i TaskResource) index(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.SearchIndex(ctx)
+	go tasks.SearchIndex(context.Background()) // TODO: Get from req.Request.Context()
 }
 
 func (i TaskResource) scrape(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
 	qSiteID := req.QueryParameter("site")
 	if qSiteID == "" {
 		qSiteID = "_enabled"
 	}
-	go tasks.Scrape(ctx, qSiteID, "", "")
+	go tasks.Scrape(context.Background(), qSiteID, "", "") // TODO: Get from req.Request.Context()
 }
 func (i TaskResource) singleScrape(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
@@ -315,12 +312,13 @@ func (i TaskResource) restoreBundle(req *restful.Request, resp *restful.Response
 		}
 	}
 
-	go tasks.RestoreBundle(ctx, r)
+	// Detach from the request context: the restore keeps running after the
+	// handler returns, and a request-scoped ctx would cancel it immediately.
+	go tasks.RestoreBundle(context.Background(), r) // TODO: Get from req.Request.Context()
 }
 
 func (i TaskResource) previewGenerate(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.GeneratePreviews(ctx, nil)
+	go tasks.GeneratePreviews(context.Background(), nil) // TODO: Get from req.Request.Context()
 }
 
 func (i TaskResource) previewStop(req *restful.Request, resp *restful.Response) {
@@ -344,7 +342,7 @@ func (i TaskResource) scrapeJAVR(req *restful.Request, resp *restful.Response) {
 	}
 
 	if r.Query != "" {
-		go tasks.ScrapeJAVR(ctx, r.Query, r.Scraper)
+		go tasks.ScrapeJAVR(context.Background(), r.Query, r.Scraper) // TODO: Get from req.Request.Context()
 	}
 }
 
@@ -363,10 +361,9 @@ func (i TaskResource) scrapeTPDB(req *restful.Request, resp *restful.Response) {
 			resp.WriteErrorString(http.StatusBadRequest, "scene URL is not allowed: "+err.Error())
 			return
 		}
-		go tasks.ScrapeTPDB(ctx, strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl))
+		go tasks.ScrapeTPDB(context.Background(), strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl)) // TODO: Get from req.Request.Context()
 	}
 }
 func (i TaskResource) relink_alt_aource_scenes(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.MatchAlternateSources(ctx)
+	go tasks.MatchAlternateSources(context.Background()) // TODO: Get from req.Request.Context()
 }

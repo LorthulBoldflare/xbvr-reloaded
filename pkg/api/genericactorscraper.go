@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -15,8 +16,7 @@ type RequestActorScrape struct {
 }
 
 func (i ExternalReference) genericActorScraper(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
-	go tasks.ScrapeActors(ctx)
+	go tasks.ScrapeActors(context.Background()) // TODO: Get from req.Request.Context()
 }
 
 func (i ExternalReference) genericSingleActorScraper(req *restful.Request, resp *restful.Response) {
@@ -33,7 +33,6 @@ func (i ExternalReference) genericSingleActorScraper(req *restful.Request, resp 
 }
 
 func (i ExternalReference) genericActorScraperBySite(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
 	siteId := req.PathParameter("site-id")
-	go tasks.ScrapeActorBySite(ctx, siteId)
+	go tasks.ScrapeActorBySite(context.Background(), siteId) // TODO: Get from req.Request.Context()
 }

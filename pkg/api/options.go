@@ -1047,8 +1047,10 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 	}
 
 	if _, err := os.Stat(destFile); os.IsNotExist(err) {
-		// Preview file does not exist, generate it
+		// Preview file does not exist, generate it. Run detached from the
+		// request context so the render survives the handler returning.
 		go func() {
+			ctx := context.Background() // TODO: Get from ctx
 			tasks.RenderPreview(
 				ctx,
 				files[0].GetPath(ctx),
