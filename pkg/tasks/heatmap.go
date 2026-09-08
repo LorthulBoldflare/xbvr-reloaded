@@ -71,6 +71,7 @@ func GenerateHeatmaps(ctx context.Context) {
 		db.Model(&models.File{}).Preload("Volume").Where("type = ?", "script").Where("has_heatmap = ?", false).Find(&scriptfiles)
 
 		for i, file := range scriptfiles {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.renderHeatmapFile")
 			if (i % 50) == 0 {
 				tlog.InfoContext(ctx, "Generating heatmaps", "index", i+1, "total", len(scriptfiles))
 			}
@@ -96,6 +97,7 @@ func GenerateHeatmaps(ctx context.Context) {
 					}
 				}
 			}
+			span.End()
 		}
 	}
 }

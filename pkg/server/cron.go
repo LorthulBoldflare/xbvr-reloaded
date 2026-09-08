@@ -30,14 +30,14 @@ func SetupCron(ctx context.Context) {
 	// cron's default logger writes to stdout; bridge it into slog.
 	cronInstance = cron.New(cron.WithLogger(common.CronLogBridge{}))
 	if _, err := cronInstance.AddFunc("@every 2s", func() {
-		ctx, span := XBVRTrace.Start(ctx, "server.deadSessionCheckCron", trace.WithNewRoot())
+		ctx, span := newCronSpan(ctx, "server.deadSessionCheckCron")
 		defer span.End()
 		session.CheckForDeadSession(ctx)
 	}); err != nil {
 		slog.WarnContext(ctx, "Failed to setup dead-session check task", "error", err)
 	}
 	if _, err := cronInstance.AddFunc("@every 6h", func() {
-		ctx, span := XBVRTrace.Start(ctx, "server.calculateCacheSizesCron", trace.WithNewRoot())
+		ctx, span := newCronSpan(ctx, "server.calculateCacheSizesCron")
 		defer span.End()
 		tasks.CalculateCacheSizes(ctx)
 	}); err != nil {
@@ -75,6 +75,7 @@ func SetupCron(ctx context.Context) {
 	cronInstance.Start()
 
 	go tasks.CalculateCacheSizes(ctx)
+	go tasks.RefreshLibraryMetrics(ctx)
 
 	if config.Config.Cron.RescrapeSchedule.RunAtStartDelay > 0 {
 		time.AfterFunc(time.Duration(config.Config.Cron.RescrapeSchedule.RunAtStartDelay)*time.Minute, func() { scrapeCron(ctx) })
@@ -103,8 +104,22 @@ func SetupCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Link Scenes Task at "+fmt.Sprint(cronInstance.Entry(linkScenesTask).Next))
 }
 
+// newCronSpan starts a new root span for a cron-scheduled job. Cron work is
+// timer-driven and not attributable to an HTTP request, so it must not nest
+// under a stale request span; instead it starts a fresh root and links back
+// to the span active in the triggering context so the job's origin stays
+// traceable (see the instrumentation policy in AGENTS.md).
+func newCronSpan(ctx context.Context, name string) (context.Context, trace.Span) {
+	prev := trace.SpanFromContext(ctx).SpanContext()
+	opts := []trace.SpanStartOption{trace.WithNewRoot()}
+	if prev.IsValid() {
+		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: prev}))
+	}
+	return XBVRTrace.Start(ctx, name, opts...)
+}
+
 func scrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.scrapeCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.Scrape(ctx, "_enabled", "", "")
@@ -113,7 +128,7 @@ func scrapeCron(ctx context.Context) {
 }
 
 func rescanCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.rescanCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.rescanCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.RescanVolumes(ctx, -1)
@@ -121,7 +136,7 @@ func rescanCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
 }
 func actorRescrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.actorRescrapeCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.actorRescrapeCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.ScrapeActors(ctx)
@@ -129,7 +144,7 @@ func actorRescrapeCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Actor Rescrape Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
 }
 func stashdbRescrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.stashdbRescrapeCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.stashdbRescrapeCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		api.StashdbRunAll(ctx)
@@ -138,7 +153,7 @@ func stashdbRescrapeCron(ctx context.Context) {
 }
 
 func linkScenesCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.linkScenesCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.linkScenesCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.MatchAlternateSources(ctx)
@@ -149,7 +164,7 @@ func linkScenesCron(ctx context.Context) {
 var previewGenerateInProgress = false
 
 func generatePreviewCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.generatePreviewCron", trace.WithNewRoot())
+	ctx, span := newCronSpan(ctx, "server.generatePreviewCron")
 	defer span.End()
 	if !session.HasActiveSession(ctx) || !previewGenerateInProgress {
 		previewGenerateInProgress = true

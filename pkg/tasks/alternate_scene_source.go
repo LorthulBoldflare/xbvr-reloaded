@@ -14,6 +14,11 @@ import (
 	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	matchAlternateSourcesRunsCounter, _ = Meter().Int64Counter("xbvr.tasks.match_alternate_sources.runs", metric.WithDescription("Number of alternate-scene matching runs"))
 )
 
 func AddAlternateSceneSource(ctx context.Context, db *gorm.DB, scrapedScene models.ScrapedScene) {
@@ -51,6 +56,7 @@ func AddAlternateSceneSource(ctx context.Context, db *gorm.DB, scrapedScene mode
 func MatchAlternateSources(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.MatchAlternateSources")
 	defer span.End()
+	matchAlternateSourcesRunsCounter.Add(ctx, 1)
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Matching scenes from alternate sources")
 	commonDb, _ := models.GetCommonDB(ctx)
@@ -78,190 +84,194 @@ func MatchAlternateSources(ctx context.Context) {
 	}
 	lastProgressUpdate := time.Now()
 	for cnt, altsource := range unmatchedScenes {
-		if time.Since(lastProgressUpdate) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
-			tlog.InfoContext(ctx, "Matching alternate scene sources", "current", cnt, "total", len(unmatchedScenes))
-			lastProgressUpdate = time.Now()
-		}
-		var unmatchedSceneData models.SceneAlternateSource
-		var possiblematchs []models.Scene
-		var site models.Site
-		var matchParams models.AltSrcMatchParams
-		json.Unmarshal([]byte(altsource.ExternalData), &unmatchedSceneData)
-		site.GetIfExist(ctx, strings.TrimPrefix(altsource.ExternalSource, "alternate scene "))
-		err := matchParams.UnmarshalParams(site.MatchingParams)
-		if err != nil {
-			tlog.InfoContext(ctx, "Cannot read Matching parameters", "site", site.Name, "err", err)
-			continue
-		}
-		if matchParams.DelayLinking > 0 {
-			skipDate := altsource.ExternalDate.AddDate(0, 0, matchParams.DelayLinking)
-			if skipDate.After(time.Now()) {
-				continue
+		func() {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.matchAltSource")
+			defer span.End()
+			if time.Since(lastProgressUpdate) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
+				tlog.InfoContext(ctx, "Matching alternate scene sources", "current", cnt, "total", len(unmatchedScenes))
+				lastProgressUpdate = time.Now()
 			}
-		}
-
-		if !matchParams.IgnoreReleasedBefore.IsZero() {
-			if unmatchedSceneData.Scene.ReleaseDate.Before(matchParams.IgnoreReleasedBefore) {
-				continue
-			}
-		} else {
-			if !config.Config.Advanced.IgnoreReleasedBefore.IsZero() {
-				if unmatchedSceneData.Scene.ReleaseDate.Before(config.Config.Advanced.IgnoreReleasedBefore) {
-					continue
-				}
-			}
-		}
-
-		tmpTitle := strings.ReplaceAll(strings.ReplaceAll(unmatchedSceneData.Scene.Title, " and ", "&"), "+", "&")
-		for _, char := range `'- :!?"/.,@()–` {
-			tmpTitle = strings.ReplaceAll(tmpTitle, string(char), "")
-		}
-		commonDb.Preload("Cast").Where(`replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(title,'''',''),'-',''),' ',''),':',''),'!',''),'?',''),'"',''),'/',''),'.',''),',',''),' and ','&'),'@',''),')',''),'(',''), '+','&'),'–','') like ? and scraper_id = ?`,
-			tmpTitle, unmatchedSceneData.MasterSiteId).Find(&possiblematchs)
-
-		if len(possiblematchs) == 1 {
-			found := false
-			// check not already linked, if we update unnessarily, it will mess up the sort by "Released on Alternate Sites" sort option
-			for _, link := range altsource.XbvrLinks {
-				if link.InternalDbId == possiblematchs[0].ID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: possiblematchs[0].ID, InternalNameId: possiblematchs[0].SceneID,
-					ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: 10000, UdfDatetime1: time.Now()})
-			}
-		} else {
-			// build the search query based on the sites matching params
-			ignoreChars := `+-=&|><!(){}[]^\"~*?:\\/_–`
-			title := unmatchedSceneData.Scene.Title
-			for _, char := range ignoreChars {
-				title = strings.ReplaceAll(title, string(char), " ")
-			}
-
-			desc := unmatchedSceneData.Scene.Synopsis
-			for _, char := range ignoreChars {
-				desc = strings.ReplaceAll(desc, string(char), " ")
-			}
-
-			// get the name from the master site, thats what's in the search indexes
-			sitename := ""
-			var masterSite models.Site
-			masterSite.GetIfExist(ctx, unmatchedSceneData.MasterSiteId)
-			sitename = masterSite.Name
-			if strings.Index(masterSite.Name, `(`) > 0 {
-				sitename = masterSite.Name[:strings.Index(masterSite.Name, `(`)-1]
-			}
-
-			q := fmt.Sprintf(`+site:"%s" title:"%s"^%v`, sitename, title, matchParams.BoostTitleExact)
-			for _, word := range strings.Fields(title) {
-				q = fmt.Sprintf(`%s title:%s^%v`, q, word, matchParams.BoostTitleAnyWords)
-			}
-
-			if matchParams.CastMatchType == "should" {
-				for _, actor := range unmatchedSceneData.Scene.Cast {
-					q = fmt.Sprintf(`%s cast:"%s"^%v`, q, actor.Name, matchParams.BoostCast)
-					// split to indivual words as well, eg handles cases like "someone baberoticvr" or one site only using a first name
-					// but lower the boosting a bit
-					words := strings.Fields(actor.Name)
-					for _, word := range words {
-						q = fmt.Sprintf(`%s cast:%s^%0.2f`, q, word, matchParams.BoostCast*0.75)
-					}
-				}
-			}
-
-			if matchParams.DurationMatchType != "do not" {
-				// note: no boosting for duration, doesn't appear to work except on ranges, where it must be within the range anyway
-				if matchParams.DurationMatchType == "must" {
-					matchParams.DurationRangeLess = 0
-					matchParams.DurationRangeMore = 0
-				}
-				if unmatchedSceneData.Scene.Duration >= matchParams.DurationMin {
-					if matchParams.DurationRangeLess+matchParams.DurationRangeMore > 1 {
-						q = fmt.Sprintf("%s duration: %v duration:>=%v duration:<=%v", q, unmatchedSceneData.Scene.Duration, unmatchedSceneData.Scene.Duration-matchParams.DurationRangeLess, unmatchedSceneData.Scene.Duration+matchParams.DurationRangeMore)
-					} else {
-						q = fmt.Sprintf("%s duration: %v", q, unmatchedSceneData.Scene.Duration)
-					}
-				}
-			}
-
-			if matchParams.ReleasedMatchType != "do not" {
-				if matchParams.ReleasedMatchType == "must" {
-					matchParams.ReleasedPrior = 0
-					matchParams.ReleasedAfter = 0
-				}
-				if matchParams.IgnoreReleasedBefore.IsZero() || unmatchedSceneData.Scene.ReleaseDate.After(matchParams.IgnoreReleasedBefore.AddDate(0, 0, -1)) {
-					prefix := ""
-					if matchParams.ReleasedMatchType == "must" {
-						prefix = "+"
-					}
-					q = fmt.Sprintf(`%s %sreleased:>="%s"^%v %sreleased:<="%s"^%v`, q,
-						prefix, unmatchedSceneData.Scene.ReleaseDate.AddDate(0, 0, matchParams.ReleasedPrior*-1).Format("2006-01-02"), matchParams.BoostReleased,
-						prefix, unmatchedSceneData.Scene.ReleaseDate.AddDate(0, 0, matchParams.ReleasedAfter).Format("2006-01-02"), matchParams.BoostReleased)
-				}
-			}
-
-			if matchParams.DescriptionMatchType == "should" { // "must" is not an option for description
-				words := strings.Fields(desc)
-				for _, word := range words {
-					if strings.TrimSpace(word) != "" {
-						q = fmt.Sprintf("%s description: %v^%v", q, strings.TrimSpace(word), matchParams.BoostDescription)
-					}
-				}
-			}
-
-			query := bleve.NewQueryStringQuery(q)
-
-			searchRequest := bleve.NewSearchRequest(query)
-			searchRequest.Fields = []string{"title", "cast", "site", "description", "released"}
-			searchRequest.IncludeLocations = true
-			searchRequest.From = 0
-			searchRequest.Size = 25
-			searchRequest.SortBy([]string{"-_score"})
-
-			searchResults, err := AltSourceSearch(ctx, searchRequest)
+			var unmatchedSceneData models.SceneAlternateSource
+			var possiblematchs []models.Scene
+			var site models.Site
+			var matchParams models.AltSrcMatchParams
+			json.Unmarshal([]byte(altsource.ExternalData), &unmatchedSceneData)
+			site.GetIfExist(ctx, strings.TrimPrefix(altsource.ExternalSource, "alternate scene "))
+			err := matchParams.UnmarshalParams(site.MatchingParams)
 			if err != nil {
-				tlog.ErrorContext(ctx, "Alternate source search failed", "err", err)
-				tlog.ErrorContext(ctx, "Alternate source query", "query", q)
-				continue
+				tlog.InfoContext(ctx, "Cannot read Matching parameters", "site", site.Name, "err", err)
+				return
+			}
+			if matchParams.DelayLinking > 0 {
+				skipDate := altsource.ExternalDate.AddDate(0, 0, matchParams.DelayLinking)
+				if skipDate.After(time.Now()) {
+					return
+				}
 			}
 
-			var extdata models.SceneAlternateSource
-			// remove saving the query later, keep for debug purposes
-			json.Unmarshal([]byte(altsource.ExternalData), &extdata)
-			extdata.Query = q
-			newjson, _ := json.Marshal(extdata)
-			altsource.ExternalData = string(newjson)
-			tmpAltSource := altsource
-			tmpAltSource.XbvrLinks = nil
-			// save the updated query used, but don't update the links
-			tmpAltSource.Save(ctx)
-			if len(searchResults.Hits) > 0 {
-				var scene models.Scene
-				idx := 0
-				// check the scene found by search isn't deleted, ie scene.ID == 0
-				for idx < len(searchResults.Hits) && scene.ID == 0 {
-					scene.GetIfExist(ctx, searchResults.Hits[idx].ID)
-					idx += 1
+			if !matchParams.IgnoreReleasedBefore.IsZero() {
+				if unmatchedSceneData.Scene.ReleaseDate.Before(matchParams.IgnoreReleasedBefore) {
+					return
+				}
+			} else {
+				if !config.Config.Advanced.IgnoreReleasedBefore.IsZero() {
+					if unmatchedSceneData.Scene.ReleaseDate.Before(config.Config.Advanced.IgnoreReleasedBefore) {
+						return
+					}
+				}
+			}
+
+			tmpTitle := strings.ReplaceAll(strings.ReplaceAll(unmatchedSceneData.Scene.Title, " and ", "&"), "+", "&")
+			for _, char := range `'- :!?"/.,@()–` {
+				tmpTitle = strings.ReplaceAll(tmpTitle, string(char), "")
+			}
+			commonDb.Preload("Cast").Where(`replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(title,'''',''),'-',''),' ',''),':',''),'!',''),'?',''),'"',''),'/',''),'.',''),',',''),' and ','&'),'@',''),')',''),'(',''), '+','&'),'–','') like ? and scraper_id = ?`,
+				tmpTitle, unmatchedSceneData.MasterSiteId).Find(&possiblematchs)
+
+			if len(possiblematchs) == 1 {
+				found := false
+				// check not already linked, if we update unnessarily, it will mess up the sort by "Released on Alternate Sites" sort option
+				for _, link := range altsource.XbvrLinks {
+					if link.InternalDbId == possiblematchs[0].ID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: possiblematchs[0].ID, InternalNameId: possiblematchs[0].SceneID,
+						ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: 10000, UdfDatetime1: time.Now()})
+				}
+			} else {
+				// build the search query based on the sites matching params
+				ignoreChars := `+-=&|><!(){}[]^\"~*?:\\/_–`
+				title := unmatchedSceneData.Scene.Title
+				for _, char := range ignoreChars {
+					title = strings.ReplaceAll(title, string(char), " ")
 				}
 
-				if scene.ID > 0 {
-					// check not already linked, if we update unnessarily, it will mess up the sort by "Released on Alternate Sites" sort option
-					found := false
-					for _, link := range altsource.XbvrLinks {
-						if link.InternalDbId == scene.ID {
-							found = true
-							break
+				desc := unmatchedSceneData.Scene.Synopsis
+				for _, char := range ignoreChars {
+					desc = strings.ReplaceAll(desc, string(char), " ")
+				}
+
+				// get the name from the master site, thats what's in the search indexes
+				sitename := ""
+				var masterSite models.Site
+				masterSite.GetIfExist(ctx, unmatchedSceneData.MasterSiteId)
+				sitename = masterSite.Name
+				if strings.Index(masterSite.Name, `(`) > 0 {
+					sitename = masterSite.Name[:strings.Index(masterSite.Name, `(`)-1]
+				}
+
+				q := fmt.Sprintf(`+site:"%s" title:"%s"^%v`, sitename, title, matchParams.BoostTitleExact)
+				for _, word := range strings.Fields(title) {
+					q = fmt.Sprintf(`%s title:%s^%v`, q, word, matchParams.BoostTitleAnyWords)
+				}
+
+				if matchParams.CastMatchType == "should" {
+					for _, actor := range unmatchedSceneData.Scene.Cast {
+						q = fmt.Sprintf(`%s cast:"%s"^%v`, q, actor.Name, matchParams.BoostCast)
+						// split to indivual words as well, eg handles cases like "someone baberoticvr" or one site only using a first name
+						// but lower the boosting a bit
+						words := strings.Fields(actor.Name)
+						for _, word := range words {
+							q = fmt.Sprintf(`%s cast:%s^%0.2f`, q, word, matchParams.BoostCast*0.75)
 						}
 					}
-					if !found {
-						UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
-							ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: int(searchResults.Hits[0].Score), UdfDatetime1: time.Now()})
+				}
+
+				if matchParams.DurationMatchType != "do not" {
+					// note: no boosting for duration, doesn't appear to work except on ranges, where it must be within the range anyway
+					if matchParams.DurationMatchType == "must" {
+						matchParams.DurationRangeLess = 0
+						matchParams.DurationRangeMore = 0
+					}
+					if unmatchedSceneData.Scene.Duration >= matchParams.DurationMin {
+						if matchParams.DurationRangeLess+matchParams.DurationRangeMore > 1 {
+							q = fmt.Sprintf("%s duration: %v duration:>=%v duration:<=%v", q, unmatchedSceneData.Scene.Duration, unmatchedSceneData.Scene.Duration-matchParams.DurationRangeLess, unmatchedSceneData.Scene.Duration+matchParams.DurationRangeMore)
+						} else {
+							q = fmt.Sprintf("%s duration: %v", q, unmatchedSceneData.Scene.Duration)
+						}
+					}
+				}
+
+				if matchParams.ReleasedMatchType != "do not" {
+					if matchParams.ReleasedMatchType == "must" {
+						matchParams.ReleasedPrior = 0
+						matchParams.ReleasedAfter = 0
+					}
+					if matchParams.IgnoreReleasedBefore.IsZero() || unmatchedSceneData.Scene.ReleaseDate.After(matchParams.IgnoreReleasedBefore.AddDate(0, 0, -1)) {
+						prefix := ""
+						if matchParams.ReleasedMatchType == "must" {
+							prefix = "+"
+						}
+						q = fmt.Sprintf(`%s %sreleased:>="%s"^%v %sreleased:<="%s"^%v`, q,
+							prefix, unmatchedSceneData.Scene.ReleaseDate.AddDate(0, 0, matchParams.ReleasedPrior*-1).Format("2006-01-02"), matchParams.BoostReleased,
+							prefix, unmatchedSceneData.Scene.ReleaseDate.AddDate(0, 0, matchParams.ReleasedAfter).Format("2006-01-02"), matchParams.BoostReleased)
+					}
+				}
+
+				if matchParams.DescriptionMatchType == "should" { // "must" is not an option for description
+					words := strings.Fields(desc)
+					for _, word := range words {
+						if strings.TrimSpace(word) != "" {
+							q = fmt.Sprintf("%s description: %v^%v", q, strings.TrimSpace(word), matchParams.BoostDescription)
+						}
+					}
+				}
+
+				query := bleve.NewQueryStringQuery(q)
+
+				searchRequest := bleve.NewSearchRequest(query)
+				searchRequest.Fields = []string{"title", "cast", "site", "description", "released"}
+				searchRequest.IncludeLocations = true
+				searchRequest.From = 0
+				searchRequest.Size = 25
+				searchRequest.SortBy([]string{"-_score"})
+
+				searchResults, err := AltSourceSearch(ctx, searchRequest)
+				if err != nil {
+					tlog.ErrorContext(ctx, "Alternate source search failed", "err", err)
+					tlog.ErrorContext(ctx, "Alternate source query", "query", q)
+					return
+				}
+
+				var extdata models.SceneAlternateSource
+				// remove saving the query later, keep for debug purposes
+				json.Unmarshal([]byte(altsource.ExternalData), &extdata)
+				extdata.Query = q
+				newjson, _ := json.Marshal(extdata)
+				altsource.ExternalData = string(newjson)
+				tmpAltSource := altsource
+				tmpAltSource.XbvrLinks = nil
+				// save the updated query used, but don't update the links
+				tmpAltSource.Save(ctx)
+				if len(searchResults.Hits) > 0 {
+					var scene models.Scene
+					idx := 0
+					// check the scene found by search isn't deleted, ie scene.ID == 0
+					for idx < len(searchResults.Hits) && scene.ID == 0 {
+						scene.GetIfExist(ctx, searchResults.Hits[idx].ID)
+						idx += 1
+					}
+
+					if scene.ID > 0 {
+						// check not already linked, if we update unnessarily, it will mess up the sort by "Released on Alternate Sites" sort option
+						found := false
+						for _, link := range altsource.XbvrLinks {
+							if link.InternalDbId == scene.ID {
+								found = true
+								break
+							}
+						}
+						if !found {
+							UpdateLinks(ctx, commonDb, altsource.ID, models.ExternalReferenceLink{InternalTable: "scenes", InternalDbId: scene.ID, InternalNameId: scene.SceneID,
+								ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: int(searchResults.Hits[0].Score), UdfDatetime1: time.Now()})
+						}
 					}
 				}
 			}
-		}
+		}()
 	}
 	tlog.InfoContext(ctx, "Completed Matching scenes from alternate sources")
 }

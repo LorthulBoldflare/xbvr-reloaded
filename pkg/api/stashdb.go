@@ -18,6 +18,12 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	stashdbRunsCounter, _ = Meter().Int64Counter("xbvr.tasks.stashdb_runs", metric.WithDescription("Number of StashDB refresh runs"))
+	stashdbDuration, _    = Meter().Float64Histogram("xbvr.tasks.stashdb.duration_seconds", metric.WithDescription("Duration of a StashDB refresh run in seconds"))
 )
 
 func (i ExternalReference) refreshStashPerformer(req *restful.Request, resp *restful.Response) {
@@ -681,6 +687,8 @@ func StashdbRunAll(ctx context.Context) {
 			tlog = slog.With("task", "scrape")
 			tlog.InfoContext(ctx, "Stashdb Refresh complete",
 				"elapsed", time.Since(t0).Round(time.Second).String())
+			stashdbRunsCounter.Add(ctx, 1)
+			stashdbDuration.Record(ctx, time.Since(t0).Seconds())
 		}
 	}()
 }

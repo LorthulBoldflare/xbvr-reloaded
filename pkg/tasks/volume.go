@@ -25,6 +25,18 @@ import (
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	rescanRunsCounter, _ = Meter().Int64Counter("xbvr.tasks.rescan.runs", metric.WithDescription("Number of volume rescans performed"))
+
+	localFilesCountGauge, _           = Meter().Float64Gauge("local_files_count", metric.WithDescription("Number of local files in the library"))
+	localFilesSizeGauge, _            = Meter().Float64Gauge("local_files_size", metric.WithDescription("Total size in bytes of local library files"))
+	scenesScrapedGauge, _             = Meter().Float64Gauge("scenes_scraped", metric.WithDescription("Number of scenes in the library"))
+	scenesDownloadedGauge, _          = Meter().Float64Gauge("scenes_downloaded", metric.WithDescription("Number of downloaded scenes"))
+	scenesWatchedOverallGauge, _      = Meter().Float64Gauge("scenes_watched_overall", metric.WithDescription("Number of watched scenes"))
+	scenesDownloadedUnwatchedGauge, _ = Meter().Float64Gauge("scenes_downloaded_unwatched", metric.WithDescription("Number of downloaded but unwatched scenes"))
 )
 
 // The allowed video extensions are set in the config.go file as they now are user configurable
@@ -73,6 +85,7 @@ func RescanVolumes(ctx context.Context, id int) {
 	if !models.CheckLock(ctx, "rescan") {
 		models.CreateLock(ctx, "rescan")
 		defer models.RemoveLock(ctx, "rescan")
+		rescanRunsCounter.Add(ctx, 1)
 
 		tlog := slog.With("task", "rescan")
 		tlog.InfoContext(ctx, "Start scanning volumes")
@@ -90,6 +103,7 @@ func RescanVolumes(ctx context.Context, id int) {
 
 		var scannedLocalVolumeIDs []uint
 		for i := range vol {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.scanVolume")
 			tlog.InfoContext(ctx, "Scanning", "path", vol[i].Path)
 
 			switch vol[i].Type {
@@ -99,6 +113,7 @@ func RescanVolumes(ctx context.Context, id int) {
 			case "putio":
 				scanPutIO(ctx, vol[i], db)
 			}
+			span.End()
 		}
 
 		if len(scannedLocalVolumeIDs) > 0 {
@@ -110,7 +125,9 @@ func RescanVolumes(ctx context.Context, id int) {
 				Find(&scannedScenes)
 
 			for i := range scannedScenes {
+				ctx, span := XBVRTrace.Start(ctx, "tasks.scannedSceneUpdateStatus")
 				scannedScenes[i].UpdateStatus(ctx)
+				span.End()
 			}
 		}
 
@@ -295,30 +312,42 @@ func RescanVolumes(ctx context.Context, id int) {
 		// Inform UI about state change
 		common.PublishWS(ctx, "state.change.optionsStorage", nil)
 
-		// Grab metrics
-		var localFilesCount int64
-		var localFilesSize int64
-		// single pass: count and sum sizes in SQL instead of scanning all rows
-		db.Model(models.File{}).
-			Joins("left join volumes on files.volume_id = volumes.id").
-			Where("volumes.type = ?", "local").
-			Select("count(*) as cnt, coalesce(sum(files.size), 0) as size").
-			Row().Scan(&localFilesCount, &localFilesSize)
-		common.AddMetricPoint(ctx, "local_files_count", float64(localFilesCount))
-		common.AddMetricPoint(ctx, "local_files_size", float64(localFilesSize))
-
-		r := models.RequestSceneList{}
-		common.AddMetricPoint(ctx, "scenes_scraped", float64(models.QueryScenes(ctx, r, false).Results))
-
-		r = models.RequestSceneList{IsAvailable: optional.NewBool(true)}
-		common.AddMetricPoint(ctx, "scenes_downloaded", float64(models.QueryScenes(ctx, r, false).Results))
-
-		r = models.RequestSceneList{IsWatched: optional.NewBool(true)}
-		common.AddMetricPoint(ctx, "scenes_watched_overall", float64(models.QueryScenes(ctx, r, false).Results))
-
-		r = models.RequestSceneList{IsWatched: optional.NewBool(false), IsAvailable: optional.NewBool(true)}
-		common.AddMetricPoint(ctx, "scenes_downloaded_unwatched", float64(models.QueryScenes(ctx, r, false).Results))
+		// Refresh DB-derived library gauges (also run at startup)
+		RefreshLibraryMetrics(ctx)
 	}
+}
+
+// RefreshLibraryMetrics records the DB-derived library gauges (file counts,
+// sizes, scene totals). It is called at startup so the values are present
+// before any user-triggered rescan, and again after each rescan.
+func RefreshLibraryMetrics(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RefreshLibraryMetrics")
+	defer span.End()
+
+	db, _ := models.GetDB(ctx)
+
+	var localFilesCount int64
+	var localFilesSize int64
+	// single pass: count and sum sizes in SQL instead of scanning all rows
+	db.Model(models.File{}).
+		Joins("left join volumes on files.volume_id = volumes.id").
+		Where("volumes.type = ?", "local").
+		Select("count(*) as cnt, coalesce(sum(files.size), 0) as size").
+		Row().Scan(&localFilesCount, &localFilesSize)
+	localFilesCountGauge.Record(ctx, float64(localFilesCount))
+	localFilesSizeGauge.Record(ctx, float64(localFilesSize))
+
+	r := models.RequestSceneList{}
+	scenesScrapedGauge.Record(ctx, float64(models.QueryScenes(ctx, r, false).Results))
+
+	r = models.RequestSceneList{IsAvailable: optional.NewBool(true)}
+	scenesDownloadedGauge.Record(ctx, float64(models.QueryScenes(ctx, r, false).Results))
+
+	r = models.RequestSceneList{IsWatched: optional.NewBool(true)}
+	scenesWatchedOverallGauge.Record(ctx, float64(models.QueryScenes(ctx, r, false).Results))
+
+	r = models.RequestSceneList{IsWatched: optional.NewBool(false), IsAvailable: optional.NewBool(true)}
+	scenesDownloadedUnwatchedGauge.Record(ctx, float64(models.QueryScenes(ctx, r, false).Results))
 }
 
 func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
@@ -363,13 +392,16 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 		filenameSeparator := regexp.MustCompile("[ _.-]+")
 
 		for j, path := range videoProcList {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.scanVideoFile")
 			fStat, err := os.Stat(path)
 			if err != nil {
+				span.End()
 				tlog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
 				continue
 			}
 			fTimes, err := times.Stat(path)
 			if err != nil {
+				span.End()
 				tlog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
 				continue
 			}
@@ -457,6 +489,7 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 			}
 
 			tlog.InfoContext(ctx, "Scanning", "path", vol.Path, "index", j+1, "total", len(videoProcList))
+			span.End()
 		}
 
 		for _, path := range scriptProcList {

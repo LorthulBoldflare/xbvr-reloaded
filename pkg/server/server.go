@@ -37,10 +37,15 @@ import (
 	"github.com/xbapps/xbvr/pkg/tasks"
 	"github.com/xbapps/xbvr/ui"
 	"github.com/xbapps/xbvr/web"
+	"go.opentelemetry.io/otel/metric"
 )
 
 var (
 	wsAddr = common.WsAddr
+)
+
+var (
+	httpRequestsCounter, _ = Meter().Int64Counter("xbvr.http.requests", metric.WithDescription("Number of HTTP requests served (UI, API, media)"))
 )
 
 func authHandle(ctx context.Context, pattern string, authEnabled bool, authSecret auth.SecretProvider, handler http.Handler) {
@@ -367,17 +372,27 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	slog.InfoContext(ctx, "Using database", "database_url", common.DATABASE_URL)
 
 	httpAddr := fmt.Sprintf("%v:%v", config.Config.Server.BindAddress, config.Config.Server.Port)
+	metricsHandler := metricMiddleware(handler)
 	if common.EnvConfig.DebugRequests {
-		if err := http.ListenAndServe(httpAddr, requestLogMiddleware(handler)); err != nil {
+		if err := http.ListenAndServe(httpAddr, requestLogMiddleware(metricsHandler)); err != nil {
 			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
 			os.Exit(1)
 		}
 	} else {
-		if err := http.ListenAndServe(httpAddr, handler); err != nil {
+		if err := http.ListenAndServe(httpAddr, metricsHandler); err != nil {
 			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
 			os.Exit(1)
 		}
 	}
+}
+
+// metricMiddleware counts every HTTP request served by XBVR (UI, API, media),
+// so the metric pipeline reflects overall server traffic.
+func metricMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequestsCounter.Add(r.Context(), 1)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // newImageProxyBackends builds the two imageproxy instances used behind the

@@ -27,6 +27,13 @@ import (
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	scrapeRunsCounter, _    = Meter().Int64Counter("xbvr.tasks.scrape.runs", metric.WithDescription("Number of scene scrape runs"))
+	scrapedScenesCounter, _ = Meter().Int64Counter("xbvr.tasks.scraped_scenes", metric.WithDescription("Number of new scenes scraped"))
+	scrapeDuration, _       = Meter().Float64Histogram("xbvr.tasks.scrape.duration_seconds", metric.WithDescription("Duration of a scene scrape run in seconds"))
 )
 
 type ContentBundle struct {
@@ -205,6 +212,8 @@ func runScrapers(ctx context.Context, knownScenes []string, toScrape string, upd
 					}
 					wg.Add(1)
 					go func(scraper models.Scraper, limitScraping bool) {
+						ctx, span := XBVRTrace.Start(ctx, "tasks.runScraper")
+						defer span.End()
 						scraper.Scrape(ctx, &wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, limitScraping)
 						var site models.Site
 						err := site.GetIfExist(ctx, scraper.ID)
@@ -227,7 +236,11 @@ func runScrapers(ctx context.Context, knownScenes []string, toScrape string, upd
 			for _, scraper := range scrapers {
 				if toScrape == scraper.ID {
 					wg.Add(1)
-					go scraper.Scrape(ctx, &wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, false)
+					go func(scraper models.Scraper) {
+						ctx, span := XBVRTrace.Start(ctx, "tasks.runScraper")
+						defer span.End()
+						scraper.Scrape(ctx, &wg, updateSite, knownScenes, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo, false)
+					}(scraper)
 				}
 			}
 		} else {
@@ -385,6 +398,7 @@ func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeSc
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
+		scrapeRunsCounter.Add(ctx, 1)
 		tlog := slog.With("task", "scrape")
 		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
@@ -453,6 +467,8 @@ func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeSc
 			tlog.InfoContext(ctx, "Scraped new scenes",
 				"count", sceneCount,
 				"duration", time.Since(t0).Round(time.Second))
+			scrapedScenesCounter.Add(ctx, int64(sceneCount))
+			scrapeDuration.Record(ctx, time.Since(t0).Seconds())
 
 		}
 	}
@@ -465,6 +481,7 @@ func ScrapeJAVR(ctx context.Context, queryString string, scraper string) {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
+		scrapeRunsCounter.Add(ctx, 1)
 		tlog := slog.With("task", "scrape")
 		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
@@ -501,6 +518,8 @@ func ScrapeJAVR(ctx context.Context, queryString string, scraper string) {
 			tlog.InfoContext(ctx, "Scraped new scenes",
 				"count", len(collectedScenes),
 				"duration", time.Since(t0).Round(time.Second))
+			scrapedScenesCounter.Add(ctx, int64(len(collectedScenes)))
+			scrapeDuration.Record(ctx, time.Since(t0).Seconds())
 		} else {
 			tlog.InfoContext(ctx, "No new scenes scraped")
 		}
@@ -515,6 +534,7 @@ func ScrapeTPDB(ctx context.Context, apiToken string, sceneUrl string) {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
 		t0 := time.Now()
+		scrapeRunsCounter.Add(ctx, 1)
 		tlog := slog.With("task", "scrape")
 		tlog.InfoContext(ctx, "Scraping started", "started_at", t0.Format("Mon Jan _2 15:04:05 2006"))
 
@@ -563,6 +583,8 @@ func ScrapeTPDB(ctx context.Context, apiToken string, sceneUrl string) {
 			tlog.InfoContext(ctx, "Scraped new scenes",
 				"count", len(collectedScenes),
 				"duration", time.Since(t0).Round(time.Second))
+			scrapedScenesCounter.Add(ctx, int64(len(collectedScenes)))
+			scrapeDuration.Record(ctx, time.Since(t0).Seconds())
 		} else {
 			tlog.InfoContext(ctx, "No new scenes scraped")
 		}

@@ -16,6 +16,13 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var (
+	previewRunsCounter, _      = Meter().Int64Counter("xbvr.tasks.preview.runs", metric.WithDescription("Number of preview generation runs"))
+	previewGeneratedCounter, _ = Meter().Int64Counter("xbvr.tasks.preview.generated", metric.WithDescription("Number of previews successfully generated"))
+	previewFailedCounter, _    = Meter().Int64Counter("xbvr.tasks.preview.failed", metric.WithDescription("Number of previews that failed to render"))
 )
 
 // PreviewQueueStatus describes the state of the preview generation queue and
@@ -92,6 +99,7 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 	}
 	models.CreateLock(ctx, "previews")
 	defer models.RemoveLock(ctx, "previews")
+	previewRunsCounter.Add(ctx, 1)
 
 	// Sweep stale per-render temp directories left behind by crashed renders
 	if entries, err := filepath.Glob(filepath.Join(common.VideoPreviewDir, "tmp-*")); err == nil {
@@ -126,13 +134,16 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 	}()
 
 	for _, scene := range scenes {
+		ctx, span := XBVRTrace.Start(ctx, "tasks.generatePreviewScene")
 		if previewStopRequested(ctx) {
+			span.End()
 			slog.InfoContext(ctx, "Preview generation stopped by user")
 			break
 		}
 		files, _ := scene.GetFiles(ctx)
 		if len(files) > 0 {
 			if endTime != nil && time.Now().After(*endTime) {
+				span.End()
 				return
 			}
 			previewQueue.Lock()
@@ -162,9 +173,11 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 					if err == nil {
 						scene.HasVideoPreview = true
 						scene.Save(ctx)
+						previewGeneratedCounter.Add(ctx, 1)
 						break
 					} else {
 						slog.WarnContext(ctx, "Error rendering preview", "error", err)
+						previewFailedCounter.Add(ctx, 1)
 					}
 				}
 				i++
@@ -176,6 +189,7 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 		previewQueue.status.Remaining--
 		previewQueue.Unlock()
 		publishPreviewQueueStatus(ctx)
+		span.End()
 	}
 	slog.InfoContext(ctx, "Previews generated")
 }

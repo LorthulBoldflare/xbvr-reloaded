@@ -70,20 +70,55 @@ Cinematic, dark-first, art-first. Purple accent, green = ok/positive, red = dang
 
 ### Distributed tracing / span instrumentation
 
+- **Trace attribution policy.** Work a user initiates must stay attributable to its HTTP request as the origin: from the request handler through every callee it remains a **single span tree rooted at that request** — never call `trace.WithNewRoot()` or `trace.WithLinks()` in request-scoped code. Work reachable **only** via timers or static/background functionality (cron, goroutines spawned outside a request, startup jobs) must not nest under a stale request span; it starts a **new root span at its boundary and links back to the triggering span** via link attributes (see the cron bullet below). Decide the new-root/link once at the boundary, not inside shared helpers.
 - **Every context-taking function emits a span.** The tracer is the package-level `XBVRTrace` (`pkg/otel/trace.go`, `otel.Tracer("xbvr-reloaded")`). Instrument any function whose signature carries `ctx context.Context` (or a method whose receiver does) by starting a span as the first statement and deferring its end immediately after, so the returned `ctx` carries the new span into callees:
   ```go
   ctx, span := XBVRTrace.Start(ctx, "pkg.FunctionName")
   defer span.End()
   ```
   The span name follows the `package.ExportedOrUnexportedFunction` form (e.g. `models.Scene.Save`, `tasks.RescanVolumes`, `ffprobe.GetProbeDataContext`). Use `. "github.com/xbapps/xbvr/pkg/otel"` as a dot-import so `XBVRTrace` is referenced bare.
-- **Packages that must stay fully instrumented** (every context-taking function gets a span): `pkg/api`, `pkg/externalreference`, `pkg/ffprobe`, `pkg/migrations`, `pkg/models`, `pkg/scrape`, `pkg/server`, `pkg/session`, `pkg/tasks`. **`pkg/ffprobe` is part of this contract** — `GetProbeData`, `GetProbeDataContext` (all platform variants in `exec_others.go`/`exec_windows.go`), and `SetFFProbeBinPath` are instrumented and must stay that way. Never regress these to untraced state.
-- **Cron jobs always start with `trace.WithNewRoot()`.** Spans begun by the cron scheduler are outside any request context, so they must not nest under a stale parent (which would produce bogus long-lived root traces). Every cron entry point — each scheduled job in `pkg/server/cron.go` (`scrapeCron`, `rescanCron`, `actorRescrapeCron`, `stashdbRescrapeCron`, `linkScenesCron`, `generatePreviewCron`, and the inline `@every` jobs `deadSessionCheckCron`/`calculateCacheSizesCron`) — starts its span with the `go.opentelemetry.io/otel/trace` option:
+- **Per-iteration loop spans use `defer span.End()` inside an anonymous function.** When a loop body warrants its own span per iteration and has any early-exit path (`continue`/`break`/`return`), do **not** hand-place `span.End()` before each exit — that is drift-prone (a future branch without its `End()` leaks an open span). Instead wrap the iteration body in an immediately-invoked closure and use `defer`:
   ```go
-  ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron", trace.WithNewRoot())
-  defer span.End()
+  for _, item := range items {
+      func() {
+          ctx, span := XBVRTrace.Start(ctx, "tasks.processItem")
+          defer span.End()
+          // body; early exits are plain `return`
+      }()
+  }
   ```
-  Any new cron-scheduled job you add in `pkg/server/cron.go` must follow the same pattern. Do not blanket-add `WithNewRoot()` inside shared `pkg/tasks` helpers — those are invoked from request handlers too; keep the new-root decision at the cron boundary.
+  This also naturally re-binds `ctx` per iteration. For goroutine fan-out loops, apply the same `defer` inside the goroutine body (see `runScrapers` in `pkg/tasks/content.go`).
+- **Packages that must stay fully instrumented** (every context-taking function gets a span): `pkg/api`, `pkg/externalreference`, `pkg/ffprobe`, `pkg/migrations`, `pkg/models`, `pkg/scrape`, `pkg/server`, `pkg/session`, `pkg/tasks`. **`pkg/ffprobe` is part of this contract** — `GetProbeData`, `GetProbeDataContext` (all platform variants in `exec_others.go`/`exec_windows.go`), and `SetFFProbeBinPath` are instrumented and must stay that way. Never regress these to untraced state.
+- **Cron jobs start a new root at the boundary and link to their origin.** Work that is only reachable via timers or static functionality (not a user HTTP request) must **not** nest under a stale request span (which would produce bogus long-lived roots or mis-attribute the work to an unrelated request). Instead it starts a fresh root span with `trace.WithNewRoot()` **and links back to the span active in the triggering context** via `trace.WithLinks(trace.Link{SpanContext: prev})`, so the job's origin stays traceable. Every cron entry point in `pkg/server/cron.go` (`scrapeCron`, `rescanCron`, `actorRescrapeCron`, `stashdbRescrapeCron`, `linkScenesCron`, `generatePreviewCron`, and the inline `@every` jobs `deadSessionCheckCron`/`calculateCacheSizesCron`) uses the `newCronSpan(ctx, name)` helper, which does both:
+  ```go
+  func newCronSpan(ctx context.Context, name string) (context.Context, trace.Span) {
+  	prev := trace.SpanFromContext(ctx).SpanContext()
+  	opts := []trace.SpanStartOption{trace.WithNewRoot()}
+  	if prev.IsValid() {
+  		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: prev}))
+  	}
+  	return XBVRTrace.Start(ctx, name, opts...)
+  }
+  ```
+  Any new cron-scheduled job you add in `pkg/server/cron.go` must go through `newCronSpan`. Do not blanket-add `WithNewRoot()` inside shared `pkg/tasks` helpers — those are invoked from request handlers too; keep the new-root/link decision at the cron boundary. Do not add new roots or links to request-scoped functions: user-initiated work must remain a **single span attributable to the originating HTTP request**.
 - Do not instrument `pkg/otel` itself (it *is* the tracing infrastructure) or the log-bridge shims.
+
+### Metrics / OTel metering
+
+Background task runs, long-running operations, and library state are reported as OpenTelemetry **metrics**. These replace the former write-through whisper gauges (go-whisper is gone). `pkg/otel/metrics.go` only exposes the shared `Meter()` accessor (resolved from the global provider configured to the stdout exporter in `pkg/otel/setup.go`); no central metric registry exists. When you introduce code that is metric-worthy, record it with a dedicated instrument declared next to where it is used — don't add ad-hoc counters or a new metrics store.
+
+- **Declare dedicated instruments in the file that records them.** With `. "github.com/xbapps/xbvr/pkg/otel"` imported (as for tracing), create package-level vars with a description, e.g.:
+  ```go
+  var (
+      scrapeRunsCounter, _ = Meter().Int64Counter("xbvr.tasks.scrape.runs", metric.WithDescription("Number of scene scrape runs"))
+      scrapeDuration, _    = Meter().Float64Histogram("xbvr.tasks.scrape.duration_seconds", metric.WithDescription("Duration of a scene scrape run in seconds"))
+  )
+  ```
+  then record directly: `scrapeRunsCounter.Add(ctx, 1)` / `scrapeDuration.Record(ctx, secs)`. The recorder is a current-value gauge (`.Record`), a monotonic counter (`.Add`), or a distribution histogram (`.Record`). Include a `metric.WithDescription`.
+- **Instruments are declared (package vars) at startup, never created lazily inside a function.** Package-var initialization registers every metric at zero before any work happens; runtime-only metrics (a task-run counter, HTTP transfer amount, …) start at 0, and DB-derived gauges are populated at startup via `tasks.RefreshLibraryMetrics` (called from `SetupCron`) and again after each rescan — don't record DB values only at the moment of change.
+- **Guideline: record it when it is metric-worthy.** A background task or cron job run gets a run counter and, where a start time exists, a `duration_seconds` histogram; a batch operation records outcome counters (e.g. scenes scraped, previews generated/failed); persistent state that changes slowly (cache sizes, local file/scene totals) is a gauge. HTTP traffic is already counted once via `metricMiddleware` in `pkg/server/server.go` — don't add a second blanket request counter.
+- **Naming:** new metrics are snake_case prefixed with `xbvr.` (e.g. `xbvr.tasks.scrape.runs`, `xbvr.cache.images_bytes`). The scene/library gauges replaced from whisper (`local_files_count`, `scenes_downloaded`, …) keep their original un-prefixed names for continuity — follow the `xbvr.` prefix for all *new* metrics.
+- Metrics go through the same `ctx`-first convention and are emitted from request or task goroutines exactly like spans and log lines; do not record metrics from `pkg/otel` itself.
 
 - New API surface goes through the existing resources in `pkg/api/`; adding an endpoint requires justification (both UIs share it).
 - `GET /api/deovr/{scene-id}.json` serves the per-scene DeoVR single-video deeplink JSON (`DeoVRDeeplinkResource`, payload shared with `/deovr/{scene-id}` via `buildDeoScenePayload`). Auth: per-scene `?token=` (`config.DeoVRDeeplinkToken(sceneID)`, HMAC keyed by the player password hash) is accepted by `apiAuthFilter` on `/api/deovr/` paths only. Media URLs in the payload are based on `server.publicUrl` (Settings → Advanced) when set, else the request host; `XBVR_PUBLIC_URL` overrides and persists at startup.
