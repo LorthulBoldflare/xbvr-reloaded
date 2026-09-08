@@ -16,18 +16,18 @@ import (
 )
 
 type Actor struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"-" xbvrbackup:"-"`
 	UpdatedAt time.Time `json:"-" xbvrbackup:"-"`
 
-	Name   string  `gorm:"unique_index" json:"name" xbvrbackup:"name"`
+	Name   string  `gorm:"uniqueIndex" json:"name" xbvrbackup:"name"`
 	Scenes []Scene `gorm:"many2many:scene_cast;" json:"scenes" xbvrbackup:"-"`
 	Count  int     `json:"count" xbvrbackup:"-"`
 
 	AvailCount int `json:"avail_count" xbvrbackup:"-"`
 
 	ImageUrl   string  `json:"image_url" xbvrbackup:"image_url"`
-	ImageArr   string  `json:"image_arr" sql:"type:text;" xbvrbackup:"image_arr"`
+	ImageArr   string  `json:"image_arr" gorm:"type:text" xbvrbackup:"image_arr"`
 	StarRating float64 `json:"star_rating" xbvrbackup:"star_rating"`
 	Favourite  bool    `json:"favourite" gorm:"default:false" xbvrbackup:"favourite"`
 	Watchlist  bool    `json:"watchlist" gorm:"default:false" xbvrbackup:"watchlist"`
@@ -46,13 +46,13 @@ type Actor struct {
 	BreastType  string    `json:"breast_type" xbvrbackup:"breast_type"`
 	StartYear   int       `json:"start_year" xbvrbackup:"start_year"`
 	EndYear     int       `json:"end_year" xbvrbackup:"end_year"`
-	Tattoos     string    `json:"tattoos" sql:"type:text;"  xbvrbackup:"tattoos"`
-	Piercings   string    `json:"piercings" sql:"type:text;" xbvrbackup:"biercings"`
+	Tattoos     string    `json:"tattoos" gorm:"type:text"  xbvrbackup:"tattoos"`
+	Piercings   string    `json:"piercings" gorm:"type:text" xbvrbackup:"biercings"`
 
-	Biography string `json:"biography" sql:"type:text;" xbvrbackup:"biography"`
+	Biography string `json:"biography" gorm:"type:text" xbvrbackup:"biography"`
 	Aliases   string `json:"aliases" gorm:"size:1000"  xbvrbackup:"aliases"`
 	Gender    string `json:"gender" xbvrbackup:"gender"`
-	URLs      string `json:"urls" sql:"type:text;" xbvrbackup:"urls"`
+	URLs      string `json:"urls" gorm:"type:text" xbvrbackup:"urls"`
 
 	SceneRatingAverage string `json:"scene_rating_average" gorm:"-" `
 	AkaGroups          []Aka  `gorm:"many2many:actor_akas;" json:"aka_groups" xbvrbackup:"-"`

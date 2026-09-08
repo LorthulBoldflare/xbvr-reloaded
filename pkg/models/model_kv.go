@@ -10,8 +10,8 @@ import (
 )
 
 type KV struct {
-	Key   string `json:"key" gorm:"primary_key"`
-	Value string `json:"value" sql:"type:text;"`
+	Key   string `json:"key" gorm:"primaryKey"`
+	Value string `json:"value" gorm:"type:text"`
 }
 
 func (o *KV) Save(ctx context.Context) {

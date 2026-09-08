@@ -15,7 +15,7 @@ import (
 )
 
 type File struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"created_at" xbvrbackup:"-"`
 	UpdatedAt time.Time `json:"updated_at" xbvrbackup:"-"`
 

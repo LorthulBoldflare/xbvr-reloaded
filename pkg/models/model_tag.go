@@ -12,7 +12,7 @@ import (
 )
 
 type Tag struct {
-	ID     uint    `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID     uint    `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	Scenes []Scene `gorm:"many2many:scene_tags;" json:"scenes" xbvrbackup:"-"`
 	Name   string  `gorm:"index" json:"name" xbvrbackup:"name"`
 	Clean  string  `gorm:"index" json:"clean" xbvrbackup:"-"`

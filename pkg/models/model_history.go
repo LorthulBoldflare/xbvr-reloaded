@@ -11,7 +11,7 @@ import (
 )
 
 type History struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"-" xbvrbackup:"created_at-"`
 	UpdatedAt time.Time `json:"-" xbvrbackup:"updated_at"`
 

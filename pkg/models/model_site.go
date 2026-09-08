@@ -12,7 +12,7 @@ import (
 )
 
 type Site struct {
-	ID             string    `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID             string    `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	Name           string    `json:"name"  xbvrbackup:"name"`
 	AvatarURL      string    `json:"avatar_url" xbvrbackup:"-"`
 	IsBuiltin      bool      `json:"is_builtin" xbvrbackup:"-"`

@@ -14,7 +14,7 @@ import (
 )
 
 type Volume struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"-" xbvrbackup:"-"`
 	UpdatedAt time.Time `json:"-" xbvrbackup:"-"`
 

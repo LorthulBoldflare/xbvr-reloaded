@@ -19,12 +19,12 @@ import (
 // (not even on scene/actor deletion), so the request handler's in-process
 // dedupe map never goes stale.
 type ImageProxyEntry struct {
-	ID        uint      `gorm:"primary_key" json:"id"`
+	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `json:"-"`
 	UpdatedAt time.Time `json:"-"`
 
-	Context string `gorm:"size:255;unique_index:uix_imageproxy_ctx_hash" json:"context"` // "scene-slr-1234", "act-45", "icon-baberotica"
-	URLHash string `gorm:"size:32;unique_index:uix_imageproxy_ctx_hash" json:"url_hash"` // ImageProxyURLHash(url, options)
+	Context string `gorm:"size:255;uniqueIndex:uix_imageproxy_ctx_hash" json:"context"` // "scene-slr-1234", "act-45", "icon-baberotica"
+	URLHash string `gorm:"size:32;uniqueIndex:uix_imageproxy_ctx_hash" json:"url_hash"` // ImageProxyURLHash(url, options)
 	URL     string `gorm:"size:1000" json:"url"`
 	Options string `gorm:"size:100" json:"options"`
 }

@@ -13,7 +13,7 @@ import (
 )
 
 type Aka struct {
-	ID         uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID         uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt  time.Time `json:"-" xbvrbackup:"-"`
 	UpdatedAt  time.Time `json:"-" xbvrbackup:"-"`
 	Name       string    `json:"name" xbvrbackup:"name"`

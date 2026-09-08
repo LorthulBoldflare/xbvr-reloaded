@@ -239,7 +239,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 			ID: "0008-create-playlist-table",
 			Migrate: func(tx *gorm.DB) error {
 				type Playlist struct {
-					ID        uint `gorm:"primary_key"`
+					ID        uint `gorm:"primaryKey"`
 					CreatedAt time.Time
 					UpdatedAt time.Time
 
@@ -248,7 +248,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					IsSystem     bool
 					IsDeoEnabled bool
 					IsSmart      bool
-					SearchParams string `sql:"type:text;"`
+					SearchParams string `gorm:"type:text"`
 					PlaylistType string `json:"playlist_type" xbvrbackup:"playlist_type"`
 				}
 				return tx.AutoMigrate(Playlist{})

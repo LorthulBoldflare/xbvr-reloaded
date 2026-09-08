@@ -23,7 +23,7 @@ import (
 
 // SceneCuepoint data model
 type SceneCuepoint struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"-" xbvrbackup:"-"`
 	UpdatedAt time.Time `json:"-" xbvrbackup:"-"`
 
@@ -61,24 +61,24 @@ func (o *SceneCuepoint) Save(ctx context.Context) error {
 
 // Scene data model
 type Scene struct {
-	ID        uint       `gorm:"primary_key" json:"id" xbvrbackup:"-"`
-	CreatedAt time.Time  `json:"created_at" xbvrbackup:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at" xbvrbackup:"updated_at"`
-	DeletedAt *time.Time `sql:"index" json:"-" xbvrbackup:"-"`
+	ID        uint           `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
+	CreatedAt time.Time      `json:"created_at" xbvrbackup:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at" xbvrbackup:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-" xbvrbackup:"-"`
 
 	SceneID         string    `gorm:"index" json:"scene_id" xbvrbackup:"scene_id"`
-	Title           string    `json:"title" sql:"type:varchar(1024);" xbvrbackup:"title"`
+	Title           string    `json:"title" gorm:"type:varchar(1024)" xbvrbackup:"title"`
 	SceneType       string    `json:"scene_type" xbvrbackup:"scene_type"`
 	ScraperId       string    `gorm:"index" json:"scraper_id" xbvrbackup:"scraper_id"`
 	Studio          string    `json:"studio" xbvrbackup:"studio"`
 	Site            string    `json:"site" xbvrbackup:"site"`
 	Tags            []Tag     `gorm:"many2many:scene_tags;" json:"tags" xbvrbackup:"tags"`
 	Cast            []Actor   `gorm:"many2many:scene_cast;" json:"cast" xbvrbackup:"cast"`
-	FilenamesArr    string    `json:"filenames_arr" sql:"type:text;" xbvrbackup:"filenames_arr"`
-	Images          string    `json:"images" sql:"type:text;" xbvrbackup:"images"`
+	FilenamesArr    string    `json:"filenames_arr" gorm:"type:text" xbvrbackup:"filenames_arr"`
+	Images          string    `json:"images" gorm:"type:text" xbvrbackup:"images"`
 	Files           []File    `json:"file" xbvrbackup:"-"`
 	Duration        int       `json:"duration" xbvrbackup:"duration"`
-	Synopsis        string    `json:"synopsis" sql:"type:text;" xbvrbackup:"synopsis"`
+	Synopsis        string    `json:"synopsis" gorm:"type:text" xbvrbackup:"synopsis"`
 	ReleaseDate     time.Time `json:"release_date" xbvrbackup:"release_date"`
 	ReleaseDateText string    `json:"release_date_text" xbvrbackup:"release_date_text"`
 	CoverURL        string    `gorm:"size:500" json:"cover_url" xbvrbackup:"cover_url"`
@@ -107,7 +107,7 @@ type Scene struct {
 	NeedsUpdate   bool   `json:"needs_update" xbvrbackup:"-"`
 	EditsApplied  bool   `json:"edits_applied" gorm:"default:false" xbvrbackup:"-"`
 	TrailerType   string `json:"trailer_type" xbvrbackup:"trailer_type"`
-	TrailerSource string `json:"trailer_source" sql:"type:longtext;"  xbvrbackup:"trailer_source"`
+	TrailerSource string `json:"trailer_source" gorm:"type:longtext"  xbvrbackup:"trailer_source"`
 	ChromaKey     string `json:"passthrough" xbvrbackup:"passthrough"`
 	Trailerlist   bool   `json:"trailerlist" gorm:"default:false" xbvrbackup:"trailerlist"`
 	IsSubscribed  bool   `json:"is_subscribed" gorm:"default:false"`

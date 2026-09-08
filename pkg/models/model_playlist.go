@@ -12,7 +12,7 @@ import (
 
 // Playlist data model
 type Playlist struct {
-	ID        uint      `gorm:"primary_key" json:"id" xbvrbackup:"-"`
+	ID        uint      `gorm:"primaryKey" json:"id" xbvrbackup:"-"`
 	CreatedAt time.Time `json:"-" xbvrbackup:"-"`
 	UpdatedAt time.Time `json:"-" xbvrbackup:"-"`
 
@@ -22,7 +22,7 @@ type Playlist struct {
 	IsDeoEnabled bool   `json:"is_deo_enabled" xbvrbackup:"is_deo_enabled"`
 	IsSmart      bool   `json:"is_smart" xbvrbackup:"is_smart"`
 	PlaylistType string `json:"playlist_type" xbvrbackup:"playlist_type"`
-	SearchParams string `json:"search_params" sql:"type:text;" xbvrbackup:"search_params"`
+	SearchParams string `json:"search_params" gorm:"type:text" xbvrbackup:"search_params"`
 }
 
 func (o *Playlist) Save(ctx context.Context) error {
