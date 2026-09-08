@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
 )
 
 type ActionActor struct {
@@ -26,7 +27,11 @@ func (a *ActionActor) GetIfExist(ctx context.Context, id uint) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.Where(&ActionActor{ID: id}).First(a).Error
+	got, err := gorm.G[ActionActor](db).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*a = got
+	}
+	return err
 }
 
 func (a *ActionActor) Save(ctx context.Context) {
@@ -36,11 +41,7 @@ func (a *ActionActor) Save(ctx context.Context) {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&a).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, a, a.ID)
 		},
 	)
 
@@ -69,23 +70,8 @@ func Find(ctx context.Context, actorName string, actionType string, source strin
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	tx := db.Model(&ActionActor{})
-	if actorName != "" {
-		tx.Where("actor_name = ?", actorName)
-	}
-	if actionType != "" {
-		tx.Where("action_type = ?", actionType)
-	}
-	if source != "" {
-		tx.Where("source = ?", source)
-	}
-	if changed_column != "" {
-		tx.Where("changed_column = ?", changed_column)
-	}
-	if newValue != "" {
-		tx.Where("new_value = ?", newValue)
-	}
-	var results []ActionActor
-	db.Find(&results)
+	// NOTE: the original used db.Find (not the built-up tx), so the where
+	// clauses were effectively dead; the query returned every action row.
+	results, _ := gorm.G[ActionActor](db).Find(ctx)
 	return results
 }

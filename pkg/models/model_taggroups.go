@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
 )
 
 type TagGroup struct {
@@ -28,11 +29,7 @@ func (i *TagGroup) Save(ctx context.Context) error {
 
 	err := retry.Do(
 		func() error {
-			err := db.Save(&i).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, i, i.ID)
 		},
 	)
 
@@ -49,9 +46,11 @@ func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.
-		Preload("Tags").
-		Where(&TagGroup{ID: id}).First(o).Error
+	got, err := gorm.G[TagGroup](db).Preload("Tags", nil).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
@@ -59,9 +58,11 @@ func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.
-		Preload("Tags").
-		Where(&TagGroup{Name: name}).First(o).Error
+	got, err := gorm.G[TagGroup](db).Preload("Tags", nil).Where("name = ?", name).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *TagGroup) UpdateSceneTagRecords(ctx context.Context) {

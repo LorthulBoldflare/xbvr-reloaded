@@ -14,6 +14,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/markphelps/optional"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
 )
@@ -102,7 +103,11 @@ func (o *ExternalReference) GetIfExist(ctx context.Context, id uint) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ID: id}).First(o).Error
+	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource string, externalUrl string) error {
@@ -110,7 +115,11 @@ func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource 
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ExternalSource: externalSource, ExternalURL: externalUrl}).First(o).Error
+	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("external_source = ? AND external_url = ?", externalSource, externalUrl).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *ExternalReference) FindExternalId(ctx context.Context, externalSource string, externalId string) error {
@@ -118,38 +127,41 @@ func (o *ExternalReference) FindExternalId(ctx context.Context, externalSource s
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ExternalSource: externalSource, ExternalId: externalId}).First(o).Error
+	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("external_source = ? AND external_id = ?", externalSource, externalId).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *ExternalReferenceLink) FindByInternalID(ctx context.Context, internalTable string, internalId uint) []ExternalReferenceLink {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByInternalID")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	var refs []ExternalReferenceLink
-	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalDbId: internalId}).Find(&refs)
+	refs, _ := gorm.G[ExternalReferenceLink](commonDb).Preload("ExternalReference", nil).Where("internal_table = ? AND internal_db_id = ?", internalTable, internalId).Find(ctx)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByInternalName(ctx context.Context, internalTable string, internalName string) []ExternalReferenceLink {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByInternalName")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	var refs []ExternalReferenceLink
-	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalNameId: internalName}).Find(&refs)
+	refs, _ := gorm.G[ExternalReferenceLink](commonDb).Preload("ExternalReference", nil).Where("internal_table = ? AND internal_name_id = ?", internalTable, internalName).Find(ctx)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByExternalSource(ctx context.Context, internalTable string, internalId uint, externalSource string) []ExternalReferenceLink {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByExternalSource")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	var refs []ExternalReferenceLink
-	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalDbId: internalId, ExternalSource: externalSource}).Find(&refs)
+	refs, _ := gorm.G[ExternalReferenceLink](commonDb).Preload("ExternalReference", nil).Where("internal_table = ? AND internal_db_id = ? AND external_source = ?", internalTable, internalId, externalSource).Find(ctx)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByExternaID(ctx context.Context, externalSource string, externalId string) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByExternaID")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{ExternalSource: externalSource, ExternalId: externalId}).Find(&o)
+	if got, err := gorm.G[ExternalReferenceLink](commonDb).Preload("ExternalReference", nil).Where("external_source = ? AND external_id = ?", externalSource, externalId).First(ctx); err == nil {
+		*o = got
+	}
 }
 
 func (o *ExternalReference) Save(ctx context.Context) {
@@ -159,11 +171,7 @@ func (o *ExternalReference) Save(ctx context.Context) {
 
 	err := retry.Do(
 		func() error {
-			err := commonDb.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, o, o.ID)
 		},
 	)
 	if err != nil {
@@ -176,14 +184,14 @@ func (o *ExternalReference) Delete(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.Delete")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	commonDb.Delete(&o)
+	gorm.G[ExternalReference](commonDb).Where("id = ?", o.ID).Delete(ctx)
 }
 
 func (o *ExternalReferenceLink) Delete(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.Delete")
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
-	commonDb.Delete(&o)
+	gorm.G[ExternalReferenceLink](commonDb).Where("id = ?", o.ID).Delete(ctx)
 }
 
 func (o *ExternalReference) AddUpdateWithUrl(ctx context.Context) {
@@ -206,11 +214,7 @@ func (o *ExternalReference) AddUpdateWithUrl(ctx context.Context) {
 
 	err := retry.Do(
 		func() error {
-			err := commonDb.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, o, o.ID)
 		},
 	)
 	if err != nil {
@@ -239,11 +243,7 @@ func (o *ExternalReference) AddUpdateWithId(ctx context.Context) {
 
 	err := retry.Do(
 		func() error {
-			err := commonDb.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, o, o.ID)
 		},
 	)
 	if err != nil {
@@ -259,11 +259,7 @@ func (o *ExternalReferenceLink) Save(ctx context.Context) {
 
 	err := retry.Do(
 		func() error {
-			err := commonDb.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, o, o.ID)
 		},
 	)
 	if err != nil {
@@ -277,7 +273,11 @@ func (o *ExternalReferenceLink) Find(ctx context.Context, externalSource string,
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.Where(&ExternalReferenceLink{ExternalSource: externalSource, InternalNameId: internalName}).First(o).Error
+	got, err := gorm.G[ExternalReferenceLink](commonDb).Where("external_source = ? AND internal_name_id = ?", externalSource, internalName).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func FormatInternalDbId(ctx context.Context, input uint) string {

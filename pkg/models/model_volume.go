@@ -10,6 +10,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/putdotio/go-putio"
+	"gorm.io/gorm"
 	"golang.org/x/oauth2"
 )
 
@@ -71,11 +72,7 @@ func (o *Volume) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, o, o.ID)
 		},
 	)
 
@@ -90,9 +87,8 @@ func (o *Volume) Save(ctx context.Context) error {
 func (o *Volume) Files(ctx context.Context) []File {
 	ctx, span := XBVRTrace.Start(ctx, "models.Volume.Files")
 	defer span.End()
-	var allFiles []File
 	db, _ := GetDB(ctx)
-	db.Preload("Volume").Where("volume_id = ?", o.ID).Find(&allFiles)
+	allFiles, _ := gorm.G[File](db).Preload("Volume", nil).Where("volume_id = ?", o.ID).Find(ctx)
 	return allFiles
 }
 
@@ -110,9 +106,8 @@ func CheckVolumes(ctx context.Context) {
 	db, _ := GetDB(ctx)
 
 	var vol []Volume
-	db.Find(&vol)
+	vol, _ = gorm.G[Volume](db).Find(ctx)
 
-	var files []File
 	for i := range vol {
 		isMounted := vol[i].IsMounted(ctx)
 		if isMounted != vol[i].IsAvailable {
@@ -120,10 +115,7 @@ func CheckVolumes(ctx context.Context) {
 			vol[i].Save(ctx)
 
 			// update the status of any scene with a file on that volume
-			db.
-				Model(&files).
-				Where("volume_id = ?", vol[i].ID).
-				Find(&files)
+			files, _ := gorm.G[File](db).Where("volume_id = ?", vol[i].ID).Find(ctx)
 			for _, file := range files {
 				var scene Scene
 				scene.GetIfExistByPK(ctx, file.SceneID)

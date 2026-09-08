@@ -32,11 +32,7 @@ func (o *Playlist) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, o, o.ID)
 		},
 	)
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
 )
 
 type File struct {
@@ -61,11 +62,7 @@ func (f *File) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&f).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, f, f.ID)
 		},
 	)
 
@@ -82,7 +79,11 @@ func (f *File) GetIfExistByPK(ctx context.Context, id uint) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.Where(&File{ID: id}).First(f).Error
+	got, err := gorm.G[File](db).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*f = got
+	}
+	return err
 }
 
 func (f *File) Exists(ctx context.Context) bool {

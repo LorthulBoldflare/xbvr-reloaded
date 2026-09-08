@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // dedupe hash only, not security-relevant (httpcache uses md5 the same way)
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -54,10 +55,12 @@ func RecordImageProxyEntry(ctx context.Context, db *gorm.DB, context, url, optio
 		URL:     url,
 		Options: options,
 	}
-	err := db.Where(ImageProxyEntry{Context: context, URLHash: entry.URLHash}).
-		Attrs(ImageProxyEntry{URL: url, Options: options}).
-		FirstOrCreate(&entry).Error
-	if err != nil {
-		slog.DebugContext(ctx, "imageproxy: failed to record entry", "context", context, "error", err)
+	if _, err := gorm.G[ImageProxyEntry](db).Where("context = ? AND url_hash = ?", context, entry.URLHash).First(ctx); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = gorm.G[ImageProxyEntry](db).Create(ctx, &entry)
+		}
+		if err != nil {
+			slog.DebugContext(ctx, "imageproxy: failed to record entry", "context", context, "error", err)
+		}
 	}
 }

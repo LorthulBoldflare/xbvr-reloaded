@@ -2,11 +2,12 @@ package models
 
 import (
 	"context"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type Action struct {
@@ -23,7 +24,11 @@ func (a *Action) GetIfExist(ctx context.Context, id uint) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.Where(&Action{ID: id}).First(a).Error
+	got, err := gorm.G[Action](db).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*a = got
+	}
+	return err
 }
 
 func (a *Action) Save(ctx context.Context) {
@@ -33,11 +38,7 @@ func (a *Action) Save(ctx context.Context) {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&a).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, a, a.ID)
 		},
 	)
 

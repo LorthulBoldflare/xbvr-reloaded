@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -72,15 +73,39 @@ func newDialector(ctx context.Context, driver, dsn string) gorm.Dialector {
 	}
 }
 
+// SaveWithRetry persists a model, retrying on transient failures. It replaces
+// the legacy v1 Save semantics (removed from the generics API): a zero-valued
+// primary key inserts, a set primary key does a full-row update (writing
+// zero-valued fields via Select("*")) and falls back to insert if the row does
+// not exist. It accepts any model type by resolving its primary key from the
+// gorm schema.
 func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 	ctx, span := XBVRTrace.Start(ctx, "models.SaveWithRetry")
 	defer span.End()
 	var err error
 	err = retry.Do(
 		func() error {
-			err = db.Save(i).Error
-			if err != nil {
+			stmt := &gorm.Statement{DB: db.Session(&gorm.Session{})}
+			if err := stmt.Parse(i); err != nil {
 				return err
+			}
+			if len(stmt.Schema.PrimaryFields) != 1 {
+				return gorm.ErrInvalidData
+			}
+			pf := stmt.Schema.PrimaryFields[0]
+			v := reflect.ValueOf(i).Elem().FieldByName(pf.Name)
+			if !v.IsValid() {
+				return gorm.ErrInvalidData
+			}
+			if v.IsZero() {
+				return db.Create(i).Error
+			}
+			updated := db.Model(i).Select("*").Where(pf.DBName+" = ?", v.Interface()).Updates(i)
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if updated.RowsAffected == 0 {
+				return db.Create(i).Error
 			}
 			return nil
 		},
@@ -91,6 +116,28 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 		os.Exit(1)
 	}
 
+	return nil
+}
+
+// saveGeneric reimplements the legacy v1 Save semantics (removed from the
+// generics API) for a model keyed by the numeric ID column: a zero ID inserts,
+// a set ID does a full-row update (writing zero-valued fields via Select("*"))
+// and falls back to insert if the row does not exist.
+func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) error {
+	if id == 0 {
+		return gorm.G[T](db).Create(ctx, o)
+	}
+	// Full-row update (writing zero-valued fields via Select("*")), falling back
+	// to insert if the row is absent. Updates is applied through the addressable
+	// *T pointer (db.Model(o)) rather than the generics Updates (which takes a
+	// value) to keep model struct associations addressable.
+	updated := db.Model(o).Select("*").Where("id = ?", id).Updates(o)
+	if updated.Error != nil {
+		return updated.Error
+	}
+	if updated.RowsAffected == 0 {
+		return gorm.G[T](db).Create(ctx, o)
+	}
 	return nil
 }
 

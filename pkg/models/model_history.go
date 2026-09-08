@@ -2,12 +2,13 @@ package models
 
 import (
 	"context"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type History struct {
@@ -26,7 +27,11 @@ func (o *History) GetIfExist(ctx context.Context, id uint) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.Where(&History{ID: id}).First(o).Error
+	got, err := gorm.G[History](db).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *History) Save(ctx context.Context) {
@@ -36,11 +41,7 @@ func (o *History) Save(ctx context.Context) {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, o, o.ID)
 		},
 	)
 
@@ -54,5 +55,5 @@ func (o *History) Delete(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "models.History.Delete")
 	defer span.End()
 	db, _ := GetDB(ctx)
-	db.Delete(&o)
+	gorm.G[History](db).Where("id = ?", o.ID).Delete(ctx)
 }

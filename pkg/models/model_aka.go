@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
 )
 
 type Aka struct {
@@ -30,11 +31,7 @@ func (i *Aka) Save(ctx context.Context) error {
 
 	err := retry.Do(
 		func() error {
-			err := commonDb.Save(&i).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, i, i.ID)
 		},
 	)
 
@@ -51,9 +48,11 @@ func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Actors").
-		Where(&Aka{ID: id}).First(o).Error
+	got, err := gorm.G[Aka](commonDb).Preload("Actors", nil).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *Aka) UpdateAkaSceneCastRecords(ctx context.Context) {

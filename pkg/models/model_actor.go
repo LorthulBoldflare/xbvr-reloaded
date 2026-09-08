@@ -109,11 +109,7 @@ func (i *Actor) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := commonDb.Save(&i).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, i, i.ID)
 		},
 	)
 
@@ -626,11 +622,14 @@ func (o *Actor) GetIfExist(ctx context.Context, id string) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
-			return db.Where("is_hidden = 0")
-		}).
-		Where(&Actor{Name: id}).First(o).Error
+	got, err := gorm.G[Actor](commonDb).Preload("Scenes", func(db gorm.PreloadBuilder) error {
+		db.Where("is_hidden = 0")
+		return nil
+	}).Where("name = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
@@ -638,11 +637,14 @@ func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
-			return db.Where("is_hidden = 0")
-		}).
-		Where(&Actor{ID: id}).First(o).Error
+	got, err := gorm.G[Actor](commonDb).Preload("Scenes", func(db gorm.PreloadBuilder) error {
+		db.Where("is_hidden = 0")
+		return nil
+	}).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
@@ -650,15 +652,18 @@ func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	tx := commonDb.Model(&Actor{})
-	tx = tx.Select(`actors.*, 
-	(select AVG(s.star_rating) scene_avg from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) as scene_rating_average`)
-
-	return tx.
-		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
-			return db.Order("release_date DESC").Where("is_hidden = 0")
+	got, err := gorm.G[Actor](commonDb).
+		Select(`actors.*, 
+	(select AVG(s.star_rating) scene_avg from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) as scene_rating_average`).
+		Preload("Scenes", func(db gorm.PreloadBuilder) error {
+			db.Order("release_date DESC").Where("is_hidden = 0")
+			return nil
 		}).
-		Where(&Actor{ID: id}).First(o).Error
+		Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 // GetActorsWithSceneAvgByPKs batch-loads actors with their scene rating
@@ -673,13 +678,14 @@ func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) ([]Actor, error
 	}
 	commonDb, _ := GetCommonDB(ctx)
 
-	err := commonDb.Model(&Actor{}).
+	actors, err := gorm.G[Actor](commonDb).
 		Select(`actors.*,
 	(select AVG(s.star_rating) scene_avg from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) as scene_rating_average`).
-		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
-			return db.Order("release_date DESC").Where("is_hidden = 0")
+		Preload("Scenes", func(db gorm.PreloadBuilder) error {
+			db.Order("release_date DESC").Where("is_hidden = 0")
+			return nil
 		}).
-		Where("actors.id in (?)", ids).Find(&actors).Error
+		Where("actors.id in (?)", ids).Find(ctx)
 	return actors, err
 }
 
@@ -791,9 +797,8 @@ func (a *Actor) CheckForSetImage(ctx context.Context) bool {
 	defer span.End()
 
 	commonDb, _ := GetCommonDB(ctx)
-	var action ActionActor
-	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = 'image_url' and action_type = 'setimage'", a.ID).Order("ID desc").First(&action)
-	return action.ID != 0
+	action, err := gorm.G[ActionActor](commonDb).Where("source = 'edit_actor' and actor_id = ? and changed_column = 'image_url' and action_type = 'setimage'", a.ID).Order("ID desc").First(ctx)
+	return err == nil && action.ID != 0
 }
 
 func (a *Actor) CheckForUserDeletes(ctx context.Context, fieldName string, newValue string) bool {
@@ -803,9 +808,8 @@ func (a *Actor) CheckForUserDeletes(ctx context.Context, fieldName string, newVa
 	defer span.End()
 
 	commonDb, _ := GetCommonDB(ctx)
-	var action ActionActor
-	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = ? and new_value = ?", a.ID, fieldName, newValue).Order("ID desc").First(&action)
-	if action.ID != 0 && action.ActionType == "delete" {
+	action, err := gorm.G[ActionActor](commonDb).Where("source = 'edit_actor' and actor_id = ? and changed_column = ? and new_value = ?", a.ID, fieldName, newValue).Order("ID desc").First(ctx)
+	if err == nil && action.ID != 0 && action.ActionType == "delete" {
 		return true
 	}
 	return false

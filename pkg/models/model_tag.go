@@ -9,6 +9,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/thoas/go-funk"
+	"gorm.io/gorm"
 )
 
 type Tag struct {
@@ -26,11 +27,7 @@ func (t *Tag) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&t).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, db, t, t.ID)
 		},
 	)
 
@@ -342,7 +339,7 @@ func (i *Tag) CountTags(ctx context.Context) {
 	for i := range results {
 		if results[i].Cnt != results[i].Existingcnt {
 			// update directly instead of First+Save per tag
-			db.Model(&Tag{}).Where("id = ?", results[i].ID).Update("count", results[i].Cnt)
+			gorm.G[Tag](db).Where("id = ?", results[i].ID).Update(ctx, "count", results[i].Cnt)
 		}
 	}
 

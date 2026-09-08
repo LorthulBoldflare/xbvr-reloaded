@@ -2,13 +2,15 @@ package models
 
 import (
 	"context"
-	. "github.com/xbapps/xbvr/pkg/otel"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type Site struct {
@@ -34,9 +36,16 @@ func (i *Site) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&i).Error
+			if i.ID == "" {
+				return gorm.G[Site](db).Create(ctx, i)
+			}
+			// String primary key is an update/create-absent (v1 Save semantics).
+			rows, err := gorm.G[Site](db).Select("*").Where("id = ?", i.ID).Updates(ctx, *i)
 			if err != nil {
 				return err
+			}
+			if rows == 0 {
+				return gorm.G[Site](db).Create(ctx, i)
 			}
 			return nil
 		},
@@ -55,7 +64,11 @@ func (i *Site) GetIfExist(ctx context.Context, id string) error {
 	defer span.End()
 	db, _ := GetDB(ctx)
 
-	return db.Where(&Site{ID: id}).First(i).Error
+	got, err := gorm.G[Site](db).Where("id = ?", id).First(ctx)
+	if err == nil {
+		*i = got
+	}
+	return err
 }
 
 func InitSites(ctx context.Context) {
@@ -67,7 +80,12 @@ func InitSites(ctx context.Context) {
 	for i := range scrapers {
 		if !strings.HasSuffix(scrapers[i].ID, "-single_scene") {
 			var st Site
-			db.Where(&Site{ID: scrapers[i].ID}).FirstOrCreate(&st)
+			got, err := gorm.G[Site](db).Where("id = ?", scrapers[i].ID).First(ctx)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				st.ID = scrapers[i].ID
+			} else if err == nil {
+				st = got
+			}
 			st.Name = scrapers[i].Name
 			st.AvatarURL = scrapers[i].AvatarURL
 			st.IsBuiltin = true

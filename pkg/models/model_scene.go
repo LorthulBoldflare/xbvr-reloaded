@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -43,11 +44,7 @@ func (o *SceneCuepoint) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := commonDb.Save(&o).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, o, o.ID)
 		},
 	)
 
@@ -158,11 +155,7 @@ func (i *Scene) Save(ctx context.Context) error {
 
 	var err error = retry.Do(
 		func() error {
-			err := commonDb.Save(&i).Error
-			if err != nil {
-				return err
-			}
-			return nil
+			return saveGeneric(ctx, commonDb, i, i.ID)
 		},
 	)
 
@@ -191,13 +184,17 @@ func (o *Scene) GetIfExist(ctx context.Context, id string) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Tags").
-		Preload("Cast").
-		Preload("Files").
-		Preload("History").
-		Preload("Cuepoints").
-		Where(&Scene{SceneID: id}).First(o).Error
+	got, err := gorm.G[Scene](commonDb).
+		Preload("Tags", nil).
+		Preload("Cast", nil).
+		Preload("Files", nil).
+		Preload("History", nil).
+		Preload("Cuepoints", nil).
+		Where("scene_id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 // GetIfExistBySceneIDs batch-loads scenes by their string scene IDs with full
@@ -212,13 +209,13 @@ func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
 	}
 	commonDb, _ := GetCommonDB(ctx)
 
-	err := commonDb.
-		Preload("Tags").
-		Preload("Cast").
-		Preload("Files").
-		Preload("History").
-		Preload("Cuepoints").
-		Where("scene_id in (?)", ids).Find(&scenes).Error
+	scenes, err := gorm.G[Scene](commonDb).
+		Preload("Tags", nil).
+		Preload("Cast", nil).
+		Preload("Files", nil).
+		Preload("History", nil).
+		Preload("Cuepoints", nil).
+		Where("scene_id in (?)", ids).Find(ctx)
 	return scenes, err
 }
 
@@ -227,13 +224,17 @@ func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Tags").
-		Preload("Cast").
-		Preload("Files").
-		Preload("History").
-		Preload("Cuepoints").
-		Where(&Scene{ID: id}).First(o).Error
+	got, err := gorm.G[Scene](commonDb).
+		Preload("Tags", nil).
+		Preload("Cast", nil).
+		Preload("Files", nil).
+		Preload("History", nil).
+		Preload("Cuepoints", nil).
+		Where("id = ?", id).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
@@ -241,13 +242,17 @@ func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	return commonDb.
-		Preload("Tags").
-		Preload("Cast").
-		Preload("Files").
-		Preload("History").
-		Preload("Cuepoints").
-		Where(&Scene{SceneURL: u}).First(o).Error
+	got, err := gorm.G[Scene](commonDb).
+		Preload("Tags", nil).
+		Preload("Cast", nil).
+		Preload("Files", nil).
+		Preload("History", nil).
+		Preload("Cuepoints", nil).
+		Where("scene_url = ?", u).First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 // GetIfExistByURL loads a scene by its scene URL, tolerating a single
@@ -261,13 +266,17 @@ func (o *Scene) GetIfExistByURL(ctx context.Context, u string) error {
 	commonDb, _ := GetCommonDB(ctx)
 
 	trimmed := strings.TrimSuffix(u, "/")
-	return commonDb.
-		Preload("Tags").
-		Preload("Cast").
-		Preload("Files").
-		Preload("History").
-		Preload("Cuepoints").
-		Where("scene_url = ? OR scene_url = ?", trimmed, trimmed+"/").First(o).Error
+	got, err := gorm.G[Scene](commonDb).
+		Preload("Tags", nil).
+		Preload("Cast", nil).
+		Preload("Files", nil).
+		Preload("History", nil).
+		Preload("Cuepoints", nil).
+		Where("scene_url = ? OR scene_url = ?", trimmed, trimmed+"/").First(ctx)
+	if err == nil {
+		*o = got
+	}
+	return err
 }
 
 // validCodecName restricts the Codec attribute filter value to simple
@@ -297,8 +306,7 @@ func (o *Scene) GetFiles(ctx context.Context) ([]File, error) {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	var files []File
-	commonDb.Preload("Volume").Where(&File{SceneID: o.ID}).Find(&files)
+	files, _ := gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ?", o.ID).Find(ctx)
 
 	return files, nil
 }
@@ -334,8 +342,7 @@ func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]Fi
 	}
 	commonDb, _ := GetCommonDB(ctx)
 
-	var files []File
-	err := commonDb.Preload("Volume").Where("scene_id in (?) AND type = ?", sceneIDs, "video").Find(&files).Error
+	files, err := gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id in (?) AND type = ?", sceneIDs, "video").Find(ctx)
 	for _, f := range files {
 		filesByScene[f.SceneID] = append(filesByScene[f.SceneID], f)
 	}
@@ -348,12 +355,13 @@ func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, e
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
+	var err error
 	if sort == "" {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "video").Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "video").Find(ctx)
 	} else {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "video").Order(sort).Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "video").Order(sort).Find(ctx)
 	}
-
+	_ = err
 	return files, nil
 }
 
@@ -370,12 +378,13 @@ func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, 
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
+	var err error
 	if sort == "" {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "script").Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "script").Find(ctx)
 	} else {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "script").Order(sort).Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "script").Order(sort).Find(ctx)
 	}
-
+	_ = err
 	return files, nil
 }
 
@@ -384,8 +393,7 @@ func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
 	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
-	var files []File
-	commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "hsp").Find(&files)
+	files, _ := gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "hsp").Find(ctx)
 
 	return files, nil
 }
@@ -396,12 +404,13 @@ func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) ([]Fil
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
+	var err error
 	if sort == "" {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "subtitles").Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "subtitles").Find(ctx)
 	} else {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "subtitles").Order(sort).Find(&files)
+		files, err = gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "subtitles").Order(sort).Find(ctx)
 	}
-
+	_ = err
 	return files, nil
 }
 
@@ -543,7 +552,12 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 	}
 
 	var o Scene
-	db.Where(&Scene{SceneID: ext.SceneID}).FirstOrCreate(&o)
+	sc, err := gorm.G[Scene](db).Where("scene_id = ?", ext.SceneID).First(ctx)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		o = Scene{SceneID: ext.SceneID}
+	} else if err == nil {
+		o = sc
+	}
 
 	if o.Title != ext.Title {
 		// reset scriptfile.IsExported state on title change
@@ -560,15 +574,19 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 
 	o.PopulateSceneFieldsFromExternal(ctx, db, ext)
 	var site Site
-	db.Where("id = ?", o.ScraperId).FirstOrInit(&site)
+	site, _ = gorm.G[Site](db).Where("id = ?", o.ScraperId).First(ctx)
 	o.IsSubscribed = site.Subscribed
 
 	// Clean & Associate Tags
 	var tags = o.Tags
 	db.Model(&o).Association("Tags").Clear()
 	for idx, tag := range tags {
-		tmpTag := Tag{}
-		db.Where(&Tag{Name: tag.Name}).FirstOrCreate(&tmpTag)
+		tmpTag := Tag{Name: tag.Name}
+		if tg, err := gorm.G[Tag](db).Where("name = ?", tag.Name).First(ctx); err == nil {
+			tmpTag = tg
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[Tag](db).Create(ctx, &tmpTag)
+		}
 		tags[idx] = tmpTag
 	}
 	o.Tags = tags
@@ -578,8 +596,12 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 	db.Model(&o).Association("Cast").Clear()
 	var tmpActor Actor
 	for _, name := range ext.Cast {
-		tmpActor = Actor{}
-		db.Where(&Actor{Name: strings.Replace(name, ".", "", -1)}).FirstOrCreate(&tmpActor)
+		tmpActor = Actor{Name: strings.Replace(name, ".", "", -1)}
+		if ac, err := gorm.G[Actor](db).Where("name = ?", strings.Replace(name, ".", "", -1)).First(ctx); err == nil {
+			tmpActor = ac
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[Actor](db).Create(ctx, &tmpActor)
+		}
 		saveActor := false
 		if ext.ActorDetails[name].ImageUrl != "" {
 			if tmpActor.ImageUrl == "" {
@@ -605,11 +627,10 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 		db.Model(&o).Association("Cast").Append(tmpActor)
 	}
 	// delete any altrernate scene records, in case this scene was originally a linked scene
-	var extrefs []ExternalReference
-	db.Where("external_source like 'alternate scene %' and external_url = ?", o.SceneURL).Find(&extrefs)
+	extrefs, _ := gorm.G[ExternalReference](db).Where("external_source like 'alternate scene %' and external_url = ?", o.SceneURL).Find(ctx)
 	for _, extref := range extrefs {
-		db.Where("external_reference_id = ?", extref.ID).Delete(&ExternalReferenceLink{})
-		db.Delete(&extref)
+		gorm.G[ExternalReferenceLink](db).Where("external_reference_id = ?", extref.ID).Delete(ctx)
+		gorm.G[ExternalReference](db).Where("id = ?", extref.ID).Delete(ctx)
 	}
 
 	// Process timestamps and save to cuepoints table
@@ -619,7 +640,7 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 		if err := json.Unmarshal([]byte(ext.Timestamps), &timestamps); err == nil {
 			// Clear existing cuepoints for this scene where the track is null
 			// 	cuepoints where there is a non-null track have probably come from manual entry in heresphere
-			db.Where("scene_id = ? and track is null", o.ID).Delete(&SceneCuepoint{})
+			gorm.G[SceneCuepoint](db).Where("scene_id = ? and track is null", o.ID).Delete(ctx)
 
 			imported := 0
 			// Process each timestamp and create cuepoint
@@ -642,7 +663,7 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 						}
 					}
 
-					db.Create(&cuepoint)
+					_ = gorm.G[SceneCuepoint](db).Create(ctx, &cuepoint)
 					imported++
 				}
 			}
@@ -735,7 +756,7 @@ func (o *Scene) PopulateSceneFieldsFromExternal(ctx context.Context, db *gorm.DB
 	}
 
 	var site Site
-	db.Where("id = ?", o.ScraperId).FirstOrInit(&site)
+	site, _ = gorm.G[Site](db).Where("id = ?", o.ScraperId).First(ctx)
 	o.IsSubscribed = site.Subscribed
 
 	var tags []Tag
@@ -751,8 +772,12 @@ func (o *Scene) PopulateSceneFieldsFromExternal(ctx context.Context, db *gorm.DB
 	var cast []Actor
 	var tmpActor Actor
 	for _, name := range ext.Cast {
-		tmpActor = Actor{}
-		db.Where(&Actor{Name: strings.Replace(name, ".", "", -1)}).FirstOrCreate(&tmpActor)
+		tmpActor = Actor{Name: strings.Replace(name, ".", "", -1)}
+		if ac, err := gorm.G[Actor](db).Where("name = ?", strings.Replace(name, ".", "", -1)).First(ctx); err == nil {
+			tmpActor = ac
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[Actor](db).Create(ctx, &tmpActor)
+		}
 		cast = append(cast, tmpActor)
 	}
 	o.Cast = cast

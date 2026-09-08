@@ -2,11 +2,12 @@ package models
 
 import (
 	"context"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 
 	"github.com/avast/retry-go/v4"
+	"gorm.io/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type KV struct {
@@ -21,9 +22,17 @@ func (o *KV) Save(ctx context.Context) {
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&o).Error
+			if o.Key == "" {
+				return gorm.G[KV](db).Create(ctx, o)
+			}
+			// Key is the primary key and is set: full-row update (v1 Save
+			// semantics), creating the row if it does not exist yet.
+			rows, err := gorm.G[KV](db).Select("*").Where("`key` = ?", o.Key).Updates(ctx, *o)
 			if err != nil {
 				return err
+			}
+			if rows == 0 {
+				return gorm.G[KV](db).Create(ctx, o)
 			}
 			return nil
 		},
@@ -39,5 +48,5 @@ func (o *KV) Delete(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "models.KV.Delete")
 	defer span.End()
 	db, _ := GetDB(ctx)
-	db.Delete(&o)
+	gorm.G[KV](db).Where("`key` = ?", o.Key).Delete(ctx)
 }
