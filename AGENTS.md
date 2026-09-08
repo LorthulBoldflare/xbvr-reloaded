@@ -103,6 +103,17 @@ Cinematic, dark-first, art-first. Purple accent, green = ok/positive, red = dang
   Any new cron-scheduled job you add in `pkg/server/cron.go` must go through `newCronSpan`. Do not blanket-add `WithNewRoot()` inside shared `pkg/tasks` helpers — those are invoked from request handlers too; keep the new-root/link decision at the cron boundary. Do not add new roots or links to request-scoped functions: user-initiated work must remain a **single span attributable to the originating HTTP request**.
 - Do not instrument `pkg/otel` itself (it *is* the tracing infrastructure) or the log-bridge shims.
 
+### GORM convention
+
+The backend uses **GORM v2 with the generics API** (`gorm.G[T](db)`); **stay as close to pure generics as possible**:
+
+- Terminal result operations (`Find`/`First`/`Count`/`Create`/`Updates`/`Delete`/`Scan`) go through `gorm.G[T](db)…(ctx)`. Pass `ctx` to every generic call.
+- The **only** place traditional `*gorm.DB` chaining is allowed is the composable builder helpers that must return `*gorm.DB` to be composed (`queryScenes`, `queryActors`, `availabilityFilter`, …). Wrap the result in generics at the terminal; do not let the chain escape beyond that.
+- **No `FirstOrCreate`/`FirstOrInit`** — removed from the generics API and they hide the fetch-vs-create branch. Do it explicitly: `Find(ctx)` → `errors.Is(err, gorm.ErrRecordNotFound)` → `Create(ctx)`, preserving "create only the queried non-zero fields" semantics.
+- **No `Save`** — removed from the generics API. Zero-PK ⇒ `Create`; set-PK full-row update (writing zero-valued fields) ⇒ `Updates` with `Select("*")`.
+- Never mutate the shared pooled `*gorm.DB` from `models.GetCommonDB`; always go through generics clones (`gorm.G[T](db)` / `Session`) so concurrent goroutines don't share `Statement`/clause state. Beware that v2 chain methods mutate in place when a `*gorm.DB` isn't flagged for cloning — fork with `Session(&gorm.Session{})` before building divergent queries (see `countActorAvailability`/`QueryScenes`).
+- The migration runner in `pkg/migrations` is **non-transactional** (matches legacy gormigrate `UseTransaction:false`); keep it that way — migration bodies write through the shared connection.
+
 ### Metrics / OTel metering
 
 Background task runs, long-running operations, and library state are reported as OpenTelemetry **metrics**. These replace the former write-through whisper gauges (go-whisper is gone). `pkg/otel/metrics.go` only exposes the shared `Meter()` accessor (resolved from the global provider configured to the stdout exporter in `pkg/otel/setup.go`); no central metric registry exists. When you introduce code that is metric-worthy, record it with a dedicated instrument declared next to where it is used — don't add ad-hoc counters or a new metrics store.
