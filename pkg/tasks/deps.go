@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"archive/zip"
 	"context"
@@ -31,12 +33,16 @@ var depsOnce sync.Once
 // tools missing from both locations are downloaded. It runs at most once per
 // process and concurrent callers block until the first run completes.
 func CheckDependencies(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckDependencies")
+	defer span.End()
 	depsOnce.Do(func() {
 		checkDependencies(ctx)
 	})
 }
 
 func checkDependencies(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.checkDependencies")
+	defer span.End()
 	for _, tool := range []string{"ffprobe", "ffmpeg"} {
 		if path, found := findSystemBinary(ctx, tool); found {
 			slog.InfoContext(ctx, "Using binary from system PATH", "tool", tool, "path", path)
@@ -58,6 +64,8 @@ func checkDependencies(ctx context.Context) {
 // resolveBinary ensures dependencies are set up and returns the path to the
 // requested tool, preferring PATH over the application-local binary.
 func resolveBinary(ctx context.Context, tool string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.resolveBinary")
+	defer span.End()
 	CheckDependencies(ctx)
 	path := GetBinPath(ctx, tool)
 	if _, err := os.Stat(path); err != nil {
@@ -69,6 +77,8 @@ func resolveBinary(ctx context.Context, tool string) (string, error) {
 // GetBinPath resolves a tool from PATH first, then well-known system bin
 // directories, falling back to the application-local binary in common.BinDir.
 func GetBinPath(ctx context.Context, tool string) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetBinPath")
+	defer span.End()
 	if path, found := findSystemBinary(ctx, tool); found {
 		return path
 	}
@@ -79,6 +89,8 @@ func GetBinPath(ctx context.Context, tool string) string {
 // directories. Symlinks are accepted: os.Stat follows them, and the symlink
 // path itself is returned so the indirection is preserved.
 func findSystemBinary(ctx context.Context, tool string) (string, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.findSystemBinary")
+	defer span.End()
 	if path, err := exec.LookPath(tool); err == nil {
 		return path, true
 	}
@@ -115,6 +127,8 @@ var binSearchDirs = func() []string {
 }
 
 func getLocalBinPath(ctx context.Context, tool string) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getLocalBinPath")
+	defer span.End()
 	path := filepath.Join(common.BinDir, tool)
 	if runtime.GOOS == "windows" {
 		path = path + ".exe"
@@ -145,6 +159,8 @@ var ffbinariesSHA256 = map[string]string{
 
 // verifySHA256 checks the file at path against an expected hex SHA-256.
 func verifySHA256(ctx context.Context, path, expectedHex string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.verifySHA256")
+	defer span.End()
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -165,6 +181,8 @@ func verifySHA256(ctx context.Context, path, expectedHex string) error {
 // would escape the destination (ZipSlip). Replaces mholt/archiver v3, which
 // predates the ZipSlip fix.
 func extractZipSafe(ctx context.Context, zipPath, destDir string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.extractZipSafe")
+	defer span.End()
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -216,6 +234,8 @@ func extractZipSafe(ctx context.Context, zipPath, destDir string) error {
 }
 
 func downloadFfbinaries(ctx context.Context, tool string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadFfbinaries")
+	defer span.End()
 	var platformId = ""
 	if runtime.GOOS == "windows" {
 		switch runtime.GOARCH {
@@ -280,6 +300,8 @@ func downloadFfbinaries(ctx context.Context, tool string) error {
 }
 
 func downloadFile(ctx context.Context, url, destPath string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadFile")
+	defer span.End()
 	client := &http.Client{Timeout: 5 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

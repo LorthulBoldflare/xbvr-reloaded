@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"encoding/json"
@@ -117,6 +119,8 @@ var bundleJSON = jsoniter.Config{
 // handler) can reject malformed bundles synchronously instead of starting
 // a partial restore.
 func ValidateBundle(ctx context.Context, uploadData string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ValidateBundle")
+	defer span.End()
 	if strings.Contains(uploadData, "\"bundleVersion\":\"1\"") {
 		var bundleData ContentBundle
 		if err := json.Unmarshal([]byte(uploadData), &bundleData); err != nil {
@@ -139,6 +143,8 @@ func ValidateBundle(ctx context.Context, uploadData string) error {
 }
 
 func CleanTags(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CleanTags")
+	defer span.End()
 	RenameTags(ctx)
 	CountTags(ctx)
 }
@@ -146,6 +152,8 @@ func CleanTags(ctx context.Context) {
 // sitesWithPendingUpdates returns the set of scraper IDs that have at least
 // one scene flagged for re-scrape (needs_update).
 func sitesWithPendingUpdates(ctx context.Context, db *gorm.DB) map[string]bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.sitesWithPendingUpdates")
+	defer span.End()
 	pending := map[string]bool{}
 	var ids []string
 	if err := db.Model(&models.Scene{}).Where("needs_update = ?", true).Pluck("DISTINCT scraper_id", &ids).Error; err != nil {
@@ -159,6 +167,8 @@ func sitesWithPendingUpdates(ctx context.Context, db *gorm.DB) map[string]bool {
 }
 
 func runScrapers(ctx context.Context, knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.runScrapers")
+	defer span.End()
 	defer scrape.DeleteScrapeCache(ctx)
 
 	scrapers := models.GetScrapers(ctx)
@@ -230,12 +240,16 @@ func runScrapers(ctx context.Context, knownScenes []string, toScrape string, upd
 }
 
 func sceneSliceAppender(ctx context.Context, collectedScenes *[]models.ScrapedScene, scenes <-chan models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.sceneSliceAppender")
+	defer span.End()
 	for scene := range scenes {
 		*collectedScenes = append(*collectedScenes, scene)
 	}
 }
 
 func sceneDBWriter(ctx context.Context, wg *sync.WaitGroup, i *uint64, scenes <-chan models.ScrapedScene, processedScenes *[]models.ScrapedScene, lock *sync.Mutex) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.sceneDBWriter")
+	defer span.End()
 	defer wg.Done()
 
 	commonDb, _ := models.GetCommonDB(ctx)
@@ -268,6 +282,8 @@ func sceneDBWriter(ctx context.Context, wg *sync.WaitGroup, i *uint64, scenes <-
 }
 
 func ReapplyEdits(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ReapplyEdits")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 
 	var actions []models.Action
@@ -352,6 +368,8 @@ func ReapplyEdits(ctx context.Context) {
 }
 
 func ScrapeSingleScene(ctx context.Context, toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) models.Scene {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ScrapeSingleScene")
+	defer span.End()
 	var newScene models.Scene
 
 	Scrape(ctx, toScrape, singleSceneURL, singeScrapeAdditionalInfo)
@@ -361,6 +379,8 @@ func ScrapeSingleScene(ctx context.Context, toScrape string, singleSceneURL stri
 	return models.Scene{}
 }
 func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.Scrape")
+	defer span.End()
 	if !models.CheckLock(ctx, "scrape") {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
@@ -439,6 +459,8 @@ func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeSc
 }
 
 func ScrapeJAVR(ctx context.Context, queryString string, scraper string) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ScrapeJAVR")
+	defer span.End()
 	if !models.CheckLock(ctx, "scrape") {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
@@ -487,6 +509,8 @@ func ScrapeJAVR(ctx context.Context, queryString string, scraper string) {
 }
 
 func ScrapeTPDB(ctx context.Context, apiToken string, sceneUrl string) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ScrapeTPDB")
+	defer span.End()
 	if !models.CheckLock(ctx, "scrape") {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
@@ -547,6 +571,8 @@ func ScrapeTPDB(ctx context.Context, apiToken string, sceneUrl string) {
 }
 
 func ExportBundle(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ExportBundle")
+	defer span.End()
 	if !models.CheckLock(ctx, "scrape") {
 		models.CreateLock(ctx, "scrape")
 		defer models.RemoveLock(ctx, "scrape")
@@ -593,6 +619,8 @@ func ExportBundle(ctx context.Context) {
 }
 
 func ImportBundle(ctx context.Context, uploadData string) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ImportBundle")
+	defer span.End()
 
 	if !models.CheckLock(ctx, "scrape") {
 		models.CreateLock(ctx, "scrape")
@@ -620,6 +648,8 @@ func ImportBundle(ctx context.Context, uploadData string) {
 }
 
 func ImportBundleV1(ctx context.Context, bundleData ContentBundle) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ImportBundleV1")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	db, _ := models.GetDB(ctx)
 
@@ -631,6 +661,8 @@ func ImportBundleV1(ctx context.Context, bundleData ContentBundle) {
 }
 
 func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSites bool, inclScenes bool, inclFileLinks bool, inclCuepoints bool, inclHistory bool, inclPlaylists bool, InclActorAkas bool, inclTagGroups bool, inclVolumes bool, inclSites bool, inclActions bool, inclExtRefs bool, inclActors bool, inclActorActions bool, inclConfig bool, extRefSubset string, playlistId string, outputBundleFilename string, version string, bundlePassword string) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.BackupBundle")
+	defer span.End()
 	var out BackupContentBundle
 	var content []byte
 	exportCnt := 0
@@ -887,6 +919,8 @@ func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSite
 }
 
 func RestoreBundle(ctx context.Context, request RequestRestore) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreBundle")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	if request.BundleUrl != "" {
 		if err := common.ValidateOutboundURL(ctx, request.BundleUrl); err != nil {
@@ -1013,6 +1047,8 @@ func RestoreBundle(ctx context.Context, request RequestRestore) {
 }
 
 func RestoreScenes(ctx context.Context, scenes []models.Scene, inclAllSites bool, selectedSites []models.Site, overwrite bool, inclCuepoints bool, inclFileLinks bool, inclHistory bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreScenes")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring scenes")
 
@@ -1063,6 +1099,8 @@ func RestoreScenes(ctx context.Context, scenes []models.Scene, inclAllSites bool
 }
 
 func RestoreCuepoints(ctx context.Context, sceneCuepointList []BackupSceneCuepoint, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreCuepoints")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring scene cuepoints")
 
@@ -1108,6 +1146,8 @@ func RestoreCuepoints(ctx context.Context, sceneCuepointList []BackupSceneCuepoi
 }
 
 func RestoreSceneFileLinks(ctx context.Context, backupFileList []BackupFileLink, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreSceneFileLinks")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring scene matched files")
 
@@ -1162,6 +1202,8 @@ func RestoreSceneFileLinks(ctx context.Context, backupFileList []BackupFileLink,
 }
 
 func RestoreHistory(ctx context.Context, sceneHistoryList []BackupSceneHistory, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreHistory")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring scene watch history")
 
@@ -1219,6 +1261,8 @@ func RestoreHistory(ctx context.Context, sceneHistoryList []BackupSceneHistory, 
 	tlog.InfoContext(ctx, "Scenes with history restored", "count", addedCnt)
 }
 func RestoreActions(ctx context.Context, sceneActionList []BackupSceneAction, inclAllSites bool, selectedSites []models.Site, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreActions")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring scene edits")
 
@@ -1261,6 +1305,8 @@ func RestoreActions(ctx context.Context, sceneActionList []BackupSceneAction, in
 }
 
 func RestoreMediaPaths(ctx context.Context, mediaPaths []models.Volume, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreMediaPaths")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring media paths")
 
@@ -1285,6 +1331,8 @@ func RestoreMediaPaths(ctx context.Context, mediaPaths []models.Volume, overwrit
 }
 
 func RestorePlaylist(ctx context.Context, playlists []models.Playlist, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestorePlaylist")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring playlists")
 
@@ -1309,6 +1357,8 @@ func RestorePlaylist(ctx context.Context, playlists []models.Playlist, overwrite
 }
 
 func RestoreSites(ctx context.Context, sites []models.Site, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreSites")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring sites")
 
@@ -1332,6 +1382,8 @@ func RestoreSites(ctx context.Context, sites []models.Site, overwrite bool, db *
 }
 
 func RestoreAkas(ctx context.Context, akas []models.Aka, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreAkas")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring Actor Akas")
 
@@ -1360,6 +1412,8 @@ func RestoreAkas(ctx context.Context, akas []models.Aka, overwrite bool, db *gor
 }
 
 func CheckActors(ctx context.Context, aka *models.Aka, aka_actor_id uint, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckActors")
+	defer span.End()
 	// check an aka actor exists
 	if aka_actor_id == 0 {
 		models.SaveWithRetry(ctx, db, &aka.AkaActor)
@@ -1381,6 +1435,8 @@ func CheckActors(ctx context.Context, aka *models.Aka, aka_actor_id uint, db *go
 }
 
 func RestoreTagGroups(ctx context.Context, tagGroups []models.TagGroup, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreTagGroups")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring Tag Groups")
 
@@ -1407,6 +1463,8 @@ func RestoreTagGroups(ctx context.Context, tagGroups []models.TagGroup, overwrit
 }
 
 func CheckTagGroup(ctx context.Context, tagGroup *models.TagGroup, tag_group_tag_id uint, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckTagGroup")
+	defer span.End()
 	// check an tag grouup exists
 	if tag_group_tag_id == 0 {
 		models.SaveWithRetry(ctx, db, &tagGroup.TagGroupTag)
@@ -1426,6 +1484,8 @@ func CheckTagGroup(ctx context.Context, tagGroup *models.TagGroup, tag_group_tag
 }
 
 func RenameTags(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RenameTags")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
@@ -1459,6 +1519,8 @@ func RenameTags(ctx context.Context) {
 }
 
 func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference, overwrite bool, extRefSubset string, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreExternalRefs")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring External References")
 
@@ -1599,6 +1661,8 @@ func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference
 }
 
 func RestoreActors(ctx context.Context, actorList []models.Actor, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreActors")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring Actors")
 
@@ -1696,6 +1760,8 @@ func RestoreActors(ctx context.Context, actorList []models.Actor, overwrite bool
 }
 
 func RestoreActionActors(ctx context.Context, actionActorsList []BackupActionActor, overwrite bool, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreActionActors")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring Actor Edits")
 
@@ -1737,6 +1803,8 @@ func RestoreActionActors(ctx context.Context, actionActorsList []BackupActionAct
 	tlog.InfoContext(ctx, "Actors with edits restored", "count", addedCnt)
 }
 func RestoreKvs(ctx context.Context, kvs []models.KV, bundlePassword string, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RestoreKvs")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Restoring System Config")
 
@@ -1762,6 +1830,8 @@ func RestoreKvs(ctx context.Context, kvs []models.KV, bundlePassword string, db 
 // dropped and never exported in plaintext: a password is mandatory, and an
 // error is returned when credentials are present but no password was given.
 func protectCredentialKVs(ctx context.Context, kvs []models.KV, bundlePassword string) ([]models.KV, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.protectCredentialKVs")
+	defer span.End()
 	out := make([]models.KV, 0, len(kvs))
 	for _, kv := range kvs {
 		if !IsCredentialKVKey(ctx, kv.Key) {
@@ -1782,6 +1852,8 @@ func protectCredentialKVs(ctx context.Context, kvs []models.KV, bundlePassword s
 }
 
 func CountTags(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CountTags")
+	defer span.End()
 	var tag models.Tag
 	tag.CountTags(ctx)
 
@@ -1790,6 +1862,8 @@ func CountTags(ctx context.Context) {
 }
 
 func FindSite(ctx context.Context, sites []models.Site, scraperId string) int {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.FindSite")
+	defer span.End()
 	for i, site := range sites {
 		if scraperId == site.ID {
 			return i
@@ -1799,12 +1873,16 @@ func FindSite(ctx context.Context, sites []models.Site, scraperId string) int {
 }
 
 func GetScraperId(ctx context.Context, sceneId string, db *gorm.DB) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetScraperId")
+	defer span.End()
 	var scene models.Scene
 	db.Where(models.Scene{SceneID: sceneId}).First(&scene)
 	return scene.ScraperId
 }
 
 func CheckCuepoint(ctx context.Context, cuepoints []models.SceneCuepoint, findCuepoint models.SceneCuepoint) (int, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckCuepoint")
+	defer span.End()
 	for i, cuepoint := range cuepoints {
 		if cuepoint.TimeStart == findCuepoint.TimeStart {
 			if cuepoint.Name == findCuepoint.Name {
@@ -1817,6 +1895,8 @@ func CheckCuepoint(ctx context.Context, cuepoints []models.SceneCuepoint, findCu
 	return -1, false
 }
 func CheckFiles(ctx context.Context, files []models.File, findFiles models.File) (int, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckFiles")
+	defer span.End()
 	for i, file := range files {
 		if file.Filename == findFiles.Filename && file.Path == findFiles.Path {
 			return i, true
@@ -1825,6 +1905,8 @@ func CheckFiles(ctx context.Context, files []models.File, findFiles models.File)
 	return -1, false
 }
 func CheckHistory(ctx context.Context, historyList []models.History, findHistory models.History) (int, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CheckHistory")
+	defer span.End()
 	for i, historyEntry := range historyList {
 		if historyEntry.TimeStart == findHistory.TimeStart {
 			return i, true
@@ -1833,6 +1915,8 @@ func CheckHistory(ctx context.Context, historyList []models.History, findHistory
 	return -1, false
 }
 func FindNewVolumeId(ctx context.Context, volumes []models.Volume, path string) int {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.FindNewVolumeId")
+	defer span.End()
 	for _, vol := range volumes {
 		if strings.HasPrefix(path, vol.Path) {
 			return int(vol.ID)
@@ -1842,6 +1926,8 @@ func FindNewVolumeId(ctx context.Context, volumes []models.Volume, path string) 
 }
 
 func UpdateSceneStatus(ctx context.Context, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.UpdateSceneStatus")
+	defer span.End()
 	// Update scene statuses
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Update status of Scenes")
@@ -1863,6 +1949,8 @@ func UpdateSceneStatus(ctx context.Context, db *gorm.DB) {
 }
 
 func downloadBundle(ctx context.Context, url string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadBundle")
+	defer span.End()
 	// Get the response; the SSRF-safe transport re-validates redirect targets
 	client := &http.Client{Timeout: 5 * time.Minute, Transport: common.SSRFSafeTransport{}}
 	resp, err := client.Get(url)

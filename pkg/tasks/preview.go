@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"errors"
@@ -35,6 +37,8 @@ var previewQueue = struct {
 
 // GetPreviewQueueStatus returns a snapshot of the preview generation queue.
 func GetPreviewQueueStatus(ctx context.Context) PreviewQueueStatus {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetPreviewQueueStatus")
+	defer span.End()
 	previewQueue.Lock()
 	defer previewQueue.Unlock()
 	return previewQueue.status
@@ -44,6 +48,8 @@ func GetPreviewQueueStatus(ctx context.Context) PreviewQueueStatus {
 // currently running ffmpeg process is killed (within ~500ms) and no further
 // snippets or scenes are processed.
 func StopPreviewGeneration(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.StopPreviewGeneration")
+	defer span.End()
 	previewQueue.Lock()
 	if previewQueue.status.Running {
 		previewQueue.stop = true
@@ -54,12 +60,16 @@ func StopPreviewGeneration(ctx context.Context) {
 }
 
 func previewStopRequested(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.previewStopRequested")
+	defer span.End()
 	previewQueue.Lock()
 	defer previewQueue.Unlock()
 	return previewQueue.stop
 }
 
 func publishPreviewQueueStatus(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.publishPreviewQueueStatus")
+	defer span.End()
 	previewQueue.Lock()
 	status := previewQueue.status
 	previewQueue.Unlock()
@@ -75,6 +85,8 @@ func publishPreviewQueueStatus(ctx context.Context) {
 }
 
 func GeneratePreviews(ctx context.Context, endTime *time.Time) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GeneratePreviews")
+	defer span.End()
 	if models.CheckLock(ctx, "previews") {
 		return
 	}
@@ -169,6 +181,8 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 }
 
 func RenderPreview(ctx context.Context, inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RenderPreview")
+	defer span.End()
 	// Use a per-render temp directory: a shared one races when previews are
 	// rendered concurrently (e.g. queue worker + test-preview from options).
 	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {

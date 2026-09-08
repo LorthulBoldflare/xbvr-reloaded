@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 var (
@@ -26,6 +28,9 @@ func SetFFProbeBinPath(ctx context.Context, newBinPath string) {
 // Note: It is probably better to pass a ctx that already carries a deadline and use
 // GetProbeDataContext() directly, as it is more flexible.
 func GetProbeData(ctx context.Context, filePath string, timeout time.Duration) (data *ProbeData, err error) {
+	ctx, span := XBVRTrace.Start(ctx, "ffprobe.GetProbeData")
+	defer span.End()
+
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 

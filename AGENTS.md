@@ -68,6 +68,23 @@ Cinematic, dark-first, art-first. Purple accent, green = ok/positive, red = dang
   - Third-party loggers are bridged, never left on their own output: `common.StdLogBridge` for Print/Printf/Println-style interfaces (nexus WAMP router/client, go-restful via `restfullog.SetLogger`), `common.CronLogBridge` for robfig/cron, `gormSlogLogger` for gorm (`conn.SetLogger`), `golog.SetOutputs(... StdLogBridge.Writer())` in the tray binary, and a stdlib catch-all (`log.SetOutput`) in `common.InitLogging` for libraries that use the default stdlib logger (net/http server errors, websocketproxy, …). These classic interfaces carry no context, so bridged records are emitted with `context.Background()`. OTel SDK self-diagnostics are routed via `otel.SetErrorHandler` to the file-writer leg only (never back into the OTel leg, to avoid recursion).
   - The two deliberate non-slog sinks (not diagnostic logging): `pkg/authlog` (opt-in credential-capture audit JSONL — must never flow into slog/WAMP) and the DLNA transcode stderr file under `~/.dms/log`.
 
+### Distributed tracing / span instrumentation
+
+- **Every context-taking function emits a span.** The tracer is the package-level `XBVRTrace` (`pkg/otel/trace.go`, `otel.Tracer("xbvr-reloaded")`). Instrument any function whose signature carries `ctx context.Context` (or a method whose receiver does) by starting a span as the first statement and deferring its end immediately after, so the returned `ctx` carries the new span into callees:
+  ```go
+  ctx, span := XBVRTrace.Start(ctx, "pkg.FunctionName")
+  defer span.End()
+  ```
+  The span name follows the `package.ExportedOrUnexportedFunction` form (e.g. `models.Scene.Save`, `tasks.RescanVolumes`, `ffprobe.GetProbeDataContext`). Use `. "github.com/xbapps/xbvr/pkg/otel"` as a dot-import so `XBVRTrace` is referenced bare.
+- **Packages that must stay fully instrumented** (every context-taking function gets a span): `pkg/api`, `pkg/externalreference`, `pkg/ffprobe`, `pkg/migrations`, `pkg/models`, `pkg/scrape`, `pkg/server`, `pkg/session`, `pkg/tasks`. **`pkg/ffprobe` is part of this contract** — `GetProbeData`, `GetProbeDataContext` (all platform variants in `exec_others.go`/`exec_windows.go`), and `SetFFProbeBinPath` are instrumented and must stay that way. Never regress these to untraced state.
+- **Cron jobs always start with `trace.WithNewRoot()`.** Spans begun by the cron scheduler are outside any request context, so they must not nest under a stale parent (which would produce bogus long-lived root traces). Every cron entry point — each scheduled job in `pkg/server/cron.go` (`scrapeCron`, `rescanCron`, `actorRescrapeCron`, `stashdbRescrapeCron`, `linkScenesCron`, `generatePreviewCron`, and the inline `@every` jobs `deadSessionCheckCron`/`calculateCacheSizesCron`) — starts its span with the `go.opentelemetry.io/otel/trace` option:
+  ```go
+  ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron", trace.WithNewRoot())
+  defer span.End()
+  ```
+  Any new cron-scheduled job you add in `pkg/server/cron.go` must follow the same pattern. Do not blanket-add `WithNewRoot()` inside shared `pkg/tasks` helpers — those are invoked from request handlers too; keep the new-root decision at the cron boundary.
+- Do not instrument `pkg/otel` itself (it *is* the tracing infrastructure) or the log-bridge shims.
+
 - New API surface goes through the existing resources in `pkg/api/`; adding an endpoint requires justification (both UIs share it).
 - `GET /api/deovr/{scene-id}.json` serves the per-scene DeoVR single-video deeplink JSON (`DeoVRDeeplinkResource`, payload shared with `/deovr/{scene-id}` via `buildDeoScenePayload`). Auth: per-scene `?token=` (`config.DeoVRDeeplinkToken(sceneID)`, HMAC keyed by the player password hash) is accepted by `apiAuthFilter` on `/api/deovr/` paths only. Media URLs in the payload are based on `server.publicUrl` (Settings → Advanced) when set, else the request host; `XBVR_PUBLIC_URL` overrides and persists at startup.
 - `/web/` serving is `web/fs.go` (embed + index.html fallback); auth is the shared `authHandle`/`apiAuthFilter` — no UI-specific auth code.

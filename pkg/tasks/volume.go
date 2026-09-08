@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"bytes"
 	"context"
@@ -27,6 +29,8 @@ import (
 
 // The allowed video extensions are set in the config.go file as they now are user configurable
 func getAllowedVideoExt(ctx context.Context) []string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getAllowedVideoExt")
+	defer span.End()
 	if len(config.Config.Storage.VideoExt) == 0 {
 		return config.DefaultVideoExtensions
 	}
@@ -39,6 +43,8 @@ func getAllowedVideoExt(ctx context.Context) []string {
 // (chmod/chown/xattr/rename) on macOS and Linux and is always >= mtime, so it
 // is not a meaningful proxy for when the file was created.
 func creationTime(ctx context.Context, fileTimes times.Timespec) time.Time {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.creationTime")
+	defer span.End()
 	if fileTimes.HasBirthTime() {
 		birthTime := fileTimes.BirthTime()
 		if hasTimestamp(ctx, birthTime) {
@@ -50,14 +56,20 @@ func creationTime(ctx context.Context, fileTimes times.Timespec) time.Time {
 }
 
 func hasTimestamp(ctx context.Context, timestamp time.Time) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasTimestamp")
+	defer span.End()
 	return !timestamp.IsZero() && !timestamp.Equal(time.Unix(0, 0))
 }
 
 func needsCreationTimeRefresh(ctx context.Context, timestamp time.Time) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.needsCreationTimeRefresh")
+	defer span.End()
 	return !hasTimestamp(ctx, timestamp)
 }
 
 func RescanVolumes(ctx context.Context, id int) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RescanVolumes")
+	defer span.End()
 	if !models.CheckLock(ctx, "rescan") {
 		models.CreateLock(ctx, "rescan")
 		defer models.RemoveLock(ctx, "rescan")
@@ -310,6 +322,8 @@ func RescanVolumes(ctx context.Context, id int) {
 }
 
 func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.scanLocalVolume")
+	defer span.End()
 	tlog := slog.With("task", "rescan")
 	allowedVideoExt := getAllowedVideoExt(ctx)
 	if vol.IsMounted(ctx) {
@@ -511,6 +525,8 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 }
 
 func scanPutIO(ctx context.Context, vol models.Volume, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.scanPutIO")
+	defer span.End()
 	allowedVideoExt := getAllowedVideoExt(ctx)
 	client := vol.GetPutIOClient(ctx)
 
@@ -574,6 +590,8 @@ func scanPutIO(ctx context.Context, vol models.Volume, db *gorm.DB) {
 	vol.Save(ctx)
 }
 func RefreshSceneStatuses(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RefreshSceneStatuses")
+	defer span.End()
 	// refreshes the status of all scenes
 	tlog := slog.With("task", "rescan")
 	tlog.InfoContext(ctx, "Update status of Scenes")
@@ -597,6 +615,8 @@ func RefreshSceneStatuses(ctx context.Context) {
 	tlog.InfoContext(ctx, "Scene status refresh complete")
 }
 func ScanLocalHspFile(ctx context.Context, path string, volID uint, sceneId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ScanLocalHspFile")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var fl models.File
@@ -629,6 +649,8 @@ func ScanLocalHspFile(ctx context.Context, path string, volID uint, sceneId uint
 }
 
 func ScanLocalSubtitlesFile(ctx context.Context, path string, volID uint, sceneId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ScanLocalSubtitlesFile")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var fl models.File

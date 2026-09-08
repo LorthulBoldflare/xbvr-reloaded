@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"encoding/json"
@@ -56,6 +58,8 @@ type GradientTable []struct {
 }
 
 func GenerateHeatmaps(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GenerateHeatmaps")
+	defer span.End()
 	if !models.CheckLock(ctx, "heatmaps") {
 		models.CreateLock(ctx, "heatmaps")
 		defer models.RemoveLock(ctx, "heatmaps")
@@ -97,6 +101,8 @@ func GenerateHeatmaps(ctx context.Context) {
 }
 
 func LoadFunscriptData(ctx context.Context, path string) (Script, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.LoadFunscriptData")
+	defer span.End()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Script{}, err
@@ -129,6 +135,8 @@ func LoadFunscriptData(ctx context.Context, path string) (Script, error) {
 }
 
 func RenderHeatmap(ctx context.Context, inputFile string, destFile string, width, height, numSegments int) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.RenderHeatmap")
+	defer span.End()
 	funscript, err := LoadFunscriptData(ctx, inputFile)
 	if err != nil {
 		return err
@@ -168,6 +176,8 @@ func RenderHeatmap(ctx context.Context, inputFile string, destFile string, width
 }
 
 func (gt GradientTable) GetInterpolatedColorFor(ctx context.Context, t float64) colorful.Color {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetInterpolatedColorFor")
+	defer span.End()
 	for i := 0; i < len(gt)-1; i++ {
 		c1 := gt[i]
 		c2 := gt[i+1]
@@ -183,6 +193,8 @@ func (gt GradientTable) GetInterpolatedColorFor(ctx context.Context, t float64) 
 }
 
 func (funscript Script) UpdateIntensity(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.UpdateIntensity")
+	defer span.End()
 
 	var t1, t2 int64
 	var p1, p2 int
@@ -204,6 +216,8 @@ func (funscript Script) UpdateIntensity(ctx context.Context) {
 }
 
 func getSegmentColor(ctx context.Context, intensity float64) colorful.Color {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getSegmentColor")
+	defer span.End()
 	colorBlue, _ := colorful.Hex("#1e90ff")   // DodgerBlue
 	colorGreen, _ := colorful.Hex("#228b22")  // ForestGreen
 	colorYellow, _ := colorful.Hex("#ffd700") // Gold
@@ -239,6 +253,8 @@ func getSegmentColor(ctx context.Context, intensity float64) colorful.Color {
 }
 
 func (funscript Script) getGradientTable(ctx context.Context, numSegments int) GradientTable {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getGradientTable")
+	defer span.End()
 	segments := make([]struct {
 		count     int
 		intensity int
@@ -266,6 +282,8 @@ func (funscript Script) getGradientTable(ctx context.Context, numSegments int) G
 }
 
 func (funscript *Script) IsFunscriptToken(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IsFunscriptToken")
+	defer span.End()
 	if len(funscript.Actions) > 100 {
 		return false
 	}
@@ -289,6 +307,8 @@ func (funscript *Script) IsFunscriptToken(ctx context.Context) bool {
 }
 
 func (funscript Script) getDuration(ctx context.Context) float64 {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getDuration")
+	defer span.End()
 	maxts := funscript.Actions[len(funscript.Actions)-1].At
 	duration := float64(maxts) / 1000.0
 
@@ -307,6 +327,8 @@ func (funscript Script) getDuration(ctx context.Context) float64 {
 }
 
 func getFunscriptDuration(ctx context.Context, path string) (float64, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getFunscriptDuration")
+	defer span.End()
 	if !strings.HasSuffix(path, ".funscript") {
 		return 0.0, fmt.Errorf("not a funscript: %s", path)
 	}

@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"crypto/aes"
@@ -26,6 +28,8 @@ const EncryptedValuePrefix = "xbvrenc:v2:"
 // Unencrypted bundles contain no such values, which is how encrypted and
 // unencrypted bundles are told apart.
 func IsEncryptedBundleValue(ctx context.Context, value string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IsEncryptedBundleValue")
+	defer span.End()
 	return strings.HasPrefix(value, EncryptedValuePrefix)
 }
 
@@ -34,6 +38,8 @@ func IsEncryptedBundleValue(ctx context.Context, value string) bool {
 // HTTP configs (cookies/headers, stored under "<domain>-trailers" and
 // "<domain>-scraper" keys).
 func IsCredentialKVKey(ctx context.Context, key string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IsCredentialKVKey")
+	defer span.End()
 	return key == "config" ||
 		strings.HasSuffix(key, "-trailers") ||
 		strings.HasSuffix(key, "-scraper") ||
@@ -44,6 +50,8 @@ func IsCredentialKVKey(ctx context.Context, key string) bool {
 // deriveBundleKey derives the AES-256 key from the bundle password with
 // HKDF-SHA256, using a random per-value salt.
 func deriveBundleKey(ctx context.Context, password string, salt []byte) ([]byte, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.deriveBundleKey")
+	defer span.End()
 	key := make([]byte, 32)
 	_, err := io.ReadFull(hkdf.New(sha256.New, []byte(password), salt, []byte("xbvr-bundle")), key)
 	return key, err
@@ -52,6 +60,8 @@ func deriveBundleKey(ctx context.Context, password string, salt []byte) ([]byte,
 // encryptValue seals plaintext with a raw AES-256-GCM key and returns the
 // given prefix plus base64(salt || nonce || ciphertext).
 func encryptValue(ctx context.Context, key, salt []byte, prefix, plaintext string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.encryptValue")
+	defer span.End()
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -70,6 +80,8 @@ func encryptValue(ctx context.Context, key, salt []byte, prefix, plaintext strin
 }
 
 func decryptValue(ctx context.Context, key, payload []byte) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.decryptValue")
+	defer span.End()
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
@@ -93,6 +105,8 @@ func decryptValue(ctx context.Context, key, payload []byte) (string, error) {
 // password (HKDF-SHA256-derived AES-256-GCM) and returns an
 // EncryptedValuePrefix-tagged base64 string.
 func EncryptBundleSecret(ctx context.Context, password, plaintext string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.EncryptBundleSecret")
+	defer span.End()
 	if password == "" {
 		return "", errors.New("bundle password required to encrypt credentials")
 	}
@@ -111,6 +125,8 @@ func EncryptBundleSecret(ctx context.Context, password, plaintext string) (strin
 // DecryptBundleSecret decrypts an exported bundle value with the bundle
 // password. Unencrypted values are rejected — callers restore those as-is.
 func DecryptBundleSecret(ctx context.Context, password, encoded string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.DecryptBundleSecret")
+	defer span.End()
 	if !strings.HasPrefix(encoded, EncryptedValuePrefix) {
 		return "", errors.New("not an encrypted bundle value")
 	}
@@ -137,6 +153,8 @@ func DecryptBundleSecret(ctx context.Context, password, encoded string) (string,
 // password is missing or fails to decrypt any value — callers must abort
 // the restore instead of silently skipping fields.
 func VerifyBundlePassword(ctx context.Context, kvs []models.KV, bundlePassword string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.VerifyBundlePassword")
+	defer span.End()
 	for _, kv := range kvs {
 		if !IsEncryptedBundleValue(ctx, kv.Value) {
 			continue

@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"encoding/json"
@@ -15,6 +17,8 @@ import (
 )
 
 func AddAlternateSceneSource(ctx context.Context, db *gorm.DB, scrapedScene models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.AddAlternateSceneSource")
+	defer span.End()
 	var extref models.ExternalReference
 	source := "alternate scene " + scrapedScene.ScraperID
 	extref.FindExternalId(ctx, source, scrapedScene.SceneID)
@@ -45,6 +49,8 @@ func AddAlternateSceneSource(ctx context.Context, db *gorm.DB, scrapedScene mode
 }
 
 func MatchAlternateSources(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.MatchAlternateSources")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Matching scenes from alternate sources")
 	commonDb, _ := models.GetCommonDB(ctx)
@@ -260,6 +266,8 @@ func MatchAlternateSources(ctx context.Context) {
 	tlog.InfoContext(ctx, "Completed Matching scenes from alternate sources")
 }
 func AltSourceSearch(ctx context.Context, searchRequest *bleve.SearchRequest) (*bleve.SearchResult, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.AltSourceSearch")
+	defer span.End()
 	// shared cached handle; bleve indexes are safe for concurrent use
 	idx, err := GetSharedIndex(ctx, "scenes")
 	if err != nil {
@@ -268,6 +276,8 @@ func AltSourceSearch(ctx context.Context, searchRequest *bleve.SearchRequest) (*
 	return idx.Bleve.Search(searchRequest)
 }
 func UpdateLinks(ctx context.Context, db *gorm.DB, externalreference_id uint, newLink models.ExternalReferenceLink) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.UpdateLinks")
+	defer span.End()
 	// load the current links for this external reference; the link to
 	// newLink.InternalDbId is kept (so "Released on Alternate Sites" sort is
 	// not disturbed), all other (stale) links are deleted

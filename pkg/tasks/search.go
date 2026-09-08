@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"fmt"
@@ -34,6 +36,8 @@ type SceneIndexed struct {
 }
 
 func NewIndex(ctx context.Context, name string) (*Index, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.NewIndex")
+	defer span.End()
 	i := new(Index)
 
 	path := filepath.Join(common.IndexDirV2, name)
@@ -78,6 +82,8 @@ var (
 // indexes are safe for concurrent use — callers must not close the handle.
 // Use CloseSharedIndexes before deleting the index directory.
 func GetSharedIndex(ctx context.Context, name string) (*Index, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetSharedIndex")
+	defer span.End()
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	if idx, ok := sharedIndexes[name]; ok {
@@ -93,6 +99,8 @@ func GetSharedIndex(ctx context.Context, name string) (*Index, error) {
 
 // CloseSharedIndexes closes and forgets all cached index handles.
 func CloseSharedIndexes(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CloseSharedIndexes")
+	defer span.End()
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	for name, idx := range sharedIndexes {
@@ -105,6 +113,8 @@ func CloseSharedIndexes(ctx context.Context) {
 // index directory while holding the lock, so no concurrent search can cache
 // a handle whose files are being removed.
 func ResetSharedIndexes(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ResetSharedIndexes")
+	defer span.End()
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	for name, idx := range sharedIndexes {
@@ -119,6 +129,8 @@ func ResetSharedIndexes(ctx context.Context) error {
 
 // sceneIndexDoc builds the indexed document for a scene.
 func sceneIndexDoc(ctx context.Context, scene models.Scene) SceneIndexed {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.sceneIndexDoc")
+	defer span.End()
 	cast := ""
 	castConcat := ""
 	for _, c := range scene.Cast {
@@ -140,6 +152,8 @@ func sceneIndexDoc(ctx context.Context, scene models.Scene) SceneIndexed {
 }
 
 func SearchIndex(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.SearchIndex")
+	defer span.End()
 	if !models.CheckLock(ctx, "index") {
 		models.CreateLock(ctx, "index")
 		defer models.RemoveLock(ctx, "index")
@@ -201,6 +215,8 @@ func SearchIndex(ctx context.Context) {
  * Update search index for all of the specified scenes.
  */
 func IndexScenes(ctx context.Context, scenes *[]models.Scene) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IndexScenes")
+	defer span.End()
 	if !models.CheckLock(ctx, "index") {
 		models.CreateLock(ctx, "index")
 		defer models.RemoveLock(ctx, "index")
@@ -240,6 +256,8 @@ func IndexScenes(ctx context.Context, scenes *[]models.Scene) {
 }
 
 func DeleteIndexScenes(ctx context.Context, scenes *[]models.Scene) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.DeleteIndexScenes")
+	defer span.End()
 	if !models.CheckLock(ctx, "index") {
 		models.CreateLock(ctx, "index")
 		defer models.RemoveLock(ctx, "index")
@@ -283,6 +301,8 @@ func DeleteIndexScenes(ctx context.Context, scenes *[]models.Scene) {
  * which it calls IndexScenes.
  */
 func IndexScrapedScenes(ctx context.Context, scrapedScenes *[]models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IndexScrapedScenes")
+	defer span.End()
 	// Map scrapedScenes to Scenes
 	var scenes []models.Scene
 	for i := range *scrapedScenes {

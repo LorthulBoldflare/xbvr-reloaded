@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"archive/zip"
 	"context"
@@ -13,6 +15,8 @@ import (
 )
 
 func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.ExportFunscripts")
+	defer span.End()
 
 	w.Header().Set("Content-Type", "application/zip")
 	if updatedOnly {
@@ -64,6 +68,8 @@ func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bo
 }
 
 func AddFileToZip(ctx context.Context, zipWriter *zip.Writer, srcfilename, zipfilename string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.AddFileToZip")
+	defer span.End()
 
 	fileToZip, err := os.Open(srcfilename)
 	if err != nil {

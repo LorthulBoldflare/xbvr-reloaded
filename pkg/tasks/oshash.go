@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"bytes"
 	"context"
@@ -15,6 +17,8 @@ const (
 
 // HashFile generates an OSDB hash for an *os.File.
 func HashFile(ctx context.Context, file *os.File) (hash uint64, err error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.HashFile")
+	defer span.End()
 	fi, err := file.Stat()
 	if err != nil {
 		return
@@ -50,6 +54,8 @@ func HashFile(ctx context.Context, file *os.File) (hash uint64, err error) {
 
 // Hash generates an OSDB hash for a file.
 func Hash(ctx context.Context, path string) (uint64, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.Hash")
+	defer span.End()
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -60,6 +66,8 @@ func Hash(ctx context.Context, path string) (uint64, error) {
 
 // Read a chunk of a file at `offset` so as to fill `buf`.
 func readChunk(ctx context.Context, file *os.File, offset int64, buf []byte) (err error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.readChunk")
+	defer span.End()
 	n, err := file.ReadAt(buf, offset)
 	if err != nil {
 		return

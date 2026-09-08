@@ -29,10 +29,18 @@ func SetupCron(ctx context.Context) {
 	defer span.End()
 	// cron's default logger writes to stdout; bridge it into slog.
 	cronInstance = cron.New(cron.WithLogger(common.CronLogBridge{}))
-	if _, err := cronInstance.AddFunc("@every 2s", func() { session.CheckForDeadSession(ctx) }); err != nil {
+	if _, err := cronInstance.AddFunc("@every 2s", func() {
+		ctx, span := XBVRTrace.Start(ctx, "server.deadSessionCheckCron", trace.WithNewRoot())
+		defer span.End()
+		session.CheckForDeadSession(ctx)
+	}); err != nil {
 		slog.WarnContext(ctx, "Failed to setup dead-session check task", "error", err)
 	}
-	if _, err := cronInstance.AddFunc("@every 6h", func() { tasks.CalculateCacheSizes(ctx) }); err != nil {
+	if _, err := cronInstance.AddFunc("@every 6h", func() {
+		ctx, span := XBVRTrace.Start(ctx, "server.calculateCacheSizesCron", trace.WithNewRoot())
+		defer span.End()
+		tasks.CalculateCacheSizes(ctx)
+	}); err != nil {
 		slog.WarnContext(ctx, "Failed to setup cache-size task", "error", err)
 	}
 	addCron := func(name string, schedule config.CronSchedule, fn func()) cron.EntryID {
@@ -96,7 +104,7 @@ func SetupCron(ctx context.Context) {
 }
 
 func scrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.Scrape(ctx, "_enabled", "", "")
@@ -105,7 +113,7 @@ func scrapeCron(ctx context.Context) {
 }
 
 func rescanCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.rescanCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.rescanCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.RescanVolumes(ctx, -1)
@@ -113,7 +121,7 @@ func rescanCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
 }
 func actorRescrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.actorRescrapeCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.actorRescrapeCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.ScrapeActors(ctx)
@@ -121,7 +129,7 @@ func actorRescrapeCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Actor Rescrape Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
 }
 func stashdbRescrapeCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.stashdbRescrapeCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.stashdbRescrapeCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		api.StashdbRunAll(ctx)
@@ -130,7 +138,7 @@ func stashdbRescrapeCron(ctx context.Context) {
 }
 
 func linkScenesCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.linkScenesCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.linkScenesCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.MatchAlternateSources(ctx)

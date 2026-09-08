@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"context"
 	"io/fs"
@@ -11,6 +13,8 @@ import (
 )
 
 func UpdateState(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.UpdateState")
+	defer span.End()
 	// DLNA
 	var dlnaImages []string
 	// ui.Assets may be nil when built without legacy_ui tag
@@ -38,6 +42,8 @@ func UpdateState(ctx context.Context) {
 }
 
 func CalculateCacheSizes(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.CalculateCacheSizes")
+	defer span.End()
 	config.State.CacheSize.Images, _ = common.DirSize(ctx, common.ImgDir)
 	config.State.CacheSize.Previews, _ = common.DirSize(ctx, common.VideoPreviewDir)
 	config.State.CacheSize.SearchIndex, _ = common.DirSize(ctx, common.IndexDirV2)

@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"bytes"
 	"context"
@@ -27,21 +29,31 @@ type ffmpegCapabilities struct {
 }
 
 func (c *ffmpegCapabilities) hasHwaccel(ctx context.Context, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasHwaccel")
+	defer span.End()
 	return hasToken(ctx, c.hwaccels, name)
 }
 func (c *ffmpegCapabilities) hasDecoder(ctx context.Context, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasDecoder")
+	defer span.End()
 	return hasToken(ctx, c.decoders, name)
 }
 func (c *ffmpegCapabilities) hasEncoder(ctx context.Context, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasEncoder")
+	defer span.End()
 	return hasToken(ctx, c.encoders, name)
 }
 func (c *ffmpegCapabilities) hasFilter(ctx context.Context, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasFilter")
+	defer span.End()
 	return hasToken(ctx, c.filters, name)
 }
 
 // hasToken reports whether name occurs as a whitespace-separated token in the
 // given ffmpeg listing output.
 func hasToken(ctx context.Context, output, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.hasToken")
+	defer span.End()
 	for _, field := range strings.Fields(output) {
 		if field == name {
 			return true
@@ -73,6 +85,8 @@ var (
 // detectFFmpegCapabilities inspects the given ffmpeg binary once per path and
 // caches the result.
 func detectFFmpegCapabilities(ctx context.Context, path string) (*ffmpegCapabilities, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.detectFFmpegCapabilities")
+	defer span.End()
 	capsMu.Lock()
 	defer capsMu.Unlock()
 
@@ -158,6 +172,8 @@ var runFFmpeg = func(ctx context.Context, path string, args ...string) error {
 }
 
 func tailString(ctx context.Context, s string, max int) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.tailString")
+	defer span.End()
 	s = strings.TrimSpace(s)
 	if len(s) > max {
 		return "..." + s[len(s)-max:]
@@ -194,6 +210,8 @@ type backendDef struct {
 }
 
 func (b backendDef) supportsCodec(ctx context.Context, codec string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.supportsCodec")
+	defer span.End()
 	for _, c := range b.codecs {
 		if c == codec {
 			return true
@@ -321,6 +339,8 @@ var (
 
 // platformBackends returns backends in platform-native priority order.
 func platformBackends(ctx context.Context) []backendDef {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.platformBackends")
+	defer span.End()
 	switch runtime.GOOS {
 	case "darwin":
 		return []backendDef{videoToolboxBackend, cudaBackend, vulkanBackend}
@@ -351,6 +371,8 @@ type previewTranscoder struct {
 }
 
 func newPreviewTranscoder(ctx context.Context, ffmpegPath, inputFile, codec, pixFmt string, width, height int, flat bool, crop string, rect cropRect, resolution int, snippetLength float64, startTime int) (*previewTranscoder, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.newPreviewTranscoder")
+	defer span.End()
 	t := &previewTranscoder{
 		ffmpegPath:    ffmpegPath,
 		inputFile:     inputFile,
@@ -394,6 +416,8 @@ func newPreviewTranscoder(ctx context.Context, ffmpegPath, inputFile, codec, pix
 // the advertised capabilities of the selected ffmpeg binary. The software
 // pipeline is always the final candidate.
 func (t *previewTranscoder) buildCandidates(ctx context.Context, caps *ffmpegCapabilities) []previewCandidate {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.buildCandidates")
+	defer span.End()
 	var out []previewCandidate
 
 	// Most hardware encoders require even dimensions; use software for odd ones.
@@ -413,6 +437,8 @@ func (t *previewTranscoder) buildCandidates(ctx context.Context, caps *ffmpegCap
 }
 
 func (t *previewTranscoder) backendCandidates(ctx context.Context, b backendDef, caps *ffmpegCapabilities) []previewCandidate {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.backendCandidates")
+	defer span.End()
 	if b.optInEnv != "" && !envEnabled(ctx, b.optInEnv) {
 		return nil
 	}
@@ -454,21 +480,29 @@ func (t *previewTranscoder) backendCandidates(ctx context.Context, b backendDef,
 // envEnabled reports whether an opt-in environment variable is set to a
 // truthy value ("1", "true", ...).
 func envEnabled(ctx context.Context, name string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.envEnabled")
+	defer span.End()
 	v, err := strconv.ParseBool(os.Getenv(name))
 	return err == nil && v
 }
 
 func (t *previewTranscoder) cpuFilter(ctx context.Context, pixFmt string) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.cpuFilter")
+	defer span.End()
 	return fmt.Sprintf("crop=%s,scale=%d:%d,format=%s", t.crop, t.resolution, t.resolution, pixFmt)
 }
 
 func (t *previewTranscoder) softwareArgs(ctx context.Context, start time.Duration, dest string) []string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.softwareArgs")
+	defer span.End()
 	return t.snippetArgs(ctx, nil, fmt.Sprintf("crop=%s,scale=%d:%d", t.crop, t.resolution, t.resolution), []string{"-pix_fmt", "yuv420p"}, start, dest)
 }
 
 // snippetArgs assembles a full ffmpeg command line. inputOpts must be input
 // options (before -i); outputOpts are output options.
 func (t *previewTranscoder) snippetArgs(ctx context.Context, inputOpts []string, filter string, outputOpts []string, start time.Duration, dest string) []string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.snippetArgs")
+	defer span.End()
 	args := []string{"-y"}
 	args = append(args, inputOpts...)
 	args = append(args, "-ss", seekString(ctx, start), "-i", t.inputFile)
@@ -481,6 +515,8 @@ func (t *previewTranscoder) snippetArgs(ctx context.Context, inputOpts []string,
 }
 
 func seekString(ctx context.Context, start time.Duration) string {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.seekString")
+	defer span.End()
 	return strings.TrimSuffix(timecode.New(start, timecode.IdentityRate).String(), ":00")
 }
 
@@ -497,6 +533,8 @@ var probeCache sync.Map
 // probe validates a candidate by running it briefly against the real input
 // with the null muxer.
 func (t *previewTranscoder) probe(ctx context.Context, c previewCandidate) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.probe")
+	defer span.End()
 	if c.name == "software" {
 		return true
 	}
@@ -522,6 +560,8 @@ func (t *previewTranscoder) probe(ctx context.Context, c previewCandidate) bool 
 // candidate on failure. The successful candidate is used for the remaining
 // snippets of this scene to keep stream parameters concat-compatible.
 func (t *previewTranscoder) renderSnippet(ctx context.Context, start time.Duration, dest string) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.renderSnippet")
+	defer span.End()
 	var lastErr error
 	for t.current < len(t.candidates) {
 		c := t.candidates[t.current]

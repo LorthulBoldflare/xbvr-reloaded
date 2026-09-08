@@ -7,6 +7,8 @@ import (
 	"context"
 	"os/exec"
 	"syscall"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // belowNormalPriorityClass keeps ffmpeg preview renders from affecting host
@@ -14,6 +16,8 @@ import (
 const belowNormalPriorityClass = 0x00004000
 
 func buildCmdContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.buildCmdContext")
+	defer span.End()
 	cmd := exec.CommandContext(ctx, name, arg...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: belowNormalPriorityClass}
 	return cmd

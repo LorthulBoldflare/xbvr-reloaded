@@ -1,5 +1,7 @@
 package tasks
 
+import . "github.com/xbapps/xbvr/pkg/otel"
+
 import (
 	"bytes"
 	"context"
@@ -35,6 +37,8 @@ var dmsServer *dms.Server
 var dmsStarted bool
 
 func initDMS(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.initDMS")
+	defer span.End()
 	var dmsConfig = &dmsConfig{
 		Path:           "",
 		IfName:         "",
@@ -105,11 +109,15 @@ func initDMS(ctx context.Context) error {
 }
 
 func getIconReader(ctx context.Context, fn string) (io.Reader, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.getIconReader")
+	defer span.End()
 	b, err := ui.Assets.ReadFile("dist/dlna/" + fn + ".png")
 	return bytes.NewReader(b), err
 }
 
 func readIcon(ctx context.Context, path string, size uint) *bytes.Reader {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.readIcon")
+	defer span.End()
 	r, err := getIconReader(ctx, path)
 	if err != nil {
 		slog.ErrorContext(ctx, "Cannot read DLNA icon", "path", path, "error", err)
@@ -124,6 +132,8 @@ func readIcon(ctx context.Context, path string, size uint) *bytes.Reader {
 }
 
 func resizeImage(ctx context.Context, imageData image.Image, size uint) *bytes.Reader {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.resizeImage")
+	defer span.End()
 	img := resize.Resize(size, size, imageData, resize.Lanczos3)
 	var buff bytes.Buffer
 	png.Encode(&buff, img)
@@ -131,6 +141,8 @@ func resizeImage(ctx context.Context, imageData image.Image, size uint) *bytes.R
 }
 
 func StartDMS(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.StartDMS")
+	defer span.End()
 	if err := initDMS(ctx); err != nil {
 		slog.ErrorContext(ctx, "DLNA server not started", "error", err)
 		return
@@ -145,6 +157,8 @@ func StartDMS(ctx context.Context) {
 }
 
 func StopDMS(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.StopDMS")
+	defer span.End()
 	slog.InfoContext(ctx, "Stopping DLNA")
 	err := dmsServer.Close(ctx)
 	if err != nil {
@@ -154,5 +168,7 @@ func StopDMS(ctx context.Context) {
 }
 
 func IsDMSStarted(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.IsDMSStarted")
+	defer span.End()
 	return dmsStarted
 }
