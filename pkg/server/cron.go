@@ -8,10 +8,12 @@ import (
 
 	"github.com/robfig/cron/v3"
 	"github.com/xbapps/xbvr/pkg/api"
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/session"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var cronInstance *cron.Cron
@@ -25,7 +27,8 @@ var linkScenesTask cron.EntryID
 func SetupCron(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "server.SetupCron")
 	defer span.End()
-	cronInstance = cron.New()
+	// cron's default logger writes to stdout; bridge it into slog.
+	cronInstance = cron.New(cron.WithLogger(common.CronLogBridge{}))
 	if _, err := cronInstance.AddFunc("@every 2s", func() { session.CheckForDeadSession(ctx) }); err != nil {
 		slog.WarnContext(ctx, "Failed to setup dead-session check task", "error", err)
 	}
@@ -138,7 +141,7 @@ func linkScenesCron(ctx context.Context) {
 var previewGenerateInProgress = false
 
 func generatePreviewCron(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "server.generatePreviewCron")
+	ctx, span := XBVRTrace.Start(ctx, "server.generatePreviewCron", trace.WithNewRoot())
 	defer span.End()
 	if !session.HasActiveSession(ctx) || !previewGenerateInProgress {
 		previewGenerateInProgress = true

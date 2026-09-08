@@ -14,6 +14,7 @@ import (
 	auth "github.com/abbot/go-http-auth"
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+	restfullog "github.com/emicklei/go-restful/v3/log"
 	"github.com/gammazero/nexus/v3/router"
 	"github.com/gammazero/nexus/v3/wamp"
 	"github.com/go-openapi/spec"
@@ -23,7 +24,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/peterbourgon/diskv"
 	"github.com/rs/cors"
-	"log"
 	"willnorris.com/go/imageproxy"
 
 	"github.com/xbapps/xbvr/pkg/api"
@@ -112,6 +112,10 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 
 	restful.DefaultContainer.EnableContentEncoding(true)
 	restful.DefaultContainer.Filter(apiAuthFilter)
+	// go-restful logs package-internally (duplicate routes, compressor
+	// failures, invalid paths); bridge it into slog instead of its default
+	// stderr logger.
+	restfullog.SetLogger(common.StdLogBridge{Source: "restful", Level: slog.LevelWarn})
 
 	// API endpoints
 	ws := new(restful.WebService)
@@ -221,7 +225,9 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 		},
 	}
 
-	wampRouter, err := router.NewRouter(routerConfig, log.Default())
+	// The nexus WAMP router logs through any stdlib-shaped logger; bridge it
+	// into slog instead of the stdlib default (stderr).
+	wampRouter, err := router.NewRouter(routerConfig, common.StdLogBridge{Source: "wamp-router", Level: slog.LevelInfo})
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to create WAMP router", "error", err)
 		os.Exit(1)

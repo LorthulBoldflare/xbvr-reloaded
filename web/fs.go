@@ -3,7 +3,7 @@ package web
 import (
 	"embed"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
@@ -22,7 +22,8 @@ func GetHandler(useOS bool) http.Handler {
 	} else {
 		sub, err := fs.Sub(Assets, "dist")
 		if err != nil {
-			log.Panic(err)
+			slog.Error("Failed to open embedded web assets", "error", err)
+			panic(err)
 		}
 		fsys = http.FS(sub)
 	}

@@ -150,14 +150,17 @@ func (me *Server) serveHTTP(ctx context.Context) error {
 				return
 			}
 			if me.LogHeaders {
-				fmt.Fprintf(os.Stderr, "%s %s\r\n", r.Method, r.RequestURI)
-				r.Header.Write(os.Stderr)
-				fmt.Fprintln(os.Stderr)
+				// Info level on purpose: like the HTTP request log
+				// middleware, LogHeaders is a standalone debug flag that
+				// must work independently of the DEBUG flag.
+				slog.InfoContext(ctx, "DLNA request headers",
+					"method", r.Method, "uri", r.RequestURI, "header", r.Header)
 			}
 			w.Header().Set("Ext", "")
 			w.Header().Set("Server", serverField)
 			me.httpServeMux.ServeHTTP(&mitmRespWriter{
 				ResponseWriter: w,
+				ctx:            ctx,
 				logHeader:      me.LogHeaders,
 			}, r)
 		}),
@@ -467,6 +470,7 @@ func xmlMarshalOrPanic(ctx context.Context, value interface{}) []byte {
 // TODO: Document the use of this for debugging.
 type mitmRespWriter struct {
 	http.ResponseWriter
+	ctx          context.Context
 	loggedHeader bool
 	logHeader    bool
 }
@@ -480,11 +484,7 @@ func (me *mitmRespWriter) doLogHeader(code int) {
 	if !me.logHeader {
 		return
 	}
-	fmt.Fprintln(os.Stderr, code)
-	for k, v := range me.Header() {
-		fmt.Fprintln(os.Stderr, k, v)
-	}
-	fmt.Fprintln(os.Stderr)
+	slog.InfoContext(me.ctx, "DLNA response headers", "code", code, "header", me.Header())
 	me.loggedHeader = true
 }
 

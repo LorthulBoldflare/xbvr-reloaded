@@ -5,7 +5,7 @@ package ui
 import (
 	"embed"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/http"
 )
 
@@ -19,7 +19,8 @@ func GetFileSystem(useOS bool) http.FileSystem {
 
 	fs, err := fs.Sub(Assets, "dist")
 	if err != nil {
-		log.Panic(err)
+		slog.Error("Failed to open embedded UI assets", "error", err)
+		panic(err)
 	}
 	return http.FS(fs)
 }

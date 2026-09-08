@@ -27,7 +27,12 @@ func GetWampClient(ctx context.Context) (*client.Client, error) {
 	// Dial outside the mutex: a slow or unreachable WAMP server must not
 	// serialize every publisher behind one blocked dial. Concurrent dials are
 	// harmless — the winner's client is cached, losers close theirs.
-	nc, err := client.ConnectNet(ctx, "ws://"+WsAddr+"/ws", client.Config{Realm: "default"})
+	// The client logger is bridged into slog with SkipWamp: client-library
+	// log output must not re-enter the WAMP transport it reports on.
+	nc, err := client.ConnectNet(ctx, "ws://"+WsAddr+"/ws", client.Config{
+		Realm:  "default",
+		Logger: StdLogBridge{Source: "wamp-client", Level: slog.LevelInfo, SkipWamp: true},
+	})
 	if err != nil {
 		return nil, err
 	}

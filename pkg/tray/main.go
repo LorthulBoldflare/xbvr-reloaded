@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"runtime"
 
+	"github.com/getlantern/golog"
 	"github.com/getlantern/systray"
 	"github.com/marcsauter/single"
 	"github.com/skratchdot/open-golang/open"
@@ -21,6 +23,13 @@ var branch = "master"
 var date = "moment ago"
 
 func main() {
+	// systray logs through getlantern/golog, which writes to stderr on its
+	// own — bridge both of its outputs into slog like everything else.
+	golog.SetOutputs(
+		common.StdLogBridge{Source: "systray", Level: slog.LevelError}.Writer(),
+		common.StdLogBridge{Source: "systray", Level: slog.LevelDebug}.Writer(),
+	)
+
 	s := single.New("xbvr")
 	s.Lock()
 	defer s.Unlock()

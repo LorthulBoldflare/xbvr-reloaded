@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -106,6 +107,9 @@ func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
 				return err
 			}
 			conn.LogMode(common.EnvConfig.DebugSQL)
+			// gorm's default logger prints straight to stdout; route it
+			// through slog like everything else.
+			conn.SetLogger(gormSlogLogger{})
 			conn.DB().SetConnMaxIdleTime(4 * time.Minute)
 			if common.DBConnectionPoolSize > 0 {
 				conn.DB().SetMaxOpenConns(common.DBConnectionPoolSize)
@@ -185,6 +189,25 @@ func RemoveAllLocks(ctx context.Context) {
 		lockName := strings.Replace(lock.Key, "lock-", "", 1)
 		RemoveLock(ctx, lockName)
 	}
+}
+
+// gormSlogLogger routes gorm's internal logging through slog instead of
+// gorm's default stdout logger. SQL traces (produced when DebugSQL enables
+// LogMode) are emitted at Info so DEBUG_SQL works independently of the DEBUG
+// flag — the same convention as the HTTP request log middleware; gorm's
+// error entries map to Error. SQL traces are high-volume, so they carry
+// common.SkipWampAttr to stay off the WAMP service.log topic.
+type gormSlogLogger struct{}
+
+func (gormSlogLogger) Print(values ...interface{}) {
+	kind, _ := values[0].(string)
+	level := slog.LevelInfo
+	if kind == "error" {
+		level = slog.LevelError
+	}
+	slog.Log(context.Background(), level,
+		strings.TrimRight(fmt.Sprintln(gorm.LogFormatter(values...)...), "\n"),
+		"source", "gorm", common.SkipWampAttr, true)
 }
 
 func init() {
