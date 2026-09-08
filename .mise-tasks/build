@@ -4,4 +4,4 @@
 set -e
 cd "${MISE_ORIGINAL_CWD:-$PWD}"
 mkdir -p bin
-go build -tags=json1 -ldflags "-X main.version=$(git rev-parse --short HEAD) -X main.commit=$(git rev-parse --short HEAD) -X main.branch=$(git rev-parse --abbrev-ref HEAD) -X main.date=$(git log -1 --format=%cI)" -o bin/xbvr main.go
+go build -ldflags "-X main.version=$(git rev-parse --short HEAD) -X main.commit=$(git rev-parse --short HEAD) -X main.branch=$(git rev-parse --abbrev-ref HEAD) -X main.date=$(git log -1 --format=%cI)" -o bin/xbvr main.go

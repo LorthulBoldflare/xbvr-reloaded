@@ -7,8 +7,6 @@ builds:
 - id: xbvr-mac-intel
   binary: xbvr
 #  main: pkg/tray/main.go
-  flags:
-    - -tags=json1
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
   env:
@@ -25,8 +23,6 @@ builds:
 - id: xbvr-mac-m1
   binary: xbvr
 #  main: pkg/tray/main.go
-  flags:
-    - -tags=json1
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
   env:
@@ -43,8 +39,6 @@ builds:
 - id: xbvr-windows
   binary: xbvr
   main: pkg/tray/main.go
-  flags:
-    - -tags=json1
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}} -H windowsgui
   env:
@@ -58,8 +52,6 @@ builds:
 
 - id: xbvr-linux-amd64
   binary: xbvr
-  flags:
-    - -tags=json1
   env:
     - CGO_ENABLED=1
   goos:
@@ -69,8 +61,6 @@ builds:
 
 - id: xbvr-linux-arm64
   binary: xbvr
-  flags:
-    - -tags=json1
   env:
     - CGO_ENABLED=1
     - CC=aarch64-linux-gnu-gcc
@@ -81,8 +71,6 @@ builds:
 
 - id: xbvr-linux-armv7
   binary: xbvr
-  flags:
-    - -tags=json1
   env:
     - CGO_ENABLED=1
     - CC=arm-linux-gnueabihf-gcc

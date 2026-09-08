@@ -13,7 +13,7 @@ XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving tw
 - Tasks live as file tasks in `.mise-tasks/`. `mise run web` — install + build the new UI (`cd web && yarn install && yarn build`); `mise run dev` — dev watchers (air + both UIs).
 - `mise run ui` / `mise run build` — old UI / full local binary (embeds both UIs; `go build` requires both `ui/dist` and `web/dist` to exist). Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds the worktree; `build` injects `main.version/commit/branch/date` from git via ldflags (version = current short commit, not the `CURRENT` default) and writes the binary to `bin/xbvr`.
 - `cd web && yarn build` runs `tsc --noEmit` + `vite build` — must stay clean.
-- `go build -tags=json1 ./...`, `go vet ./...`, `go test ./pkg/...` — must stay clean. Add Go tests for new server behavior (see `pkg/models/model_scene_filesort_test.go` for the in-memory sqlite pattern).
+- `go build ./...`, `go vet ./...`, `go test ./pkg/...` — must stay clean (no `json1` tag needed; the bundled sqlite ≥3.38 has JSON built into core). Add Go tests for new server behavior (see `pkg/models/model_scene_filesort_test.go` for the in-memory sqlite pattern).
 
 ## New UI (`web/`) styleguide
 
