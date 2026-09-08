@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"sort"
@@ -23,6 +24,8 @@ type Aka struct {
 }
 
 func (i *Aka) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Aka.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	err := retry.Do(
@@ -44,6 +47,8 @@ func (i *Aka) Save(ctx context.Context) error {
 }
 
 func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Aka.GetIfExistByPK")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -52,11 +57,13 @@ func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) error {
 }
 
 func (o *Aka) UpdateAkaSceneCastRecords(ctx context.Context) {
-	commonDb, _ := GetCommonDB(ctx)
+	ctx, span := XBVRTrace.Start(ctx, "models.Aka.UpdateAkaSceneCastRecords")
 
 	// Queries to update the scene_cast table for the aka actor are comlex but fast.
 	//  Significating faster than iterating through the results of multiple simpler queries.
 	// 	The Raw Sql used is compatible between mysql & sqlite
+	defer span.End()
+	commonDb, _ := GetCommonDB(ctx)
 
 	// add missing scene_cast records for aka actors
 	commonDb.Exec(`
@@ -96,6 +103,8 @@ func (o *Aka) UpdateAkaSceneCastRecords(ctx context.Context) {
 }
 
 func (o *Aka) RefreshAkaActorNames(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Aka.RefreshAkaActorNames")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	type SortedList struct {
@@ -123,6 +132,8 @@ func (o *Aka) RefreshAkaActorNames(ctx context.Context) {
 }
 
 func (o *Aka) AkaNameSortedAlphabetcally(ctx context.Context) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.Aka.AkaNameSortedAlphabetcally")
+	defer span.End()
 	var names []string
 	for _, a := range o.Akas {
 		names = append(names, a.Name)

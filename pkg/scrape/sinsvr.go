@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -18,6 +19,8 @@ import (
 )
 
 func SinsVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SinsVR")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "sinsvr"
 	siteID := "SinsVR"

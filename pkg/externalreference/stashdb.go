@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 func UpdateAllPerformerData(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.UpdateAllPerformerData")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Starting Updating Actor Details")
 	db, _ := models.GetDB(ctx)
@@ -46,6 +49,8 @@ func UpdateAllPerformerData(ctx context.Context) {
 
 // this applies rules for matching xbvr scenes to stashdb, it then check if any matched scenes can be used to match actors
 func ApplySceneRules(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.ApplySceneRules")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Starting Scene Rule Matching")
 
@@ -71,6 +76,10 @@ func ApplySceneRules(ctx context.Context) {
 
 // if an unmatched scene has a trailing number try to match on the  xbvr scene_id for that studio
 func matchOnSceneUrl(ctx context.Context) {
+
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.matchOnSceneUrl")
+
+	defer span.End()
 
 	db, _ := models.GetDB(ctx)
 
@@ -136,6 +145,8 @@ func matchOnSceneUrl(ctx context.Context) {
 	}
 }
 func removeQueryFromURL(ctx context.Context, rawURL string) string {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.removeQueryFromURL")
+	defer span.End()
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
 		return rawURL
@@ -151,11 +162,17 @@ func removeQueryFromURL(ctx context.Context, rawURL string) string {
 	return cleanedURL
 }
 func simplifyUrl(ctx context.Context, url string) string {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.simplifyUrl")
+	defer span.End()
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(url, "http://", ""), "https://", ""), "www.", ""), "/", ""), "-", ""), "_", "")
 }
 
 // if an unmatched scene has a trailing number try to match on the  xbvr scene_id for that studio
 func matchSceneOnRules(ctx context.Context, sitename string, config models.StashSiteConfig) {
+
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.matchSceneOnRules")
+
+	defer span.End()
 
 	db, _ := models.GetDB(ctx)
 
@@ -268,6 +285,8 @@ func matchSceneOnRules(ctx context.Context, sitename string, config models.Stash
 }
 
 func simplystring(ctx context.Context, str string) string {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.simplystring")
+	defer span.End()
 	str = strings.TrimSpace(str)
 	str = strings.ReplaceAll(str, " ", "")
 	str = strings.ReplaceAll(str, ".", "")
@@ -301,6 +320,8 @@ func simplystring(ctx context.Context, str string) string {
 
 // checks if scenes that have a match, can match the scenes performers
 func checkMatchedScenes(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.checkMatchedScenes")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 	var stashScenes []models.ExternalReference
 	db.Joins("JOIN external_reference_links erl on erl.external_reference_id = external_references.id").
@@ -360,6 +381,8 @@ func checkMatchedScenes(ctx context.Context) {
 
 // updates an xbvr actor with data from a match stashdb actor
 func UpdateXbvrActor(ctx context.Context, performer models.StashPerformer, xbvrActorID uint) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.UpdateXbvrActor")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	changed := false
@@ -426,6 +449,10 @@ func UpdateXbvrActor(ctx context.Context, performer models.StashPerformer, xbvrA
 
 func convertBodyModToString(ctx context.Context, bodyMod models.StashBodyModification) string {
 
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.convertBodyModToString")
+
+	defer span.End()
+
 	newMod := ""
 	if bodyMod.Location != "" {
 		newMod = bodyMod.Location
@@ -440,6 +467,8 @@ func convertBodyModToString(ctx context.Context, bodyMod models.StashBodyModific
 }
 
 func matchPerformerName(ctx context.Context, scene models.StashScene, xbvrScene models.Scene, matchLevl int) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.matchPerformerName")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	for _, performer := range scene.Performers {
@@ -475,6 +504,8 @@ func matchPerformerName(ctx context.Context, scene models.StashScene, xbvrScene 
 }
 
 func simplifyName(ctx context.Context, name string) string {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.simplifyName")
+	defer span.End()
 	name = strings.TrimSpace(name)
 	name = strings.ReplaceAll(name, " ", "")
 	name = strings.ReplaceAll(name, ".", "")
@@ -483,6 +514,8 @@ func simplifyName(ctx context.Context, name string) string {
 
 // tries to match from stash to xbvr using the aka or aliases from stash
 func MatchAkaPerformers(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.MatchAkaPerformers")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Starting Match on Actor Aka/Aliases")
 	db, _ := models.GetDB(ctx)
@@ -571,6 +604,8 @@ func MatchAkaPerformers(ctx context.Context) {
 // we match from an xbvr back to stash for cases where the Stash actor name or aka used is different to the xbvr actor name
 // if the scene was matched, then we can check the stash actors aliases for a match
 func ReverseMatch(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.ReverseMatch")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Starting actor match from XBVR to Stashdb")
 	db, _ := models.GetDB(ctx)
@@ -640,6 +675,8 @@ func ReverseMatch(ctx context.Context) {
 // links an aka group Actor in xbvr to stashdb, based on any links to stashdb by actors in the group
 // it then adds links for other actors in the group that don't have links
 func LinkOnXbvrAkaGroups(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.LinkOnXbvrAkaGroups")
+	defer span.End()
 	slog.InfoContext(ctx, "LinkActors based on XBR Aka Groups")
 	db, _ := models.GetDB(ctx)
 

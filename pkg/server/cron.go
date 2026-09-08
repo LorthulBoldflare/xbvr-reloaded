@@ -9,6 +9,7 @@ import (
 	"github.com/robfig/cron/v3"
 	"github.com/xbapps/xbvr/pkg/api"
 	"github.com/xbapps/xbvr/pkg/config"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/session"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
@@ -22,6 +23,8 @@ var stashdbScrapeTask cron.EntryID
 var linkScenesTask cron.EntryID
 
 func SetupCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.SetupCron")
+	defer span.End()
 	cronInstance = cron.New()
 	if _, err := cronInstance.AddFunc("@every 2s", func() { session.CheckForDeadSession(ctx) }); err != nil {
 		slog.WarnContext(ctx, "Failed to setup dead-session check task", "error", err)
@@ -90,6 +93,8 @@ func SetupCron(ctx context.Context) {
 }
 
 func scrapeCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.scrapeCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.Scrape(ctx, "_enabled", "", "")
 	}
@@ -97,18 +102,24 @@ func scrapeCron(ctx context.Context) {
 }
 
 func rescanCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.rescanCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.RescanVolumes(ctx, -1)
 	}
 	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
 }
 func actorRescrapeCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.actorRescrapeCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.ScrapeActors(ctx)
 	}
 	slog.InfoContext(ctx, "Next Actor Rescrape Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
 }
 func stashdbRescrapeCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.stashdbRescrapeCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		api.StashdbRunAll(ctx)
 	}
@@ -116,6 +127,8 @@ func stashdbRescrapeCron(ctx context.Context) {
 }
 
 func linkScenesCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.linkScenesCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) {
 		tasks.MatchAlternateSources(ctx)
 	}
@@ -125,6 +138,8 @@ func linkScenesCron(ctx context.Context) {
 var previewGenerateInProgress = false
 
 func generatePreviewCron(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "server.generatePreviewCron")
+	defer span.End()
 	if !session.HasActiveSession(ctx) || !previewGenerateInProgress {
 		previewGenerateInProgress = true
 		defer func() {
@@ -142,10 +157,14 @@ func generatePreviewCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Preview Generation Task at "+fmt.Sprint(cronInstance.Entry(previewTask).Next))
 }
 func formatCronSchedule(ctx context.Context, schedule config.CronSchedule) string {
-	// 	this routine will format a crontab range description, https://crontab.guru is a good tool to decode the range description generated
-	// 	if the start hour > end hour then the time range will extend across midnight into the next day
-	//		to achieve this with cron you create a range from the start until midnight and then a second from from midnight to the end time
-	//		we need to calculate the start time for the range after midnight to make sure we still get the right iterval
+	ctx,
+		// 	this routine will format a crontab range description, https://crontab.guru is a good tool to decode the range description generated
+		// 	if the start hour > end hour then the time range will extend across midnight into the next day
+		//		to achieve this with cron you create a range from the start until midnight and then a second from from midnight to the end time
+		//		we need to calculate the start time for the range after midnight to make sure we still get the right iterval
+		span := XBVRTrace.Start(ctx, "server.formatCronSchedule")
+	defer span.End()
+
 	hourInterval := ""
 	formattedHourSchedule := ""
 
@@ -171,6 +190,8 @@ func formatCronSchedule(ctx context.Context, schedule config.CronSchedule) strin
 	return fmt.Sprintf("%v %v * * *", schedule.MinuteStart, formattedHourSchedule)
 }
 func calcEndTime(ctx context.Context, startHour int, endHour int, minuteStart int) time.Time {
+	ctx, span := XBVRTrace.Start(ctx, "server.calcEndTime")
+	defer span.End()
 
 	dt := time.Now()
 	if startHour > endHour {

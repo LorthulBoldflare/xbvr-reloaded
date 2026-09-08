@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jinzhu/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // ImageProxyEntry records which remote images were requested through the
@@ -31,6 +32,8 @@ type ImageProxyEntry struct {
 // ImageProxyURLHash derives the dedupe hash for a remote URL + options pair.
 // Kept out of the URL column so the unique index stays small enough for MySQL.
 func ImageProxyURLHash(ctx context.Context, url, options string) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.ImageProxyURLHash")
+	defer span.End()
 	sum := md5.Sum([]byte(url + "\x1f" + options))
 	return hex.EncodeToString(sum[:])
 }
@@ -39,6 +42,8 @@ func ImageProxyURLHash(ctx context.Context, url, options string) string {
 // Errors are logged at debug level and swallowed: recording must never affect
 // serving the image.
 func RecordImageProxyEntry(ctx context.Context, db *gorm.DB, context, url, options string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.RecordImageProxyEntry")
+	defer span.End()
 	if db == nil || context == "" || url == "" {
 		return
 	}

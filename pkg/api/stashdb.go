@@ -16,6 +16,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
 )
 
@@ -662,6 +663,8 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 }
 
 func StashdbRunAll(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "api.StashdbRunAll")
+	defer span.End()
 	go func() {
 		if !models.CheckLock(ctx, "scrape") {
 			models.CreateLock(ctx, "scrape")
@@ -682,6 +685,8 @@ func StashdbRunAll(ctx context.Context) {
 	}()
 }
 func findStashStudioIds(ctx context.Context, scraper string) []string {
+	ctx, span := XBVRTrace.Start(ctx, "api.findStashStudioIds")
+	defer span.End()
 	stashIds := map[string]struct{}{}
 	var site models.Site
 	site.GetIfExist(ctx, scraper)

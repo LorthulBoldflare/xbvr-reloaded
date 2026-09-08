@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -77,12 +78,16 @@ func (s *ScrapedScene) ToJSON() ([]byte, error) {
 }
 
 func (s *ScrapedScene) Log(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ScrapedScene.Log")
+	defer span.End()
 	j, err := json.MarshalIndent(s, "", "  ")
 	slog.DebugContext(ctx, "\n"+string(j))
 	return err
 }
 
 func GetScrapers(ctx context.Context) []Scraper {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetScrapers")
+	defer span.End()
 	return scrapers
 }
 

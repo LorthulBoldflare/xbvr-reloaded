@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"net/url"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 )
 
 func LittleCaprice(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.LittleCaprice")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "littlecaprice"
 	siteID := "Little Caprice Dreams"

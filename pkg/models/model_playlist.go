@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"time"
@@ -25,6 +26,8 @@ type Playlist struct {
 }
 
 func (o *Playlist) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Playlist.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(

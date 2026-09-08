@@ -11,6 +11,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type RequestDeleteAka struct {
@@ -380,6 +381,8 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 
 }
 func RefreshAka(ctx context.Context, aka *models.Aka) {
+	ctx, span := XBVRTrace.Start(ctx, "api.RefreshAka")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	aka.UpdateAkaSceneCastRecords(ctx)

@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"regexp"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 )
 
 func isGoodTag(ctx context.Context, lookup string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.isGoodTag")
+	defer span.End()
 	switch lookup {
 	case
 		"vr",
@@ -27,6 +30,8 @@ func isGoodTag(ctx context.Context, lookup string) bool {
 }
 
 func LethalHardcoreSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, URL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.LethalHardcoreSite")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -177,10 +182,14 @@ func LethalHardcoreSite(ctx context.Context, wg *models.ScrapeWG, updateSite boo
 }
 
 func LethalHardcoreVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.LethalHardcoreVR")
+	defer span.End()
 	return LethalHardcoreSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "lethalhardcorevr", "LethalHardcoreVR", "https://lethalhardcorevr.com/lethal-hardcore-vr-scenes.html?studio=95595&sort=released", singeScrapeAdditionalInfo, limitScraping)
 }
 
 func WhorecraftVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.WhorecraftVR")
+	defer span.End()
 	return LethalHardcoreSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "whorecraftvr", "WhorecraftVR", "https://lethalhardcorevr.com/lethal-hardcore-vr-scenes.html?studio=95347&sort=released", singeScrapeAdditionalInfo, limitScraping)
 }
 

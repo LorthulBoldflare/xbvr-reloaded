@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"math"
 	"os"
@@ -48,10 +49,14 @@ type File struct {
 }
 
 func (f *File) GetPath(ctx context.Context) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.File.GetPath")
+	defer span.End()
 	return filepath.Join(f.Path, f.Filename)
 }
 
 func (f *File) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.File.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -73,12 +78,16 @@ func (f *File) Save(ctx context.Context) error {
 }
 
 func (f *File) GetIfExistByPK(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.File.GetIfExistByPK")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.Where(&File{ID: id}).First(f).Error
 }
 
 func (f *File) Exists(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.File.Exists")
+	defer span.End()
 	switch f.Volume.Type {
 	case "local":
 		if _, err := os.Stat(f.GetPath(ctx)); os.IsNotExist(err) {
@@ -94,6 +103,8 @@ func (f *File) Exists(ctx context.Context) bool {
 }
 
 func (f *File) CalculateFramerate(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.File.CalculateFramerate")
+	defer span.End()
 	v1, err := strconv.ParseFloat(strings.Split(f.VideoAvgFrameRate, "/")[0], 64)
 	if err != nil {
 		return err

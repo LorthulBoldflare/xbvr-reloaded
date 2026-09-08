@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"log/slog"
 	"net/http"
@@ -153,6 +154,8 @@ deleted
 var Config models.ActorScraperConfig
 
 func StashDb(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.StashDb")
+	defer span.End()
 	if config.Config.Advanced.StashApiKey == "" {
 		return
 	}
@@ -212,6 +215,8 @@ func StashDb(ctx context.Context) {
 }
 
 func GetStashDbScene(ctx context.Context, stashId string) FindScenesResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetStashDbScene")
+	defer span.End()
 	var result FindScenesResult
 	if config.Config.Advanced.StashApiKey == "" {
 		return result
@@ -234,6 +239,8 @@ func GetStashDbScene(ctx context.Context, stashId string) FindScenesResult {
 }
 
 func FindStashdbStudio(ctx context.Context, studio string, field string) FindStudioResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.FindStashdbStudio")
+	defer span.End()
 	fieldType := "String"
 	if field == "id" {
 		fieldType = "ID"
@@ -267,6 +274,8 @@ func FindStashdbStudio(ctx context.Context, studio string, field string) FindStu
 const maxStudioPerformerPages = 1000
 
 func processStudioPerformers(ctx context.Context, studioId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.processStudioPerformers")
+	defer span.End()
 	page := 1
 	performerList := getPerformersPage(ctx, studioId, page)
 	for len(performerList.Data.QueryPerformers.Performers) < performerList.Data.QueryPerformers.Count {
@@ -288,6 +297,8 @@ func processStudioPerformers(ctx context.Context, studioId string) {
 	}
 }
 func getPerformersPage(ctx context.Context, studioId string, page int) QueryPerformerResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getPerformersPage")
+	defer span.End()
 	query := `
 		query  queryPerformers($input: PerformerQueryInput!) {
 			queryPerformers(input: $input) {
@@ -314,6 +325,8 @@ func getPerformersPage(ctx context.Context, studioId string, page int) QueryPerf
 
 }
 func getScenes(ctx context.Context, studioId string, parentId string, tagId string) QueryScenesResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getScenes")
+	defer span.End()
 	// find the most recent scene from the database
 	db, _ := models.GetDB(ctx)
 	var lastUpdate models.ExternalReference
@@ -348,6 +361,8 @@ func getScenes(ctx context.Context, studioId string, parentId string, tagId stri
 
 // Builds a query variable to get scenes from the Studio
 func getStudioSceneQueryVariable(ctx context.Context, studioId string, page int, count int) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getStudioSceneQueryVariable")
+	defer span.End()
 	return StashVariablesJSON(ctx, map[string]interface{}{
 		"studios": map[string]interface{}{
 			"modifier": "EQUALS",
@@ -362,6 +377,8 @@ func getStudioSceneQueryVariable(ctx context.Context, studioId string, page int,
 // Builds a query variable to get scenes from the Parent Studio
 // Uses the tagId to filter just scenes tag as Virtual Reality
 func getParentSceneQueryVariable(ctx context.Context, parentId string, tagId string, page int, count int) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getParentSceneQueryVariable")
+	defer span.End()
 	input := map[string]interface{}{
 		"parentStudio": parentId,
 		"page":         page,
@@ -379,6 +396,8 @@ func getParentSceneQueryVariable(ctx context.Context, parentId string, tagId str
 
 // calls graphql scene query and return a list of scenes
 func GetScenePage(ctx context.Context, variables string) QueryScenesResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetScenePage")
+	defer span.End()
 	query := `
 	query  queryScenes($input: SceneQueryInput!) {
 		queryScenes(input: $input) {
@@ -456,6 +475,8 @@ func GetScenePage(ctx context.Context, variables string) QueryScenesResult {
 }
 
 func GetSceneFromStash(ctx context.Context, sceneId string) models.StashScene {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetSceneFromStash")
+	defer span.End()
 	variables := stashVarsJSON(ctx, map[string]interface{}{"id": sceneId})
 	query := `
 	 query  findScene($id: ID!) {
@@ -531,6 +552,8 @@ func GetSceneFromStash(ctx context.Context, sceneId string) models.StashScene {
 }
 
 func saveScenesToExternalReferences(ctx context.Context, scenes QueryScenesResult, studioId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.saveScenesToExternalReferences")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	startTime := time.Now()
 	nextProgressTime := startTime.Add(1 * time.Minute)
@@ -588,6 +611,8 @@ func saveScenesToExternalReferences(ctx context.Context, scenes QueryScenesResul
 }
 
 func UpdatePerformer(ctx context.Context, newPerformer models.StashPerformer) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.UpdatePerformer")
+	defer span.End()
 	var ext models.ExternalReference
 	ext.FindExternalId(ctx, "stashdb performer", newPerformer.ID)
 	var oldPerformer models.StashPerformer
@@ -608,6 +633,8 @@ func UpdatePerformer(ctx context.Context, newPerformer models.StashPerformer) {
 }
 
 func RefreshPerformer(ctx context.Context, performerId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.RefreshPerformer")
+	defer span.End()
 	if config.Config.Advanced.StashApiKey == "" {
 		return
 	}
@@ -629,6 +656,8 @@ func RefreshPerformer(ctx context.Context, performerId string) {
 }
 
 func GetStashPerformer(ctx context.Context, performer string) FindPerformerResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetStashPerformer")
+	defer span.End()
 
 	query := `
 	query  findPerformer($id: ID!) {
@@ -698,6 +727,8 @@ func GetStashPerformer(ctx context.Context, performer string) FindPerformerResul
 	return data
 }
 func SearchStashPerformer(ctx context.Context, performer string) SearchPerformerResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SearchStashPerformer")
+	defer span.End()
 
 	query := `
 	query SearchAll($term: String!, $limit: Int = 100) 
@@ -756,6 +787,8 @@ func SearchStashPerformer(ctx context.Context, performer string) SearchPerformer
 }
 
 func GetStashPerformerFull(ctx context.Context, performer string) FindPerformerScenesResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetStashPerformerFull")
+	defer span.End()
 
 	query := `
 	query  findPerformer($id: ID!) {
@@ -842,6 +875,8 @@ func stashVarsJSON(ctx context.Context, vars map[string]interface{}) string {
 }
 
 func CallStashDb(ctx context.Context, query string, rawVariables string) []byte {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.CallStashDb")
+	defer span.End()
 	var variables map[string]interface{}
 	json.Unmarshal([]byte(rawVariables), &variables)
 

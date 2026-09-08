@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"regexp"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 )
 
 func ScrapeTPDB(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, apiToken string, sceneUrl string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeTPDB")
+	defer span.End()
 	sc := models.ScrapedScene{}
 	sc.ScraperID = "tpdb"
 	sc.SceneType = "VR"

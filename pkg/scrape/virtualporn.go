@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 )
 
 func Project1ServiceAPI(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, siteData *siteMetaData, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.Project1ServiceAPI")
+	defer span.End()
 
 	// this scraper is non-standard in that it gathers info via an api rather than scraping html pages
 	defer wg.Done()
@@ -187,6 +190,8 @@ type siteMetaData struct {
 }
 
 func VirtualPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VirtualPorn")
+	defer span.End()
 	bvrMetaData := siteMetaData{
 		scraperID:   "bvr",
 		siteID:      "VirtualPorn",
@@ -200,6 +205,8 @@ func VirtualPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 }
 
 func BrazzersVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.BrazzersVR")
+	defer span.End()
 	zzvrMetaData := siteMetaData{
 		scraperID:   "zzvr",
 		siteID:      "BrazzersVR",
@@ -219,6 +226,8 @@ func init() {
 
 // one off conversion routine called by migrations.go
 func UpdateVirtualPornIds(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.UpdateVirtualPornIds")
+	defer span.End()
 	collector := createCollector(ctx, "virtualporn.com")
 	apiCollector := createCollector(ctx, "site-api.project1service.com")
 	offset := 0

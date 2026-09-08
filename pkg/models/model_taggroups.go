@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"time"
@@ -21,6 +22,8 @@ type TagGroup struct {
 }
 
 func (i *TagGroup) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	err := retry.Do(
@@ -42,6 +45,8 @@ func (i *TagGroup) Save(ctx context.Context) error {
 }
 
 func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.GetIfExistByPK")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.
@@ -50,6 +55,8 @@ func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
 }
 
 func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.GetIfExistByName")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.
@@ -58,11 +65,14 @@ func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
 }
 
 func (o *TagGroup) UpdateSceneTagRecords(ctx context.Context) {
-	db, _ := GetDB(ctx)
+	ctx, span := XBVRTrace.Start(
 
-	// Queries to update the scene_tags table for the tag group are complex but fast.
-	//  Significating faster than iterating through the results of multiple simpler queries.
-	// 	The Raw Sql used is compatible between mysql & sqlite
+		// Queries to update the scene_tags table for the tag group are complex but fast.
+		//  Significating faster than iterating through the results of multiple simpler queries.
+		// 	The Raw Sql used is compatible between mysql & sqlite
+		ctx, "models.TagGroup.UpdateSceneTagRecords")
+	defer span.End()
+	db, _ := GetDB(ctx)
 
 	// add missing scene_cast records for tag groups
 	db.Exec(`

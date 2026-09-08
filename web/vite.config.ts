@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist',
-    chunkSizeWarningLimit: 1200
+    chunkSizeWarningLimit: 1200,
   },
   server: {
     port: 5174,

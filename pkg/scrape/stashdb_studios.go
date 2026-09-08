@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"strings"
 
 	"github.com/jinzhu/gorm"
@@ -13,6 +14,8 @@ import (
 )
 
 func StashStudio(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, scraper string, name string, limitScraping bool, stashGuid string, masterSiteId string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.StashStudio")
+	defer span.End()
 	defer wg.Done()
 	commonDb, _ := models.GetCommonDB(ctx)
 	stashGuid = strings.TrimPrefix(stashGuid, "https://stashdb.org/studios/")
@@ -45,6 +48,8 @@ func StashStudio(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 	return nil
 }
 func processScrapedScene(ctx context.Context, stashScene models.StashScene, masterSiteId string, commonDb *gorm.DB) models.ScrapedScene {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.processScrapedScene")
+	defer span.End()
 	var scene models.Scene
 	scene.GetIfExist(ctx, "stash-"+stashScene.ID)
 
@@ -114,6 +119,8 @@ func init() {
 	}
 }
 func addStashScraper(ctx context.Context, id string, name string, avatarURL string, stashGuid string, masterSiteId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.addStashScraper")
+	defer span.End()
 	if masterSiteId == "" {
 		registerScraper(id+"-stashdb", name+" (Stashdb)", avatarURL, "stashdb.org", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 			return StashStudio(ctx, wg, updateSite, knownScenes, out, singleSceneURL, singeScrapeAdditionalInfo, id, name, limitScraping, stashGuid, masterSiteId)
@@ -126,6 +133,8 @@ func addStashScraper(ctx context.Context, id string, name string, avatarURL stri
 }
 
 func getStashdbScenes(ctx context.Context, studioId string, parentId string, tagId string, limitScraping bool) QueryScenesResult {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getStashdbScenes")
+	defer span.End()
 	const count = 25
 	page := 1
 	var sceneList QueryScenesResult

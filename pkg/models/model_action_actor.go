@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"time"
@@ -21,12 +22,16 @@ type ActionActor struct {
 }
 
 func (a *ActionActor) GetIfExist(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ActionActor.GetIfExist")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.Where(&ActionActor{ID: id}).First(a).Error
 }
 
 func (a *ActionActor) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ActionActor.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -46,6 +51,8 @@ func (a *ActionActor) Save(ctx context.Context) {
 }
 
 func AddActionActor(ctx context.Context, actorId uint, source string, actionType string, changedColumn string, newValue string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.AddActionActor")
+	defer span.End()
 	action := ActionActor{
 		ActorID:       actorId,
 		Source:        source,
@@ -58,6 +65,8 @@ func AddActionActor(ctx context.Context, actorId uint, source string, actionType
 }
 
 func Find(ctx context.Context, actorName string, actionType string, source string, changed_column string, newValue string) []ActionActor {
+	ctx, span := XBVRTrace.Start(ctx, "models.Find")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	tx := db.Model(&ActionActor{})

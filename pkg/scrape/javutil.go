@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -15,6 +16,8 @@ import (
  * mapped tag if it should be included.
  */
 func ProcessJavrTag(ctx context.Context, tag string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ProcessJavrTag")
+	defer span.End()
 	taglower := strings.TrimSpace(strings.ToLower(tag))
 
 	// Skipping some very generic and useless tags
@@ -67,6 +70,8 @@ func ProcessJavrTag(ctx context.Context, tag string) string {
 }
 
 func determineContentId(ctx context.Context, sc *models.ScrapedScene) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.determineContentId")
+	defer span.End()
 	contentId := ""
 	contentIdRegex := regexp.MustCompile("//pics.dmm.co.jp/digital/video/([^/]+)/")
 
@@ -119,6 +124,8 @@ func determineContentId(ctx context.Context, sc *models.ScrapedScene) string {
 }
 
 func PostProcessJavScene(ctx context.Context, sc *models.ScrapedScene, contentId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.PostProcessJavScene")
+	defer span.End()
 	if sc.SceneID == "" {
 		slog.InfoContext(ctx, "Scene not found.")
 		return

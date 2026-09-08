@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,8 @@ import (
 )
 
 func VRPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VRPorn")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -208,6 +211,8 @@ func init() {
 }
 
 func VRPornTrailer(ctx context.Context, trailerConfig string) models.VideoSourceResponse {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VRPornTrailer")
+	defer span.End()
 	var videolist models.VideoSourceResponse
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(trailerConfig), &params)

@@ -13,12 +13,18 @@ import (
 func UpdateState(ctx context.Context) {
 	// DLNA
 	var dlnaImages []string
-	fs.WalkDir(ui.Assets, "dist/dlna", func(path string, d fs.DirEntry, err error) error {
-		if !d.IsDir() {
+	// ui.Assets may be nil when built without legacy_ui tag
+	if err := fs.WalkDir(ui.Assets, "dist/dlna", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d != nil && !d.IsDir() {
 			dlnaImages = append(dlnaImages, path)
 		}
 		return nil
-	})
+	}); err != nil {
+		// Ignore errors from missing embedded assets
+	}
 
 	config.State.DLNA.Images = make([]string, 0)
 	for _, v := range dlnaImages {

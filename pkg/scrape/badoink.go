@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,8 @@ import (
 )
 
 func BadoinkSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, URL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string, ogSite bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.BadoinkSite")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -271,18 +274,26 @@ func BadoinkSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 }
 
 func BadoinkVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.BadoinkVR")
+	defer span.End()
 	return BadoinkSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "badoinkvr", "BadoinkVR", "Badoink", "https://badoinkvr.com/vrpornvideos?order=newest", singeScrapeAdditionalInfo, limitScraping, "", true)
 }
 
 func B18VR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.B18VR")
+	defer span.End()
 	return BadoinkSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "18vr", "18VR", "Badoink", "https://18vr.com/vrpornvideos?order=newest", singeScrapeAdditionalInfo, limitScraping, "", true)
 }
 
 func VRCosplayX(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VRCosplayX")
+	defer span.End()
 	return BadoinkSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "vrcosplayx", "VRCosplayX", "Badoink", "https://vrcosplayx.com/cosplaypornvideos?order=newest", singeScrapeAdditionalInfo, limitScraping, "", true)
 }
 
 func BabeVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.BabeVR")
+	defer span.End()
 	return BadoinkSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "babevr", "BabeVR", "Badoink", "https://babevr.com/vrpornvideos?order=newest", singeScrapeAdditionalInfo, limitScraping, "", true)
 }
 

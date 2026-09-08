@@ -27,6 +27,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
 	"log/slog"
@@ -59,6 +60,8 @@ func (i *RequestSceneList) ToJSON() string {
 }
 
 func Migrate(ctx context.Context, migrateTo string) {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.Migrate")
+	defer span.End()
 	tlog := slog.With("task", "migration")
 	tlog.InfoContext(ctx, "Starting database migrations...")
 	config.State.Migration.IsRunning = true
@@ -2457,6 +2460,8 @@ func Migrate(ctx context.Context, migrateTo string) {
 }
 
 func ProcessCustomSceneRemappingFiles(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.ProcessCustomSceneRemappingFiles")
+	defer span.End()
 	dirName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom")
 	entries, err := os.ReadDir(dirName)
 	if err != nil {
@@ -2491,6 +2496,8 @@ func ProcessCustomSceneRemappingFiles(ctx context.Context) {
 	}
 }
 func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migration string, filename string, scenes []models.Scene, needs_update bool, customConverter func(*models.Scene), sceneLookup func(string) models.Scene) error {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.RenameSceneIdsFromFile")
+	defer span.End()
 	tlog := slog.With("task", "migration")
 	fName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom", filename)
 
@@ -2614,6 +2621,8 @@ func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migra
 }
 
 func MigrationRenameSceneId(ctx context.Context, tx *gorm.DB, scene models.Scene, newSceneID string, newSceneUrl string, version int, needs_update bool, customConverter func(*models.Scene)) error {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.MigrationRenameSceneId")
+	defer span.End()
 	// Common function to rename a scene id, if database changes require this function to do additional processing, use a new version
 	// to maintain backwards compatibility
 

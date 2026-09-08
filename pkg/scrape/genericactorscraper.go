@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"html"
 	"log/slog"
 	"math"
@@ -38,6 +39,8 @@ var semaphore chan struct{}
 var actorHostMutex sync.Map
 
 func actorHostThrottle(ctx context.Context, host string) func() {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.actorHostThrottle")
+	defer span.End()
 	muxAny, _ := actorHostMutex.LoadOrStore(host, &sync.Mutex{})
 	mux := muxAny.(*sync.Mutex)
 	mux.Lock()
@@ -46,6 +49,8 @@ func actorHostThrottle(ctx context.Context, host string) func() {
 }
 
 func GenericActorScrapers(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GenericActorScrapers")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Scraping Actor Details from Sites")
 
@@ -132,6 +137,8 @@ func GenericActorScrapers(ctx context.Context) {
 }
 
 func processAuthorLink(ctx context.Context, row outputList, siteRules map[string]models.GenericScraperRuleSet, wg *sync.WaitGroup) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.processAuthorLink")
+	defer span.End()
 	defer wg.Done()
 	var actor models.Actor
 	actor.GetIfExistByPK(ctx, row.Id)
@@ -146,6 +153,8 @@ func processAuthorLink(ctx context.Context, row outputList, siteRules map[string
 }
 
 func GenericSingleActorScraper(ctx context.Context, actorId uint, actorPage string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GenericSingleActorScraper")
+	defer span.End()
 	slog.InfoContext(ctx, "Scraping Actor Details", "url", actorPage)
 	commonDb, _ := models.GetCommonDB(ctx)
 
@@ -170,6 +179,8 @@ func GenericSingleActorScraper(ctx context.Context, actorId uint, actorPage stri
 
 // scrapes all the actors for the site, will overwrite existing actor details
 func GenericActorScrapersBySite(ctx context.Context, site string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GenericActorScrapersBySite")
+	defer span.End()
 	tlog := slog.With("task", "scrape")
 	tlog.InfoContext(ctx, "Scraping Actor Details", "site", site)
 
@@ -206,6 +217,8 @@ func GenericActorScrapersBySite(ctx context.Context, site string) {
 }
 
 func applyRules(ctx context.Context, actorPage string, source string, rules models.GenericScraperRuleSet, actor *models.Actor, overwrite bool) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.applyRules")
+	defer span.End()
 	actorCollector := CreateCollector(ctx, rules.Domain)
 
 	data := make(map[string]string)
@@ -313,6 +326,8 @@ func applyRules(ctx context.Context, actorPage string, source string, rules mode
 	}
 }
 func getSubRuleResult(ctx context.Context, rule models.GenericActorScraperRule, e *colly.HTMLElement) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getSubRuleResult")
+	defer span.End()
 	recordCnt := 1
 	var result string
 	e.ForEach(rule.Selector, func(id int, e *colly.HTMLElement) {
@@ -334,6 +349,8 @@ func getSubRuleResult(ctx context.Context, rule models.GenericActorScraperRule, 
 }
 
 func assignField(ctx context.Context, field string, value string, actor *models.Actor, overwrite bool) bool {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.assignField")
+	defer span.End()
 	changed := false
 	switch field {
 	case "birth_date":
@@ -475,6 +492,8 @@ func assignField(ctx context.Context, field string, value string, actor *models.
 	return changed
 }
 func getRegexResult(ctx context.Context, value string, pattern string, pos int) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getRegexResult")
+	defer span.End()
 	re := regexp.MustCompile(pattern)
 	if pos == 0 {
 		return re.FindString(value)
@@ -489,6 +508,8 @@ func getRegexResult(ctx context.Context, value string, pattern string, pos int) 
 }
 
 func postProcessing(ctx context.Context, rule models.GenericActorScraperRule, value string, htmlElement *colly.HTMLElement) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.postProcessing")
+	defer span.End()
 	for _, postprocessing := range rule.PostProcessing {
 		switch postprocessing.Function {
 		case "Lookup Country":
@@ -571,6 +592,8 @@ func postProcessing(ctx context.Context, rule models.GenericActorScraperRule, va
 }
 
 func substr(ctx context.Context, s string, start, end int) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.substr")
+	defer span.End()
 	counter, startIdx := 0, 0
 	for i := range s {
 		if counter == start {
@@ -585,6 +608,8 @@ func substr(ctx context.Context, s string, start, end int) string {
 }
 
 func getCountryCode(ctx context.Context, countryName string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getCountryCode")
+	defer span.End()
 	countryName = strings.Trim(countryName, " ")
 	switch strings.ToLower(countryName) {
 	case "united states", "american", "us":
@@ -605,6 +630,8 @@ func getCountryCode(ctx context.Context, countryName string) string {
 }
 
 func lookupCountryCode(ctx context.Context, countryName string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.lookupCountryCode")
+	defer span.End()
 	// Construct the API URL with the country name as a query parameter
 	apiURL := fmt.Sprintf("https://restcountries.com/v2/name/%s", url.PathEscape(countryName))
 

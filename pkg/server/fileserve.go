@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"net/http"
 	"os"
@@ -15,6 +16,8 @@ import (
 // is rejected — this blocks path traversal attempts (e.g. /download/../../etc/passwd).
 // If attachment is true, a Content-Disposition header forces a browser download.
 func serveFileFromDir(ctx context.Context, w http.ResponseWriter, r *http.Request, baseDir string, attachment bool) {
+	ctx, span := XBVRTrace.Start(ctx, "server.serveFileFromDir")
+	defer span.End()
 	path := filepath.Join(baseDir, r.URL.Path)
 
 	baseAbs, err := filepath.Abs(baseDir)

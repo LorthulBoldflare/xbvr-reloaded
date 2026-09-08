@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -19,6 +20,8 @@ import (
 )
 
 func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, domain string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.RealJamSite")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -208,9 +211,13 @@ func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 }
 
 func RealJamVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.RealJamVR")
+	defer span.End()
 	return RealJamSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "realjamvr", "RealJam VR", "realjamvr.com", singeScrapeAdditionalInfo, limitScraping)
 }
 func PornCornVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.PornCornVR")
+	defer span.End()
 	return RealJamSite(ctx, wg, updateSite, knownScenes, out, singleSceneURL, "porncornvr", "PornCorn VR", "porncornvr.com", singeScrapeAdditionalInfo, limitScraping)
 }
 

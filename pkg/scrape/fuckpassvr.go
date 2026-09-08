@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -21,6 +22,8 @@ import (
 var fpvrSiteIDRegex = regexp.MustCompile(`FPVR(\d+)`)
 
 func FuckPassVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.FuckPassVR")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "fuckpassvr-native"
 	siteID := "FuckPassVR"
@@ -162,6 +165,8 @@ func FuckPassVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, known
 
 // parseDurationMinutes converts "MM:SS" or "HH:MM:SS" to whole minutes; 0 if unparseable.
 func parseDurationMinutes(ctx context.Context, s string) int {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.parseDurationMinutes")
+	defer span.End()
 	parts := strings.Split(strings.TrimSpace(s), ":")
 	if len(parts) < 2 || len(parts) > 3 {
 		return 0
@@ -188,6 +193,8 @@ var fpvrQualityRe = regexp.MustCompile(`(?i)(\d+)K(?:\s+(UHD|HD))?`)
 
 // fpvrQuality maps a download-card label ("8K UHD", "4K") to a filename suffix ("8k_UHD", "4k"); "" skips 1K / unrecognized.
 func fpvrQuality(ctx context.Context, title string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.fpvrQuality")
+	defer span.End()
 	m := fpvrQualityRe.FindStringSubmatch(title)
 	if m == nil || m[1] == "1" {
 		return ""
@@ -203,6 +210,8 @@ func fpvrQuality(ctx context.Context, title string) string {
 // context ("0" if unknown); size is arbitrary since the cache key is the bare
 // source URL.
 func imgProxyBase(ctx context.Context, sceneID string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.imgProxyBase")
+	defer span.End()
 	host := config.Config.Server.BindAddress
 	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
@@ -215,12 +224,16 @@ func imgProxyBase(ctx context.Context, sceneID string) string {
 
 // imageReachable reports whether u serves an image (2xx with an image content-type).
 func imageReachable(ctx context.Context, client *resty.Client, u string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.imageReachable")
+	defer span.End()
 	resp, err := client.R().Get(u)
 	return err == nil && resp.IsSuccess() && strings.HasPrefix(resp.Header().Get("Content-Type"), "image/")
 }
 
 // warmImageCache caches image URLs via the local imageproxy before their tokens expire; concurrent, best-effort, failures only logged.
 func warmImageCache(ctx context.Context, client *resty.Client, base string, urls []string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.warmImageCache")
+	defer span.End()
 	var wg sync.WaitGroup
 	for _, u := range urls {
 		if u == "" {

@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 
@@ -14,6 +15,8 @@ type KV struct {
 }
 
 func (o *KV) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.KV.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -33,6 +36,8 @@ func (o *KV) Save(ctx context.Context) {
 }
 
 func (o *KV) Delete(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.KV.Delete")
+	defer span.End()
 	db, _ := GetDB(ctx)
 	db.Delete(&o)
 }

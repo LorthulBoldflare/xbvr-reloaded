@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"path"
 	"regexp"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 )
 
 func POVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.POVR")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 

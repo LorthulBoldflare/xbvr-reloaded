@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"log/slog"
 	"net/http"
@@ -73,6 +74,8 @@ func fetchJSON(ctx context.Context, url string, target interface{}) error {
 }
 
 func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.WetVR")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "wetvr"
 	siteID := "WetVR"

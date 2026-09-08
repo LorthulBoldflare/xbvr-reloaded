@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"strings"
 
 	"github.com/xbapps/xbvr/pkg/config"
@@ -9,6 +10,8 @@ import (
 )
 
 func addRealVRScraper(ctx context.Context, id string, name string, company string, avatarURL string, custom bool, siteURL string, masterSiteId string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.addRealVRScraper")
+	defer span.End()
 	suffixedName := name
 	siteNameSuffix := name
 	if custom {

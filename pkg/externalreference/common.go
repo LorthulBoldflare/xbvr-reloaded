@@ -5,10 +5,13 @@ import (
 	"time"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // check if the field was modified by the user, if so don't change it
 func CheckAndSetStringActorField(ctx context.Context, actor_field *string, fieldName string, newValue string, actor_id uint) bool {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.CheckAndSetStringActorField")
+	defer span.End()
 	if *actor_field == newValue {
 		return false
 	}
@@ -31,6 +34,8 @@ func CheckAndSetStringActorField(ctx context.Context, actor_field *string, field
 
 // check if the field was modified by the user, if so don't change it
 func CheckAndSetIntActorField(ctx context.Context, actor_field *int, fieldName string, newValue int, actor_id uint) bool {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.CheckAndSetIntActorField")
+	defer span.End()
 	if *actor_field == newValue {
 		return false
 	}
@@ -53,6 +58,8 @@ func CheckAndSetIntActorField(ctx context.Context, actor_field *int, fieldName s
 
 // check if the field was modified by the user, if so don't change it
 func CheckAndSetDateActorField(ctx context.Context, actor_field *time.Time, fieldName string, newValue string, actor_id uint) bool {
+	ctx, span := XBVRTrace.Start(ctx, "externalreference.CheckAndSetDateActorField")
+	defer span.End()
 	bd, err := time.Parse("2006-01-02", newValue)
 	if err != nil {
 		return false

@@ -13,6 +13,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
 )
 
@@ -447,18 +448,24 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 }
 
 func checkStringFieldChanged(ctx context.Context, field_name string, newValue *string, actorField *string, actorId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "api.checkStringFieldChanged")
+	defer span.End()
 	if *actorField != *newValue {
 		*actorField = *newValue
 		models.AddActionActor(ctx, actorId, "edit_actor", "edit", field_name, *newValue)
 	}
 }
 func checkIntFieldChanged(ctx context.Context, field_name string, newValue *int, actorField *int, actorId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "api.checkIntFieldChanged")
+	defer span.End()
 	if *actorField != *newValue {
 		*actorField = *newValue
 		models.AddActionActor(ctx, actorId, "edit_actor", "edit", field_name, strconv.Itoa(*newValue))
 	}
 }
 func checkDateFieldChanged(ctx context.Context, field_name string, newValue *time.Time, actorField *time.Time, actorId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "api.checkDateFieldChanged")
+	defer span.End()
 	if *actorField != *newValue {
 		*actorField = *newValue
 		dt := *newValue
@@ -466,6 +473,8 @@ func checkDateFieldChanged(ctx context.Context, field_name string, newValue *tim
 	}
 }
 func checkStringArrayChanged(ctx context.Context, field_name string, newValue *string, actorField *string, actorId uint) {
+	ctx, span := XBVRTrace.Start(ctx, "api.checkStringArrayChanged")
+	defer span.End()
 	if *actorField != *newValue {
 		var actorArray []string
 		var newArray []string
@@ -721,6 +730,8 @@ func (i ActorResource) getActorExtRefs(req *restful.Request, resp *restful.Respo
 }
 
 func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceLink {
+	ctx, span := XBVRTrace.Start(ctx, "api.readExtRefs")
+	defer span.End()
 	var extrefs []models.ExternalReferenceLink
 	db, _ := models.GetDB(ctx)
 

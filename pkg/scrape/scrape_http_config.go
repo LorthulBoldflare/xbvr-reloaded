@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"net/http"
 	"strings"
@@ -36,6 +37,8 @@ type ScrapeHttpKeyAndConfig struct {
 }
 
 func SetupHtmlRequest(ctx context.Context, kvKey string, req *http.Request) *http.Request {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SetupHtmlRequest")
+	defer span.End()
 	conf := GetScrapeHttpConfig(ctx, kvKey)
 	for _, header := range conf.Headers {
 		req.Header.Add(header.Key, header.Value)
@@ -50,6 +53,8 @@ func SetupHtmlRequest(ctx context.Context, kvKey string, req *http.Request) *htt
 	return req
 }
 func SetupRestyRequest(ctx context.Context, kvKey string, req *resty.Request) *resty.Request {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SetupRestyRequest")
+	defer span.End()
 	conf := GetScrapeHttpConfig(ctx, kvKey)
 	for _, header := range conf.Headers {
 		req.SetHeader(header.Key, header.Value)
@@ -64,6 +69,8 @@ func SetupRestyRequest(ctx context.Context, kvKey string, req *resty.Request) *r
 	return req
 }
 func SetupCollector(ctx context.Context, kvKey string, collector *colly.Collector) *colly.Collector {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SetupCollector")
+	defer span.End()
 	conf := GetScrapeHttpConfig(ctx, kvKey)
 	// setup header for the OnRequest Function
 	if len(conf.Headers) > 0 || conf.Body != "" {
@@ -88,6 +95,8 @@ func SetupCollector(ctx context.Context, kvKey string, collector *colly.Collecto
 
 }
 func GetScrapeHttpConfig(ctx context.Context, kvKey string) ScrapeHttpConfig {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetScrapeHttpConfig")
+	defer span.End()
 	db, _ := models.GetCommonDB(ctx)
 
 	c := ScrapeHttpConfig{}
@@ -99,6 +108,8 @@ func GetScrapeHttpConfig(ctx context.Context, kvKey string) ScrapeHttpConfig {
 }
 
 func SaveScrapeHttpConfig(ctx context.Context, kvKey string, config ScrapeHttpConfig) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SaveScrapeHttpConfig")
+	defer span.End()
 	var kv models.KV
 	kv.Key = kvKey
 	jsonStr, _ := json.MarshalIndent(config, "", "  ")
@@ -107,6 +118,8 @@ func SaveScrapeHttpConfig(ctx context.Context, kvKey string, config ScrapeHttpCo
 }
 
 func GetAllScrapeHttpConfigs(ctx context.Context) []ScrapeHttpKeyAndConfig {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetAllScrapeHttpConfigs")
+	defer span.End()
 	db, _ := models.GetCommonDB(ctx)
 
 	configList := []ScrapeHttpKeyAndConfig{}

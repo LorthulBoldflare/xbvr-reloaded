@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/url"
 	"os"
@@ -31,10 +32,14 @@ var (
 var currentSessionHeatmap []int
 
 func HasActiveSession(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "session.HasActiveSession")
+	defer span.End()
 	return lastSessionID != 0
 }
 
 func TrackSessionFromFile(ctx context.Context, f models.File, doNotTrack string) {
+	ctx, span := XBVRTrace.Start(ctx, "session.TrackSessionFromFile")
+	defer span.End()
 	sessionSource = "file"
 
 	if f.SceneID != 0 && doNotTrack != "true" {
@@ -47,6 +52,8 @@ func TrackSessionFromFile(ctx context.Context, f models.File, doNotTrack string)
 }
 
 func FinishTrackingFromFile(ctx context.Context, doNotTrack string) {
+	ctx, span := XBVRTrace.Start(ctx, "session.FinishTrackingFromFile")
+	defer span.End()
 	lastSessionEnd = time.Now()
 	if doNotTrack != "true" {
 		watchSessionFlush(ctx)
@@ -54,6 +61,8 @@ func FinishTrackingFromFile(ctx context.Context, doNotTrack string) {
 }
 
 func TrackSessionFromRemote(ctx context.Context, packet DeoPacket) {
+	ctx, span := XBVRTrace.Start(ctx, "session.TrackSessionFromRemote")
+	defer span.End()
 	if packet.Path == "" || packet.Duration == 0 {
 		return
 	}
@@ -101,6 +110,8 @@ func TrackSessionFromRemote(ctx context.Context, packet DeoPacket) {
 }
 
 func CheckForDeadSession(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "session.CheckForDeadSession")
+	defer span.End()
 	var timeout float64
 	if sessionSource == "file" {
 		timeout = 60
@@ -116,6 +127,8 @@ func CheckForDeadSession(ctx context.Context) {
 }
 
 func newWatchSession(ctx context.Context, sceneID uint) {
+	ctx, span := XBVRTrace.Start(ctx, "session.newWatchSession")
+	defer span.End()
 	if HasActiveSession(ctx) {
 		watchSessionFlush(ctx)
 	}
@@ -142,6 +155,8 @@ func newWatchSession(ctx context.Context, sceneID uint) {
 }
 
 func watchSessionFlush(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "session.watchSessionFlush")
+	defer span.End()
 	var obj models.History
 	err := obj.GetIfExist(ctx, lastSessionID)
 	if err == nil {
@@ -177,6 +192,8 @@ func watchSessionFlush(ctx context.Context) {
 }
 
 func dumpHeatmap(ctx context.Context, sceneID uint, data []int) error {
+	ctx, span := XBVRTrace.Start(ctx, "session.dumpHeatmap")
+	defer span.End()
 	path := path.Join(common.HeatmapDir, fmt.Sprintf("%v.json", sceneID))
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		// Create new heatmap

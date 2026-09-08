@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -97,47 +98,63 @@ type SceneMatchRule struct {
 }
 
 func (o *ExternalReference) GetIfExist(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.GetIfExist")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ID: id}).First(o).Error
 }
 
 func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource string, externalUrl string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.FindExternalUrl")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ExternalSource: externalSource, ExternalURL: externalUrl}).First(o).Error
 }
 
 func (o *ExternalReference) FindExternalId(ctx context.Context, externalSource string, externalId string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.FindExternalId")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.Preload("XbvrLinks").Where(&ExternalReference{ExternalSource: externalSource, ExternalId: externalId}).First(o).Error
 }
 
 func (o *ExternalReferenceLink) FindByInternalID(ctx context.Context, internalTable string, internalId uint) []ExternalReferenceLink {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByInternalID")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	var refs []ExternalReferenceLink
 	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalDbId: internalId}).Find(&refs)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByInternalName(ctx context.Context, internalTable string, internalName string) []ExternalReferenceLink {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByInternalName")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	var refs []ExternalReferenceLink
 	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalNameId: internalName}).Find(&refs)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByExternalSource(ctx context.Context, internalTable string, internalId uint, externalSource string) []ExternalReferenceLink {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByExternalSource")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	var refs []ExternalReferenceLink
 	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{InternalTable: internalTable, InternalDbId: internalId, ExternalSource: externalSource}).Find(&refs)
 	return refs
 }
 func (o *ExternalReferenceLink) FindByExternaID(ctx context.Context, externalSource string, externalId string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.FindByExternaID")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	commonDb.Preload("ExternalReference").Where(&ExternalReferenceLink{ExternalSource: externalSource, ExternalId: externalId}).Find(&o)
 }
 
 func (o *ExternalReference) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	err := retry.Do(
@@ -156,16 +173,22 @@ func (o *ExternalReference) Save(ctx context.Context) {
 }
 
 func (o *ExternalReference) Delete(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.Delete")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	commonDb.Delete(&o)
 }
 
 func (o *ExternalReferenceLink) Delete(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.Delete")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	commonDb.Delete(&o)
 }
 
 func (o *ExternalReference) AddUpdateWithUrl(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.AddUpdateWithUrl")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	existingRef := ExternalReference{ExternalSource: o.ExternalSource, ExternalURL: o.ExternalURL}
@@ -197,6 +220,8 @@ func (o *ExternalReference) AddUpdateWithUrl(ctx context.Context) {
 }
 
 func (o *ExternalReference) AddUpdateWithId(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.AddUpdateWithId")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	existingRef := ExternalReference{ExternalSource: o.ExternalSource, ExternalId: o.ExternalId}
@@ -228,6 +253,8 @@ func (o *ExternalReference) AddUpdateWithId(ctx context.Context) {
 }
 
 func (o *ExternalReferenceLink) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	err := retry.Do(
@@ -246,12 +273,16 @@ func (o *ExternalReferenceLink) Save(ctx context.Context) {
 }
 
 func (o *ExternalReferenceLink) Find(ctx context.Context, externalSource string, internalName string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.Find")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.Where(&ExternalReferenceLink{ExternalSource: externalSource, InternalNameId: internalName}).First(o).Error
 }
 
 func FormatInternalDbId(ctx context.Context, input uint) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.FormatInternalDbId")
+	defer span.End()
 	if input == 0 {
 		return ""
 	}
@@ -259,6 +290,8 @@ func FormatInternalDbId(ctx context.Context, input uint) string {
 }
 
 func InternalDbId2Uint(ctx context.Context, input string) uint {
+	ctx, span := XBVRTrace.Start(ctx, "models.InternalDbId2Uint")
+	defer span.End()
 	if input == "" {
 		return 0
 	}
@@ -267,6 +300,8 @@ func InternalDbId2Uint(ctx context.Context, input string) uint {
 }
 
 func (o *ExternalReference) DetermineActorScraperByUrl(ctx context.Context, url string) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.DetermineActorScraperByUrl")
+	defer span.End()
 	url = strings.ToLower(url)
 	site := url
 	re := regexp.MustCompile(`^(https?:\/\/)?(www\.)?([a-zA-Z0-9\-]+)\.[a-zA-Z]{2,}(\/.*)?`)
@@ -294,6 +329,8 @@ func (o *ExternalReference) DetermineActorScraperByUrl(ctx context.Context, url 
 }
 
 func (o *ExternalReference) DetermineActorScraperBySiteId(ctx context.Context, siteId string) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.DetermineActorScraperBySiteId")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var site Site
@@ -322,6 +359,8 @@ func (o *ExternalReference) DetermineActorScraperBySiteId(ctx context.Context, s
 
 // Scrape Config Rules
 func BuildActorScraperRules(ctx context.Context) ActorScraperConfig {
+	ctx, span := XBVRTrace.Start(ctx, "models.BuildActorScraperRules")
+	defer span.End()
 	var config ActorScraperConfig
 	config.GenericActorScrapingConfig = make(map[string]GenericScraperRuleSet)
 	config.StashSceneMatching = map[string][]StashSiteConfig{}
@@ -330,17 +369,22 @@ func BuildActorScraperRules(ctx context.Context) ActorScraperConfig {
 }
 
 func (config ActorScraperConfig) loadActorScraperRules(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ActorScraperConfig.loadActorScraperRules")
+	defer span.End()
 	config.buildGenericActorScraperRules(ctx)
 	config.getSiteUrlMatchingRules(ctx)
 	config.getCustomRules(ctx)
 }
 
 func (scrapeRules ActorScraperConfig) buildGenericActorScraperRules(ctx context.Context) {
-	commonDb, _ := GetCommonDB(ctx)
-	var sites []Site
+	ctx, span := XBVRTrace.Start(ctx, "models.ActorScraperConfig.buildGenericActorScraperRules")
 
 	// To understand the regex used, sign up to chat.openai.com and just ask something like Explain (.*, )?(.*)$
 	// To test regex I use https://regex101.com/
+	defer span.End()
+	commonDb, _ := GetCommonDB(ctx)
+	var sites []Site
+
 	siteDetails := GenericScraperRuleSet{}
 	siteDetails.Domain = "zexyvr.com"
 	siteDetails.SiteRules = append(siteDetails.SiteRules, GenericActorScraperRule{XbvrField: "birth_date", Selector: `li:contains("Birth date") > b`, PostProcessing: []PostProcessing{{Function: "Parse Date", Params: []string{"Jan 2, 2006"}}}})
@@ -1045,8 +1089,12 @@ func (scrapeRules ActorScraperConfig) buildGenericActorScraperRules(ctx context.
 // Building custom rules for Actor scrapers is an advanced task, requiring developer or scraping skills
 // Most likely to be used to post updated rules by developers, prior to an offical release
 func (scrapeRules ActorScraperConfig) getCustomRules(ctx context.Context) {
-	// first see if we have an example file with the builting rules
-	//	this is to give examples, it is not loaded
+	ctx,
+		// first see if we have an example file with the builting rules
+		//	this is to give examples, it is not loaded
+		span := XBVRTrace.Start(ctx, "models.ActorScraperConfig.getCustomRules")
+	defer span.End()
+
 	fName := filepath.Join(common.AppDir, "actor_scraper_config_examples.json")
 	out, _ := json.MarshalIndent(scrapeRules, "", "  ")
 	os.WriteFile(fName, out, 0644)
@@ -1113,11 +1161,14 @@ func (scrapeRules ActorScraperConfig) getCustomRules(ctx context.Context) {
 }
 
 func (scrapeRules ActorScraperConfig) getSiteUrlMatchingRules(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.ActorScraperConfig.getSiteUrlMatchingRules")
+
+	// if the scene_url in xbvr and stash typically matches, then no special rules required
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var sites []Site
 
-	// if the scene_url in xbvr and stash typically matches, then no special rules required
 	scrapeRules.StashSceneMatching["allvrporn-vrporn"] = []StashSiteConfig{StashSiteConfig{StashId: "44fd483b-85eb-4b22-b7f2-c92c1a50923a"}}
 	scrapeRules.StashSceneMatching["bvr"] = []StashSiteConfig{StashSiteConfig{StashId: "1ffbd972-7d69-4ccb-b7da-c6342a9c3d70"}}
 	scrapeRules.StashSceneMatching["cuties-vr"] = []StashSiteConfig{StashSiteConfig{StashId: "1e5240a8-29b3-41ed-ae28-fc9231eac449"}}

@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"strings"
@@ -19,6 +20,8 @@ type Tag struct {
 }
 
 func (t *Tag) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Tag.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -40,6 +43,8 @@ func (t *Tag) Save(ctx context.Context) error {
 }
 
 func ConvertTag(ctx context.Context, t string) string {
+	ctx, span := XBVRTrace.Start(ctx, "models.ConvertTag")
+	defer span.End()
 	t = strings.TrimSpace(strings.ToLower(t))
 
 	if funk.Contains([]string{"180", "60fps", "60 fps", "5k", "5k+", "big dick", "big cocks",
@@ -316,6 +321,8 @@ func ConvertTag(ctx context.Context, t string) string {
 }
 
 func (i *Tag) CountTags(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Tag.CountTags")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	type CountResults struct {

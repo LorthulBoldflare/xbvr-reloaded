@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -14,6 +15,8 @@ import (
 )
 
 func ScrapeJavLibrary(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeJavLibrary")
+	defer span.End()
 	sceneCollector := createCollector(ctx, "www.javlibrary.com")
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {

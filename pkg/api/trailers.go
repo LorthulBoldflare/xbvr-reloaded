@@ -19,6 +19,8 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // trailerHTTPClient is shared by the trailer fetchers; the timeout prevents
@@ -28,6 +30,8 @@ import (
 var trailerHTTPClient = &http.Client{Timeout: 30 * time.Second, Transport: common.SSRFSafeTransport{}}
 
 func LoadHeresphereScene(ctx context.Context, scrapeParams string) HeresphereVideo {
+	ctx, span := XBVRTrace.Start(ctx, "api.LoadHeresphereScene")
+	defer span.End()
 	var params models.TrailerScrape
 	if strings.HasPrefix(scrapeParams, "http") {
 		// keep backwards compatible with just url
@@ -74,6 +78,8 @@ func LoadHeresphereScene(ctx context.Context, scrapeParams string) HeresphereVid
 }
 
 func LoadDeovrScene(ctx context.Context, scrapeParams string) DeoScene {
+	ctx, span := XBVRTrace.Start(ctx, "api.LoadDeovrScene")
+	defer span.End()
 	var params models.TrailerScrape
 	if strings.HasPrefix(scrapeParams, "http") {
 		// keep backwards compatible with just url
@@ -121,6 +127,8 @@ func LoadDeovrScene(ctx context.Context, scrapeParams string) DeoScene {
 }
 
 func ScrapeHtml(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
+	ctx, span := XBVRTrace.Start(ctx, "api.ScrapeHtml")
+	defer span.End()
 	c := colly.NewCollector(colly.UserAgent(scrape.UserAgent))
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
@@ -172,6 +180,8 @@ func ScrapeHtml(ctx context.Context, scrapeParams string) models.VideoSourceResp
 }
 
 func ScrapeJson(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
+	ctx, span := XBVRTrace.Start(ctx, "api.ScrapeJson")
+	defer span.End()
 	c := colly.NewCollector(colly.UserAgent(scrape.UserAgent))
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
@@ -212,6 +222,8 @@ func ScrapeJson(ctx context.Context, scrapeParams string) models.VideoSourceResp
 }
 
 func LoadJson(ctx context.Context, scrapeParams string) models.VideoSourceResponse {
+	ctx, span := XBVRTrace.Start(ctx, "api.LoadJson")
+	defer span.End()
 	var params models.TrailerScrape
 	json.Unmarshal([]byte(scrapeParams), &params)
 
@@ -250,9 +262,12 @@ func LoadJson(ctx context.Context, scrapeParams string) models.VideoSourceRespon
 }
 
 func extractFromJson(ctx context.Context, inputJson string, params models.TrailerScrape, srcs []models.VideoSource) []models.VideoSource {
-	JsonMetadata := strings.TrimSpace(inputJson)
+	ctx, span := XBVRTrace.Start(ctx, "api.extractFromJson")
 
 	// if the path to a record exists loop through each video source
+	defer span.End()
+	JsonMetadata := strings.TrimSpace(inputJson)
+
 	if params.RecordPath != "" {
 		u := gjson.Get(JsonMetadata, params.RecordPath)
 		u.ForEach(func(key, value gjson.Result) bool {
@@ -292,6 +307,8 @@ func extractFromJson(ctx context.Context, inputJson string, params models.Traile
 }
 
 func LoadUrl(ctx context.Context, url string) models.VideoSourceResponse {
+	ctx, span := XBVRTrace.Start(ctx, "api.LoadUrl")
+	defer span.End()
 	var srcs []models.VideoSource
 	srcs = append(srcs, models.VideoSource{URL: url, Quality: "Unknown"})
 

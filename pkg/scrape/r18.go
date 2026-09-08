@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"html"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 )
 
 func ScrapeR18(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, queryString string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeR18")
+	defer span.End()
 	sceneCollector := createCollector(ctx, "www.r18.com")
 	siteCollector := createCollector(ctx, "www.r18.com")
 	siteCollector.CacheDir = ""

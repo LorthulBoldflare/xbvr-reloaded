@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 
@@ -18,12 +19,16 @@ type Action struct {
 }
 
 func (a *Action) GetIfExist(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Action.GetIfExist")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.Where(&Action{ID: id}).First(a).Error
 }
 
 func (a *Action) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Action.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -43,6 +48,8 @@ func (a *Action) Save(ctx context.Context) {
 }
 
 func AddAction(ctx context.Context, sceneID string, actionType string, changedColumn string, newValue string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.AddAction")
+	defer span.End()
 	action := Action{
 		SceneID:       sceneID,
 		ActionType:    actionType,

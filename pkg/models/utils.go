@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jinzhu/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type DMSData struct {
@@ -15,10 +16,14 @@ type DMSData struct {
 }
 
 func GetDMSData(ctx context.Context) DMSData {
+	ctx, span := XBVRTrace.Start(
+
+		// DISTINCT/aggregate queries instead of re-Find'ing full scene rows with
+		// useless preloads for each facet
+		ctx, "models.GetDMSData")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
-	// DISTINCT/aggregate queries instead of re-Find'ing full scene rows with
-	// useless preloads for each facet
 	base := func() *gorm.DB {
 		// Table("scenes") bypasses gorm's soft-delete scope, so exclude
 		// deleted scenes explicitly

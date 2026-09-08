@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 )
 
 func BaberoticaVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.BaberoticaVR")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "baberoticavr"
 	siteID := "BaberoticaVR"

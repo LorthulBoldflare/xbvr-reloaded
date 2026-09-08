@@ -6,6 +6,7 @@ import (
 
 	"github.com/fcjr/aia-transport-go"
 	"github.com/xbapps/xbvr/pkg/common"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // Change INCOMING response header's Cache-Control for persistent disk cache
@@ -67,6 +68,8 @@ func (w *CacheHeaderResponseWriter) WriteHeader(statusCode int) {
 }
 
 func ForceShortCacheHandler(ctx context.Context, next http.Handler) http.Handler {
+	ctx, span := XBVRTrace.Start(ctx, "server.ForceShortCacheHandler")
+	defer span.End()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(&CacheHeaderResponseWriter{w}, r)
 	})

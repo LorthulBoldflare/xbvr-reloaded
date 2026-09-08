@@ -17,6 +17,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // hasValidPlayerSession reports whether the request carries a valid
@@ -26,6 +27,8 @@ import (
 // native player login also unlocks the Web UI in the same browser. Always
 // false when player auth is disabled.
 func hasValidPlayerSession(ctx context.Context, r *http.Request) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.hasValidPlayerSession")
+	defer span.End()
 	token := config.PlayerSessionToken(ctx)
 	if token == "" {
 		return false
@@ -164,6 +167,8 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 // JSON path (/api/deovr/<scene-id>.json). Returns ok=false for any other path
 // or a malformed segment — those fall through to the normal auth chain.
 func deoVRDeeplinkSceneID(ctx context.Context, path string) (uint, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "server.deoVRDeeplinkSceneID")
+	defer span.End()
 	if !strings.HasPrefix(path, "/api/deovr/") {
 		return 0, false
 	}
@@ -182,6 +187,8 @@ func deoVRDeeplinkSceneID(ctx context.Context, path string) (uint, bool) {
 // configured DeoVR/HereSphere player credential pair (verified against the
 // stored bcrypt hash). Always false when player auth is disabled.
 func checkPlayerBasicAuth(ctx context.Context, user, password string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.checkPlayerBasicAuth")
+	defer span.End()
 	if user == "" || !config.PlayerAuthEnabled(ctx) || user != config.Config.Interfaces.DeoVR.Username {
 		return false
 	}
@@ -191,6 +198,8 @@ func checkPlayerBasicAuth(ctx context.Context, user, password string) bool {
 // setPlayerSessionCookie mints the player-session cookie on a plain
 // http.ResponseWriter (Web UI surfaces) and marks the auth log entry.
 func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, w http.ResponseWriter) {
+	ctx, span := XBVRTrace.Start(ctx, "server.setPlayerSessionCookie")
+	defer span.End()
 	cookie := config.PlayerSessionCookie(ctx)
 	if cookie == nil {
 		return
@@ -204,6 +213,8 @@ func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, w http.Respon
 // to learn whether players could authenticate on surfaces where auth is not
 // (currently) required.
 func markPresented(ctx context.Context, e *authlog.Entry, r *http.Request) {
+	ctx, span := XBVRTrace.Start(ctx, "server.markPresented")
+	defer span.End()
 	if user, _, ok := r.BasicAuth(); ok {
 		e.PresentedBasicUser = user
 	}
@@ -217,6 +228,8 @@ func markPresented(ctx context.Context, e *authlog.Entry, r *http.Request) {
 }
 
 func isMutatingMethod(ctx context.Context, method string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.isMutatingMethod")
+	defer span.End()
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
@@ -235,6 +248,8 @@ var cachedUIAuth struct {
 }
 
 func checkUIPassword(ctx context.Context, password string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.checkUIPassword")
+	defer span.End()
 	cachedUIAuth.Lock()
 	if cachedUIAuth.password != common.EnvConfig.UIPassword {
 		hash, err := bcrypt.GenerateFromPassword([]byte(common.EnvConfig.UIPassword), bcrypt.DefaultCost)

@@ -21,6 +21,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/markphelps/optional"
 	"github.com/tidwall/gjson"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -126,6 +127,8 @@ type heresphereRequestBodyKeyT struct{}
 var heresphereRequestBodyKey heresphereRequestBodyKeyT
 
 func getHeresphereRequestBody(ctx context.Context, req *restful.Request) []byte {
+	ctx, span := XBVRTrace.Start(ctx, "api.getHeresphereRequestBody")
+	defer span.End()
 	if body, ok := ctx.Value(heresphereRequestBodyKey).([]byte); ok {
 		return body
 	}
@@ -797,6 +800,8 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 }
 
 func copyVideoSourceResponse(ctx context.Context, sources models.VideoSourceResponse, media []HeresphereMedia) []HeresphereMedia {
+	ctx, span := XBVRTrace.Start(ctx, "api.copyVideoSourceResponse")
+	defer span.End()
 	if len(sources.VideoSources) > 0 {
 		for _, source := range sources.VideoSources {
 			var hsp HeresphereMedia
@@ -814,6 +819,8 @@ func copyVideoSourceResponse(ctx context.Context, sources models.VideoSourceResp
 var lockHeresphereUpdates sync.Mutex
 
 func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestData HereSphereAuthRequest, videoFile models.File) {
+	ctx, span := XBVRTrace.Start(ctx, "api.ProcessHeresphereUpdates")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	if requestData.IsFavorite != nil && *requestData.IsFavorite != scene.Favourite && config.Config.Interfaces.Heresphere.AllowFavoriteUpdates {
@@ -960,7 +967,10 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 }
 
 func findTheMainTrack(ctx context.Context, requestData HereSphereAuthRequest) int {
-	// 99% of the time we want Track 0, but the user may have deleted and added whole track
+	ctx,
+		// 99% of the time we want Track 0, but the user may have deleted and added whole track
+		span := XBVRTrace.Start(ctx, "api.findTheMainTrack")
+	defer span.End()
 
 	// find the max duration
 	endpos := findEndPos(ctx, requestData)
@@ -999,7 +1009,11 @@ func findTheMainTrack(ctx context.Context, requestData HereSphereAuthRequest) in
 }
 
 func findEndPos(ctx context.Context, requestData HereSphereAuthRequest) float64 {
-	// find the max duration
+	ctx,
+		// find the max duration
+		span := XBVRTrace.Start(ctx, "api.findEndPos")
+	defer span.End()
+
 	endpos := float64(0)
 	for _, tag := range *requestData.Tags {
 		if endpos < tag.EndMilliseconds {
@@ -1099,7 +1113,11 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 }
 
 func findTrack(ctx context.Context, indexpos int, cuepointCount int, name string, trackAssignments *[]string, scene models.Scene) (int, bool) {
-	// find the track number to use for the actor, actors get their own track
+	ctx,
+		// find the track number to use for the actor, actors get their own track
+		span := XBVRTrace.Start(ctx, "api.findTrack")
+	defer span.End()
+
 	if isCast(ctx, name, scene) {
 		if config.Config.Interfaces.Heresphere.MultitrackCastCuepoints {
 			return getTrackAssignment(ctx, name, trackAssignments), true
@@ -1125,7 +1143,11 @@ func findTrack(ctx context.Context, indexpos int, cuepointCount int, name string
 }
 
 func isCast(ctx context.Context, name string, scene models.Scene) bool {
-	// check if the cuepoint is the same as a cast members name
+	ctx,
+		// check if the cuepoint is the same as a cast members name
+		span := XBVRTrace.Start(ctx, "api.isCast")
+	defer span.End()
+
 	for _, cast := range scene.Cast {
 		if strings.EqualFold(cast.Name, name) {
 			return true
@@ -1135,7 +1157,11 @@ func isCast(ctx context.Context, name string, scene models.Scene) bool {
 }
 
 func getTrackAssignment(ctx context.Context, name string, trackAssignments *[]string) int {
-	// find tracks allocated track or add a new one
+	ctx,
+		// find tracks allocated track or add a new one
+		span := XBVRTrace.Start(ctx, "api.getTrackAssignment")
+	defer span.End()
+
 	for idx, track := range *trackAssignments {
 		if strings.EqualFold(track, name) {
 			return idx + 1

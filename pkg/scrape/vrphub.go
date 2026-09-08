@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"net/url"
 	"path"
 	"regexp"
@@ -19,6 +20,8 @@ import (
 
 // Helper function to get video name from URL
 func getVideoName(ctx context.Context, fileUrl string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getVideoName")
+	defer span.End()
 	u, err := url.Parse(fileUrl)
 	if err != nil {
 		return "", err
@@ -31,6 +34,8 @@ func getVideoName(ctx context.Context, fileUrl string) (string, error) {
 }
 
 func VRPHub(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VRPHub")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -227,9 +232,14 @@ func VRPHub(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScen
 }
 
 // We can pass this noop callback for studios that require no modifications
-func noop(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {}
+func noop(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.noop")
+	defer span.End()
+}
 
 func vrhushCallback(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.vrhushCallback")
+	defer span.End()
 	// Scene ID - get from videos
 	var tmpVideoUrls []string
 	e.ForEach(`div.td-post-featured-video dl8-video`, func(id int, e *colly.HTMLElement) {
@@ -256,6 +266,8 @@ func vrhushCallback(ctx context.Context, e *colly.HTMLElement, sc *models.Scrape
 }
 
 func stripzvrCallback(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.stripzvrCallback")
+	defer span.End()
 	// Remove prefix for StripzVR trailers
 	for i := range sc.Filenames {
 		sc.Filenames[i] = strings.TrimPrefix(sc.Filenames[i], "StripzVR-SAMPLE-")
@@ -263,6 +275,8 @@ func stripzvrCallback(ctx context.Context, e *colly.HTMLElement, sc *models.Scra
 }
 
 func addVRPHubScraper(ctx context.Context, id string, name string, company string, avatarURL string, custom bool, siteURL string, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.addVRPHubScraper")
+	defer span.End()
 	suffixedName := name + " (VRP Hub)"
 	siteNameSuffix := name
 	if custom {

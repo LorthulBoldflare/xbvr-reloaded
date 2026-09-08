@@ -22,6 +22,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"golang.org/x/sync/singleflight"
 	"willnorris.com/go/imageproxy"
 )
@@ -65,6 +66,8 @@ func NewHeatmapThumbnailProxy(imageproxy *imageproxy.Proxy, cache imageproxy.Cac
 }
 
 func getScriptFiles(ctx context.Context, urlpart string) ([]models.File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.getScriptFiles")
+	defer span.End()
 	sceneId, err := strconv.Atoi(urlpart)
 	files := make([]models.File, 0)
 	if err != nil {
@@ -88,6 +91,8 @@ func getScriptFiles(ctx context.Context, urlpart string) ([]models.File, error) 
 }
 
 func getHeatmapImageForScene(ctx context.Context, fileId uint) (image.Image, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.getHeatmapImageForScene")
+	defer span.End()
 
 	heatmapFilename := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", fileId))
 	heatmapFile, err := os.Open(heatmapFilename)
@@ -105,6 +110,8 @@ func getHeatmapImageForScene(ctx context.Context, fileId uint) (image.Image, err
 }
 
 func createHeatmapThumbnail(ctx context.Context, out *bytes.Buffer, r io.Reader, heatmapImages []image.Image) error {
+	ctx, span := XBVRTrace.Start(ctx, "server.createHeatmapThumbnail")
+	defer span.End()
 	thumbnailImage, err := jpeg.Decode(r)
 
 	if err != nil {
@@ -210,8 +217,12 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 var errNoHeatmaps = fmt.Errorf("no heatmaps available")
 
 func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(ctx context.Context, r *http.Request, cacheKey string, files []models.File, imageURL string, loadFromCache bool) ([]byte, error) {
-	// Re-check the cache: another flight may have rendered this key while we
-	// were waiting for the singleflight slot.
+	ctx,
+		// Re-check the cache: another flight may have rendered this key while we
+		// were waiting for the singleflight slot.
+		span := XBVRTrace.Start(ctx, "server.HeatmapThumbnailProxy.renderHeatmapThumbnail")
+	defer span.End()
+
 	if loadFromCache {
 		if cachedContent, ok := p.Cache.Get(cacheKey); ok {
 			return cachedContent, nil

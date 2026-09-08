@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/url"
 	"path"
@@ -18,6 +19,8 @@ import (
 )
 
 func VRHush(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.VRHush")
+	defer span.End()
 	defer wg.Done()
 	scraperID := "vrhush"
 	siteID := "VRHush"

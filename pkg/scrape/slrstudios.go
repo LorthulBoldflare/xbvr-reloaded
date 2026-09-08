@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"html"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,8 @@ import (
 )
 
 func absolutegallery(ctx context.Context, match string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.absolutegallery")
+	defer span.End()
 	re := regexp.MustCompile(`(https:\/\/cdn-vr\.sexlikereal\.com\/images\/\d+\/)vr-porn-[\w\-]+?-(\d+)-original(\.webp|\.jpg)`)
 	submatches := re.FindStringSubmatch(match)
 	if len(submatches) == 0 {
@@ -32,6 +35,8 @@ func absolutegallery(ctx context.Context, match string) string {
 // normalizeSLRSceneURL cleans up an SLR scene URL by decoding percent encodings
 // and removing query parameters, while preserving the original slug structure.
 func normalizeSLRSceneURL(ctx context.Context, u string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.normalizeSLRSceneURL")
+	defer span.End()
 	// Detect and preserve trans/gay prefix
 	urlPrefix := "https://www.sexlikereal.com/"
 	if strings.Contains(u, ".com/trans/") {
@@ -65,6 +70,8 @@ func normalizeSLRSceneURL(ctx context.Context, u string) string {
 // SLR API scene data, for import as scene cuepoints. Returns "" when the
 // scene has no usable timestamps.
 func extractSLRTimestamps(ctx context.Context, sceneData gjson.Result, sceneID string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.extractSLRTimestamps")
+	defer span.End()
 	timeStamps := sceneData.Get("timestamps")
 	if !timeStamps.Exists() {
 		// Legacy API uses "timeStamps" (camelCase) instead of "timestamps"
@@ -111,6 +118,8 @@ func extractSLRTimestamps(ctx context.Context, sceneData gjson.Result, sceneID s
 }
 
 func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.SexLikeReal")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 
@@ -739,6 +748,8 @@ func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 }
 
 func appendFilenames(ctx context.Context, sc *models.ScrapedScene, siteID string, filenameRegEx *regexp.Regexp, videotype string, FB360 string, AlphA string, JsonMetadataA string, isTransScene bool, isLegacyAPI bool) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.appendFilenames")
+	defer span.End()
 	// Only shown for logged in users so need to generate them
 	// Format: SLR_siteID_Title_<Resolutions>_SceneID_<LR/TB>_<180/360>.mp4
 

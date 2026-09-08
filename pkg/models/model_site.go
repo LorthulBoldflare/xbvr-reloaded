@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"strings"
@@ -27,6 +28,8 @@ type Site struct {
 }
 
 func (i *Site) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Site.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -48,12 +51,16 @@ func (i *Site) Save(ctx context.Context) error {
 }
 
 func (i *Site) GetIfExist(ctx context.Context, id string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Site.GetIfExist")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.Where(&Site{ID: id}).First(i).Error
 }
 
 func InitSites(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.InitSites")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	scrapers := GetScrapers(ctx)

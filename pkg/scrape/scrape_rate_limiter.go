@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"math/rand"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type ScraperRateLimiter struct {
 }
 
 func ScraperRateLimiterWait(ctx context.Context, rateLimiter string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScraperRateLimiterWait")
+	defer span.End()
 	limiter := GetRateLimiter(ctx, rateLimiter)
 	if limiter == nil {
 		return
@@ -54,6 +57,8 @@ func ScraperRateLimiterWait(ctx context.Context, rateLimiter string) {
 }
 
 func WaitBeforeVisit(ctx context.Context, rateLimiter string, visitFunc func(string) error, pageURL string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.WaitBeforeVisit")
+	defer span.End()
 	ScraperRateLimiterWait(ctx, rateLimiter)
 	err := visitFunc(pageURL)
 	if err != nil {
@@ -66,6 +71,8 @@ func WaitBeforeVisit(ctx context.Context, rateLimiter string, visitFunc func(str
 	}
 }
 func ScraperRateLimiterCheckErrors(ctx context.Context, domain string, err error) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScraperRateLimiterCheckErrors")
+	defer span.End()
 	if err != nil {
 		limiter := GetRateLimiter(ctx, domain)
 		if limiter != nil {
@@ -75,6 +82,8 @@ func ScraperRateLimiterCheckErrors(ctx context.Context, domain string, err error
 }
 
 func LoadScraperRateLimits(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.LoadScraperRateLimits")
+	defer span.End()
 	var mutex sync.Mutex
 	mutex.Lock()
 	defer mutex.Unlock()
@@ -99,6 +108,8 @@ func LoadScraperRateLimits(ctx context.Context) {
 }
 
 func GetRateLimiter(ctx context.Context, id string) *ScraperRateLimiter {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetRateLimiter")
+	defer span.End()
 	for _, limiter := range Limiters {
 		if limiter.id == id {
 			return limiter

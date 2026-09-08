@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ import (
 )
 
 func CzechVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, nwID string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.CzechVR")
+	defer span.End()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 	commonDb, _ := models.GetCommonDB(ctx)
@@ -198,6 +201,8 @@ func CzechVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownSce
 }
 
 func addCZVRScraper(ctx context.Context, id string, name string, nwid string, avatarURL string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.addCZVRScraper")
+	defer span.End()
 	registerScraper(id, name, avatarURL, "czechvrnetwork.com", func(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
 		return CzechVR(ctx, wg, updateSite, knownScenes, out, singleSceneURL, id, name, nwid, singeScrapeAdditionalInfo, limitScraping)
 	})

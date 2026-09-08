@@ -17,6 +17,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/markphelps/optional"
 	"github.com/tidwall/gjson"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
@@ -160,6 +161,8 @@ type DeoScenePassthrough struct {
 }
 
 func isDeoAuthEnabled(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "api.isDeoAuthEnabled")
+	defer span.End()
 	if config.Config.Interfaces.DeoVR.AuthEnabled &&
 		config.Config.Interfaces.DeoVR.Username != "" &&
 		config.Config.Interfaces.DeoVR.Password != "" {
@@ -175,6 +178,8 @@ func isDeoAuthEnabled(ctx context.Context) bool {
 // after a server restart. No-op when player auth is disabled; clients that
 // ignore Set-Cookie are unaffected. Marks the auth log entry accordingly.
 func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, resp *restful.Response) {
+	ctx, span := XBVRTrace.Start(ctx, "api.setPlayerSessionCookie")
+	defer span.End()
 	cookie := config.PlayerSessionCookie(ctx)
 	if cookie == nil {
 		return
@@ -184,9 +189,13 @@ func setPlayerSessionCookie(ctx context.Context, e *authlog.Entry, resp *restful
 }
 
 func getProto(ctx context.Context, req *restful.Request) string {
-	// If XBVR is being run behind a reverse proxy, we will use the industry
-	// standard header X-Forwarded-Proto to set the correct protocol (HTTP or HTTPS)
-	// for the generated links.
+	ctx,
+		// If XBVR is being run behind a reverse proxy, we will use the industry
+		// standard header X-Forwarded-Proto to set the correct protocol (HTTP or HTTPS)
+		// for the generated links.
+		span := XBVRTrace.Start(ctx, "api.getProto")
+	defer span.End()
+
 	proto := req.Request.Header.Get("X-Forwarded-Proto")
 	if proto == "" {
 		proto = "http"
@@ -195,6 +204,8 @@ func getProto(ctx context.Context, req *restful.Request) string {
 }
 
 func setDeoPlayerHost(ctx context.Context, req *restful.Request) {
+	ctx, span := XBVRTrace.Start(ctx, "api.setDeoPlayerHost")
+	defer span.End()
 	deoIP := req.Request.RemoteAddr
 	lastColon := strings.LastIndex(deoIP, ":")
 
@@ -439,6 +450,8 @@ func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response)
 // configured public URL (falling back to the request host). The helper
 // deliberately does not touch session globals.
 func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (interface{}, error) {
+	ctx, span := XBVRTrace.Start(ctx, "api.buildDeoScenePayload")
+	defer span.End()
 	dnt := ""
 	if config.Config.Interfaces.DeoVR.RemoteEnabled || !config.Config.Interfaces.DeoVR.TrackWatchTime {
 		dnt = "?dnt=true"
@@ -767,6 +780,8 @@ func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Respons
 }
 
 func scenesToDeoList(ctx context.Context, req *restful.Request, scenes []models.SceneSummary) []DeoListItem {
+	ctx, span := XBVRTrace.Start(ctx, "api.scenesToDeoList")
+	defer span.End()
 	setDeoPlayerHost(ctx, req)
 
 	list := make([]DeoListItem, 0)
@@ -783,6 +798,8 @@ func scenesToDeoList(ctx context.Context, req *restful.Request, scenes []models.
 }
 
 func filesToDeoList(ctx context.Context, req *restful.Request, files []models.File) []DeoListItem {
+	ctx, span := XBVRTrace.Start(ctx, "api.filesToDeoList")
+	defer span.End()
 	setDeoPlayerHost(ctx, req)
 
 	dnt := ""

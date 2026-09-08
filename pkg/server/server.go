@@ -32,6 +32,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/migrations"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/session"
 	"github.com/xbapps/xbvr/pkg/tasks"
 	"github.com/xbapps/xbvr/ui"
@@ -43,6 +44,8 @@ var (
 )
 
 func authHandle(ctx context.Context, pattern string, authEnabled bool, authSecret auth.SecretProvider, handler http.Handler) {
+	ctx, span := XBVRTrace.Start(ctx, "server.authHandle")
+	defer span.End()
 	if authEnabled {
 		authenticator := auth.NewBasicAuthenticator("default", authSecret)
 		basicWrapped := authenticator.Wrap(func(res http.ResponseWriter, req *auth.AuthenticatedRequest) {
@@ -82,6 +85,8 @@ func authHandle(ctx context.Context, pattern string, authEnabled bool, authSecre
 }
 
 func StartServer(ctx context.Context, version, commit, branch, date string) {
+	ctx, span := XBVRTrace.Start(ctx, "server.StartServer")
+	defer span.End()
 	common.CurrentVersion = version
 
 	config.LoadConfig(ctx)
@@ -381,6 +386,8 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 // then omitted (both block loopback by design), while the cache-header
 // forcing — the part of the transport that is xbvr code — stays in place.
 func newImageProxyBackends(ctx context.Context, cachePath string, skipBlocklist bool) (caching, noCache *imageproxy.Proxy) {
+	ctx, span := XBVRTrace.Start(ctx, "server.newImageProxyBackends")
+	defer span.End()
 	transport := NewForceCacheTransport(skipBlocklist)
 	caching = imageproxy.NewProxy(transport, diskCache(ctx, cachePath))
 	caching.ForceCache = true
@@ -406,10 +413,14 @@ func newImageProxyBackends(ctx context.Context, cachePath string, skipBlocklist 
 // parsing, recording and cache routing, wrapped in the outgoing short
 // client-cache header override.
 func newImageProxyHandler(ctx context.Context, caching, noCache http.Handler) http.Handler {
+	ctx, span := XBVRTrace.Start(ctx, "server.newImageProxyHandler")
+	defer span.End()
 	return ForceShortCacheHandler(ctx, NewImageProxyContextHandler(caching, noCache))
 }
 
 func diskCache(ctx context.Context, path string) *diskcache.Cache {
+	ctx, span := XBVRTrace.Start(ctx, "server.diskCache")
+	defer span.End()
 	d := diskv.New(diskv.Options{
 		BasePath:  path,
 		Transform: func(s string) []string { return []string{s[0:2], s[2:4]} },

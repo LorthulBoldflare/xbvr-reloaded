@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -29,6 +30,8 @@ var UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 var ScraperHTTPClient = &http.Client{Timeout: 60 * time.Second, Transport: common.SSRFSafeTransport{}}
 
 func createCollector(ctx context.Context, domains ...string) *colly.Collector {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.createCollector")
+	defer span.End()
 	c := colly.NewCollector(
 		colly.AllowedDomains(domains...),
 		colly.CacheDir(getScrapeCacheDir(ctx)),
@@ -88,12 +91,16 @@ func createCollector(ctx context.Context, domains ...string) *colly.Collector {
 }
 
 func cloneCollector(ctx context.Context, c *colly.Collector) *colly.Collector {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.cloneCollector")
+	defer span.End()
 	x := c.Clone()
 	x = createCallbacks(ctx, x)
 	return x
 }
 
 func createCallbacks(ctx context.Context, c *colly.Collector) *colly.Collector {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.createCallbacks")
+	defer span.End()
 	const maxRetries = 15
 
 	c.OnRequest(func(r *colly.Request) {
@@ -126,10 +133,14 @@ func createCallbacks(ctx context.Context, c *colly.Collector) *colly.Collector {
 }
 
 func DeleteScrapeCache(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.DeleteScrapeCache")
+	defer span.End()
 	return os.RemoveAll(getScrapeCacheDir(ctx))
 }
 
 func getScrapeCacheDir(ctx context.Context) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getScrapeCacheDir")
+	defer span.End()
 	return common.ScrapeCacheDir
 }
 
@@ -143,14 +154,20 @@ func registerAlternateScraper(id string, name string, avatarURL string, domain s
 }
 
 func logScrapeStart(ctx context.Context, id string, name string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.logScrapeStart")
+	defer span.End()
 	slog.InfoContext(ctx, "Starting "+name+" scraper", "task", "scraperProgress", "scraperID", id, "progress", 0, "started", true, "completed", false)
 }
 
 func logScrapeFinished(ctx context.Context, id string, name string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.logScrapeFinished")
+	defer span.End()
 	slog.InfoContext(ctx, "Finished "+name+" scraper", "task", "scraperProgress", "scraperID", id, "progress", 0, "started", false, "completed", true)
 }
 
 func unCache(ctx context.Context, URL string, cacheDir string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.unCache")
+	defer span.End()
 	sum := sha1.Sum([]byte(URL))
 	hash := hex.EncodeToString(sum[:])
 	dir := path.Join(cacheDir, hash[:2])
@@ -162,6 +179,8 @@ func unCache(ctx context.Context, URL string, cacheDir string) {
 }
 
 func updateSiteLastUpdate(ctx context.Context, id string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.updateSiteLastUpdate")
+	defer span.End()
 	var site models.Site
 	err := site.GetIfExist(ctx, id)
 	if err != nil {
@@ -173,6 +192,8 @@ func updateSiteLastUpdate(ctx context.Context, id string) {
 }
 
 func traverseNodes(ctx context.Context, node *html.Node, fn func(*html.Node)) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.traverseNodes")
+	defer span.End()
 	if node == nil {
 		return
 	}
@@ -185,6 +206,8 @@ func traverseNodes(ctx context.Context, node *html.Node, fn func(*html.Node)) {
 }
 
 func findComments(ctx context.Context, sel *goquery.Selection) []string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.findComments")
+	defer span.End()
 	comments := []string{}
 	for _, node := range sel.Nodes {
 		traverseNodes(ctx, node, func(node *html.Node) {
@@ -197,11 +220,15 @@ func findComments(ctx context.Context, sel *goquery.Selection) []string {
 }
 
 func getFilenameFromURL(ctx context.Context, u string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getFilenameFromURL")
+	defer span.End()
 	p, _ := url.Parse(u)
 	return path.Base(p.Path)
 }
 
 func getTextFromHTMLWithSelector(ctx context.Context, data string, sel string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getTextFromHTMLWithSelector")
+	defer span.End()
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(data))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse HTML document", "error", err)
@@ -210,10 +237,14 @@ func getTextFromHTMLWithSelector(ctx context.Context, data string, sel string) s
 	return strings.TrimSpace(doc.Find(sel).Text())
 }
 func CreateCollector(ctx context.Context, domains ...string) *colly.Collector {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.CreateCollector")
+	defer span.End()
 	return createCollector(ctx, domains...)
 }
 
 func GetCoreDomain(ctx context.Context, domain string) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.GetCoreDomain")
+	defer span.End()
 	if strings.HasPrefix(domain, "http") {
 		if parsedURL, err := url.Parse(domain); err == nil {
 			domain = parsedURL.Hostname()

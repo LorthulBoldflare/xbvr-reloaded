@@ -6,11 +6,14 @@ import (
 	"github.com/gocolly/colly/v2"
 	"github.com/nleeper/goment"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"strconv"
 	"strings"
 )
 
 func ScrapeJavDB(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeJavDB")
+	defer span.End()
 	sceneCollector := createCollector(ctx, "www.javdatabase.com")
 
 	sceneCollector.OnHTML(`html`, func(html *colly.HTMLElement) {

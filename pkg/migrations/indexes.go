@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jinzhu/gorm"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // performanceIndexes lists indexes added by migration 0088. These columns are
@@ -31,6 +32,8 @@ var performanceIndexes = []struct {
 // existing index as missing would fail the migration with a duplicate-name
 // error and (via tlog.Fatalf in Migrate) block startup.
 func indexExists(ctx context.Context, tx *gorm.DB, table, name string) (bool, error) {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.indexExists")
+	defer span.End()
 	if tx.Dialect().GetName() == "mysql" {
 		var cnt int
 		if err := tx.Raw("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?", table, name).Row().Scan(&cnt); err != nil {
@@ -49,6 +52,8 @@ func indexExists(ctx context.Context, tx *gorm.DB, table, name string) (bool, er
 // addIndexIfNotExists creates the index in a dialect-appropriate,
 // idempotent way.
 func addIndexIfNotExists(ctx context.Context, tx *gorm.DB, table, name, column string) error {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.addIndexIfNotExists")
+	defer span.End()
 	exists, err := indexExists(ctx, tx, table, name)
 	if err != nil {
 		return err
@@ -62,6 +67,8 @@ func addIndexIfNotExists(ctx context.Context, tx *gorm.DB, table, name, column s
 // sceneIDIndexCount returns how many indexes on the scenes table have
 // scene_id as their first column.
 func sceneIDIndexCount(ctx context.Context, tx *gorm.DB) int {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.sceneIDIndexCount")
+	defer span.End()
 	if tx.Dialect().GetName() == "mysql" {
 		var cnt int
 		tx.Raw("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'scenes' AND column_name = 'scene_id' AND seq_in_index = 1").Row().Scan(&cnt)
@@ -95,6 +102,8 @@ func sceneIDIndexCount(ctx context.Context, tx *gorm.DB) int {
 // addPerformanceIndexes is migration 0088. It is idempotent: indexes are only
 // created when missing, so the migration body is safe to re-run.
 func addPerformanceIndexes(ctx context.Context, tx *gorm.DB) error {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.addPerformanceIndexes")
+	defer span.End()
 	for _, i := range performanceIndexes {
 		if err := addIndexIfNotExists(ctx, tx, i.table, i.name, i.column); err != nil {
 			return err

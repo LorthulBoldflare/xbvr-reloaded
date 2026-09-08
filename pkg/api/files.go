@@ -17,6 +17,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type RequestMatchFile struct {
@@ -241,9 +242,12 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 // filenames so the file is rediscovered when moved, records a "match" action
 // and updates the scene's availability status.
 func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) error {
-	db, _ := models.GetDB(ctx)
+	ctx, span := XBVRTrace.Start(ctx, "api.MatchFileToScene")
 
 	// Assign Scene to File
+	defer span.End()
+	db, _ := models.GetDB(ctx)
+
 	var scene models.Scene
 	err := scene.GetIfExist(ctx, sceneID)
 	if err != nil {
@@ -349,6 +353,8 @@ func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 func removeFileByFileId(ctx context.Context, fileId uint) models.Scene {
+	ctx, span := XBVRTrace.Start(ctx, "api.removeFileByFileId")
+	defer span.End()
 
 	var scene models.Scene
 	var file models.File

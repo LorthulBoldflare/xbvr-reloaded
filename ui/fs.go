@@ -1,3 +1,5 @@
+//go:build legacy_ui
+
 package ui
 
 import (

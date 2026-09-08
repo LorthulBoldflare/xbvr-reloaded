@@ -16,6 +16,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	. "github.com/xbapps/xbvr/pkg/otel"
 
 	"github.com/xbapps/xbvr/pkg/common"
 )
@@ -36,6 +37,8 @@ type SceneCuepoint struct {
 }
 
 func (o *SceneCuepoint) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.SceneCuepoint.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -149,6 +152,8 @@ type Config struct {
 }
 
 func (i *Scene) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -170,14 +175,20 @@ func (i *Scene) Save(ctx context.Context) error {
 }
 
 func (i *Scene) ToJSON(ctx context.Context) ([]byte, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.ToJSON")
+	defer span.End()
 	return json.Marshal(i)
 }
 
 func (i *Scene) FromJSON(ctx context.Context, data []byte) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.FromJSON")
+	defer span.End()
 	return json.Unmarshal(data, &i)
 }
 
 func (o *Scene) GetIfExist(ctx context.Context, id string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExist")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -193,6 +204,8 @@ func (o *Scene) GetIfExist(ctx context.Context, id string) error {
 // preloads, replacing per-hit GetIfExist calls in search-result loops.
 // Missing IDs are skipped.
 func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetIfExistBySceneIDs")
+	defer span.End()
 	var scenes []Scene
 	if len(ids) == 0 {
 		return scenes, nil
@@ -210,6 +223,8 @@ func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
 }
 
 func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistByPK")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -222,6 +237,8 @@ func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
 }
 
 func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistURL")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -239,6 +256,8 @@ func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
 // are merely a path prefix of a stored scene URL cannot match unrelated
 // scenes.
 func (o *Scene) GetIfExistByURL(ctx context.Context, u string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistByURL")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	trimmed := strings.TrimSuffix(u, "/")
@@ -256,7 +275,11 @@ func (o *Scene) GetIfExistByURL(ctx context.Context, u string) error {
 var validCodecName = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 
 func (o *Scene) GetFunscriptTitle(ctx context.Context) string {
-	// first make the title filename safe
+	ctx,
+		// first make the title filename safe
+		span := XBVRTrace.Start(ctx, "models.Scene.GetFunscriptTitle")
+	defer span.End()
+
 	re := regexp.MustCompile(`[?/\<>|]`)
 
 	title := o.Title
@@ -270,6 +293,8 @@ func (o *Scene) GetFunscriptTitle(ctx context.Context) string {
 }
 
 func (o *Scene) GetFiles(ctx context.Context) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetFiles")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -279,6 +304,8 @@ func (o *Scene) GetFiles(ctx context.Context) ([]File, error) {
 }
 
 func (o *Scene) GetTotalWatchTime(ctx context.Context) int {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetTotalWatchTime")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	totalResult := struct{ Total float64 }{}
@@ -288,13 +315,19 @@ func (o *Scene) GetTotalWatchTime(ctx context.Context) int {
 }
 
 func (o *Scene) GetVideoFiles(ctx context.Context) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetVideoFiles")
+	defer span.End(
+
+	// GetVideoFilesForScenes batch-loads video files (with Volume) for many
+	// scenes at once, replacing per-scene GetVideoFiles calls (N+1).
+	)
 	files, err := o.GetVideoFilesSorted(ctx, "")
 	return files, err
 }
 
-// GetVideoFilesForScenes batch-loads video files (with Volume) for many
-// scenes at once, replacing per-scene GetVideoFiles calls (N+1).
 func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetVideoFilesForScenes")
+	defer span.End()
 	filesByScene := map[uint][]File{}
 	if len(sceneIDs) == 0 {
 		return filesByScene, nil
@@ -310,6 +343,8 @@ func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]Fi
 }
 
 func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetVideoFilesSorted")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -323,11 +358,15 @@ func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, e
 }
 
 func (o *Scene) GetScriptFiles(ctx context.Context) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetScriptFiles")
+	defer span.End()
 	files, err := o.GetScriptFilesSorted(ctx, "is_selected_script DESC, created_time DESC")
 	return files, err
 }
 
 func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetScriptFilesSorted")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -341,6 +380,8 @@ func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, 
 }
 
 func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetHSPFiles")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -350,6 +391,8 @@ func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
 }
 
 func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) ([]File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetSubtitlesFilesSorted")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -363,6 +406,8 @@ func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) ([]Fil
 }
 
 func (o *Scene) PreviewExists(ctx context.Context) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Scene.PreviewExists")
+	defer span.End()
 	if _, err := os.Stat(filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", o.SceneID))); os.IsNotExist(err) {
 		return false
 	}
@@ -370,6 +415,8 @@ func (o *Scene) PreviewExists(ctx context.Context) bool {
 }
 
 func oldestCreationTime(ctx context.Context, files []File) time.Time {
+	ctx, span := XBVRTrace.Start(ctx, "models.oldestCreationTime")
+	defer span.End()
 	var oldestFileDate time.Time
 	for i := range files {
 		if files[i].Type != "video" && files[i].Type != "script" {
@@ -385,7 +432,11 @@ func oldestCreationTime(ctx context.Context, files []File) time.Time {
 }
 
 func (o *Scene) UpdateStatus(ctx context.Context) {
-	// Check if file with scene association exists
+	ctx,
+		// Check if file with scene association exists
+		span := XBVRTrace.Start(ctx, "models.Scene.UpdateStatus")
+	defer span.End()
+
 	files, err := o.GetFiles(ctx)
 	if err != nil {
 		return
@@ -485,6 +536,8 @@ func (o *Scene) UpdateStatus(ctx context.Context) {
 }
 
 func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.SceneCreateUpdateFromExternal")
+	defer span.End()
 	if ext.SceneID == "" {
 		return nil
 	}
@@ -603,9 +656,13 @@ func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext Scraped
 }
 
 func (o *Scene) PopulateSceneFieldsFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) {
-	// this function is shared between scenes and alternate scenes,
-	//	it should only setup values in the scene record from the scraped scene
-	//	it should not update scene data, as that won't apply for alternate scene sources
+	ctx,
+		// this function is shared between scenes and alternate scenes,
+		//	it should only setup values in the scene record from the scraped scene
+		//	it should not update scene data, as that won't apply for alternate scene sources
+		span := XBVRTrace.Start(ctx, "models.Scene.PopulateSceneFieldsFromExternal")
+	defer span.End()
+
 	if ext.SceneID == "" {
 		return
 	}
@@ -702,6 +759,8 @@ func (o *Scene) PopulateSceneFieldsFromExternal(ctx context.Context, db *gorm.DB
 }
 
 func SceneUpdateScriptData(ctx context.Context, db *gorm.DB, ext ScrapedScene) {
+	ctx, span := XBVRTrace.Start(ctx, "models.SceneUpdateScriptData")
+	defer span.End()
 	if ext.MasterSiteId == "" {
 		var o Scene
 		o.GetIfExistByPK(ctx, ext.InternalSceneId)
@@ -765,6 +824,8 @@ type ResponseSceneList struct {
 }
 
 func QueryScenesFull(ctx context.Context, r RequestSceneList) ResponseSceneList {
+	ctx, span := XBVRTrace.Start(ctx, "models.QueryScenesFull")
+	defer span.End()
 	var scenes []Scene
 	r.Limit = optional.NewInt(100)
 	r.Offset = optional.NewInt(0)
@@ -787,6 +848,8 @@ func QueryScenesFull(ctx context.Context, r RequestSceneList) ResponseSceneList 
 }
 
 func QueryScenes(ctx context.Context, r RequestSceneList, enablePreload bool) ResponseSceneList {
+	ctx, span := XBVRTrace.Start(ctx, "models.QueryScenes")
+	defer span.End()
 	r.Limit = optional.NewInt(r.Limit.OrElse(100))
 
 	db, _ := GetDB(ctx)
@@ -819,6 +882,8 @@ func QueryScenes(ctx context.Context, r RequestSceneList, enablePreload bool) Re
 }
 
 func QuerySceneIDs(ctx context.Context, r RequestSceneList) []string {
+	ctx, span := XBVRTrace.Start(ctx, "models.QuerySceneIDs")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	_, finalTx := queryScenes(ctx, db, r)
@@ -838,6 +903,8 @@ type SceneSummary struct {
 }
 
 func QuerySceneSummaries(ctx context.Context, r RequestSceneList) []SceneSummary {
+	ctx, span := XBVRTrace.Start(ctx, "models.QuerySceneSummaries")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	_, finalTx := queryScenes(ctx, db, r)
@@ -849,7 +916,11 @@ func QuerySceneSummaries(ctx context.Context, r RequestSceneList) []SceneSummary
 }
 
 func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
-	// get config, can't reference config directly due to circular package references
+	ctx,
+		// get config, can't reference config directly due to circular package references
+		span := XBVRTrace.Start(ctx, "models.queryScenes")
+	defer span.End()
+
 	config := getConfig(ctx, db)
 
 	tx := db.Model(&Scene{})
@@ -1372,7 +1443,11 @@ func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB
 }
 
 func setCuepointString(ctx context.Context, cuepoint string) string {
-	// swap * wildcard to sql wildcard %
+	ctx,
+		// swap * wildcard to sql wildcard %
+		span := XBVRTrace.Start(ctx, "models.setCuepointString")
+	defer span.End()
+
 	cuepoint = strings.Replace(cuepoint, "*", "%", -1)
 
 	// if wrapped in quotes don't use wildcards
@@ -1384,6 +1459,8 @@ func setCuepointString(ctx context.Context, cuepoint string) string {
 }
 
 func getConfig(ctx context.Context, db *gorm.DB) Config {
+	ctx, span := XBVRTrace.Start(ctx, "models.getConfig")
+	defer span.End()
 	var config Config
 
 	var kv KV

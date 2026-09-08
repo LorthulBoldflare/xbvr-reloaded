@@ -4,6 +4,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"net/http"
 	"sort"
 )
@@ -38,6 +39,8 @@ type countryJson struct {
 }
 
 func GetCountryList(ctx context.Context) []CountryDetails {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetCountryList")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	out := []CountryDetails{}

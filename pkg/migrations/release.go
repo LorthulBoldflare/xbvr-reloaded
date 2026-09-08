@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"embed"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"path"
 )
 
@@ -17,5 +18,7 @@ var releaseMigrations embed.FS
 // readReleaseMigrationFile returns the contents of a bundled release
 // migration data file.
 func readReleaseMigrationFile(ctx context.Context, filename string) ([]byte, error) {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.readReleaseMigrationFile")
+	defer span.End()
 	return releaseMigrations.ReadFile(path.Join("release", filename))
 }

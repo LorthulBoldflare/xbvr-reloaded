@@ -14,6 +14,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/api"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
 
@@ -24,6 +25,8 @@ import (
 // when UI auth is enabled (see server.go), so this check is unconditional;
 // unlike apiAuthFilter it is also not exempted by XBVR_NO_API_AUTH.
 func mcpAuthMiddleware(ctx context.Context, next http.Handler) http.Handler {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpAuthMiddleware")
+	defer span.End()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		expected := common.MCPToken(ctx)
@@ -49,6 +52,8 @@ type mcpMatchFileArgs struct {
 }
 
 func mcpTextResult(ctx context.Context, text string) *mcp.CallToolResult {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpTextResult")
+	defer span.End()
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
 	}
@@ -56,6 +61,8 @@ func mcpTextResult(ctx context.Context, text string) *mcp.CallToolResult {
 
 // newMCPServer builds the MCP server exposing xbvr maintenance tools.
 func newMCPServer(ctx context.Context, version string) *mcp.Server {
+	ctx, span := XBVRTrace.Start(ctx, "server.newMCPServer")
+	defer span.End()
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "xbvr",
 		Version: version,
@@ -95,6 +102,8 @@ func newMCPServer(ctx context.Context, version string) *mcp.Server {
 }
 
 func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpRescanStorage")
+	defer span.End()
 	if models.CheckLock(ctx, "rescan") {
 		return mcpTextResult(ctx, "A storage rescan is already running"), nil, nil
 	}
@@ -104,6 +113,8 @@ func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoA
 }
 
 func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpGeneratePreviews")
+	defer span.End()
 	if models.CheckLock(ctx, "previews") {
 		status, _ := json.Marshal(tasks.GetPreviewQueueStatus(ctx))
 		return mcpTextResult(ctx, "Preview generation is already running: "+string(status)), nil, nil
@@ -117,6 +128,8 @@ func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcp
 // OptionsSceneCreate.vue: match the URL against registered scraper domains,
 // then apply the single-scene overrides for the vendor aggregators.
 func mcpSiteForURL(ctx context.Context, url string) string {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpSiteForURL")
+	defer span.End()
 	lowerURL := strings.ToLower(url)
 
 	site := ""
@@ -152,6 +165,8 @@ func mcpSiteForURL(ctx context.Context, url string) string {
 // gallery image as cover, normalize the gallery (cover first, deduped), and
 // rebuild the images metadata preserving existing type/orientation.
 func mcpBuildEditRequest(ctx context.Context, scene models.Scene) api.RequestEditSceneDetails {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpBuildEditRequest")
+	defer span.End()
 	type imageMeta struct {
 		URL         string `json:"url"`
 		Type        string `json:"type"`
@@ -241,6 +256,8 @@ func mcpBuildEditRequest(ctx context.Context, scene models.Scene) api.RequestEdi
 }
 
 func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrapeSceneArgs) (*mcp.CallToolResult, any, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpScrapeScene")
+	defer span.End()
 	if args.URL == "" {
 		return nil, nil, fmt.Errorf("url is required")
 	}
@@ -296,6 +313,8 @@ func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrap
 }
 
 func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFileArgs) (*mcp.CallToolResult, any, error) {
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpMatchFile")
+	defer span.End()
 	if args.Filename == "" {
 		return nil, nil, fmt.Errorf("filename is required")
 	}

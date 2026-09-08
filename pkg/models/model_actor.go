@@ -12,6 +12,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type Actor struct {
@@ -102,6 +103,8 @@ type ActorLink struct {
 }
 
 func (i *Actor) Save(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.Save")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -123,11 +126,15 @@ func (i *Actor) Save(ctx context.Context) error {
 }
 
 func (i *Actor) CountActorTags(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.CountActorTags")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 	countActorTags(ctx, commonDb)
 }
 
 func countActorTags(ctx context.Context, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "models.countActorTags")
+	defer span.End()
 	type CountResults struct {
 		ID            int
 		Cnt           int
@@ -156,6 +163,8 @@ func countActorTags(ctx context.Context, db *gorm.DB) {
 	}
 }
 func QueryActorFull(ctx context.Context, r RequestActorList) ResponseActorList {
+	ctx, span := XBVRTrace.Start(ctx, "models.QueryActorFull")
+	defer span.End()
 	var actors []Actor
 	r.Limit = optional.NewInt(100)
 	r.Offset = optional.NewInt(0)
@@ -192,6 +201,8 @@ func QueryActorFull(ctx context.Context, r RequestActorList) ResponseActorList {
 const actorAccessibleSceneExists = "actors.id in (select sc.actor_id from scene_cast sc join scenes s on s.id=sc.scene_id and s.deleted_at is null and s.is_hidden = 0 and s.is_available = 1 and s.is_accessible = 1)"
 
 func QueryActors(ctx context.Context, r RequestActorList, enablePreload bool) ResponseActorList {
+	ctx, span := XBVRTrace.Start(ctx, "models.QueryActors")
+	defer span.End()
 	limit := r.Limit.OrElse(100)
 	offset := r.Offset.OrElse(0)
 
@@ -244,6 +255,8 @@ func QueryActors(ctx context.Context, r RequestActorList, enablePreload bool) Re
 // orderActorsByIDs restores the phase-1 page order — the IN(...) fetch in
 // phase 2 does not preserve it.
 func orderActorsByIDs(ctx context.Context, actors []Actor, ids []uint) []Actor {
+	ctx, span := XBVRTrace.Start(ctx, "models.orderActorsByIDs")
+	defer span.End()
 	byID := make(map[uint]Actor, len(actors))
 	for _, a := range actors {
 		byID[a.ID] = a
@@ -262,6 +275,8 @@ func orderActorsByIDs(ctx context.Context, actors []Actor, ids []uint) []Actor {
 // actors have no hidden flag. Each count applies its preset's clause, see
 // queryActors.
 func countActorAvailability(ctx context.Context, preCountTx *gorm.DB, out *ResponseActorList) {
+	ctx, span := XBVRTrace.Start(ctx, "models.countActorAvailability")
+	defer span.End()
 	preCountTx.Count(&out.CountAny)
 	preCountTx.Where(actorAccessibleSceneExists).Count(&out.CountAvailable)
 	preCountTx.Where("actors.avail_count > 0").Count(&out.CountDownloaded)
@@ -277,6 +292,8 @@ func countActorAvailability(ctx context.Context, preCountTx *gorm.DB, out *Respo
 // r.DlState is deliberately ignored for actors (the old UI always sends
 // dlState:"available" but has no control for it).
 func queryActors(ctx context.Context, db *gorm.DB, r RequestActorList) (*gorm.DB, *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "models.queryActors")
+	defer span.End()
 	tx := db.Model(&Actor{})
 
 	for _, i := range r.Lists {
@@ -600,6 +617,8 @@ func queryActors(ctx context.Context, db *gorm.DB, r RequestActorList) (*gorm.DB
 }
 
 func (o *Actor) GetIfExist(ctx context.Context, id string) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExist")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -610,6 +629,8 @@ func (o *Actor) GetIfExist(ctx context.Context, id string) error {
 }
 
 func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExistByPK")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	return commonDb.
@@ -620,6 +641,8 @@ func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
 }
 
 func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExistByPKWithSceneAvg")
+	defer span.End()
 	commonDb, _ := GetCommonDB(ctx)
 
 	tx := commonDb.Model(&Actor{})
@@ -637,6 +660,8 @@ func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
 // average and visible scenes, replacing per-actor GetIfExistByPKWithSceneAvg
 // calls in loops (N+1 with full scene preloads per actor).
 func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) ([]Actor, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetActorsWithSceneAvgByPKs")
+	defer span.End()
 	var actors []Actor
 	if len(ids) == 0 {
 		return actors, nil
@@ -654,6 +679,8 @@ func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) ([]Actor, error
 }
 
 func (i *Actor) AddToImageArray(ctx context.Context, newValue string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.AddToImageArray")
+	defer span.End()
 	var array []string
 	if newValue == "" {
 		return false
@@ -686,6 +713,8 @@ func (i *Actor) AddToImageArray(ctx context.Context, newValue string) bool {
 	return true
 }
 func (i *Actor) AddToActorUrlArray(ctx context.Context, newValue ActorLink) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.AddToActorUrlArray")
+	defer span.End()
 	if newValue.Url == "" {
 		return false
 	}
@@ -706,6 +735,8 @@ func (i *Actor) AddToActorUrlArray(ctx context.Context, newValue ActorLink) bool
 	return true
 }
 func (i *Actor) AddToTattoos(ctx context.Context, newValue string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.AddToTattoos")
+	defer span.End()
 	updated := false
 	if newValue != "" {
 		i.Tattoos, updated = addToStringArray(ctx, i.Tattoos, newValue)
@@ -713,6 +744,8 @@ func (i *Actor) AddToTattoos(ctx context.Context, newValue string) bool {
 	return updated
 }
 func (i *Actor) AddToPiercings(ctx context.Context, newValue string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.AddToPiercings")
+	defer span.End()
 	updated := false
 	if newValue != "" {
 		i.Piercings, updated = addToStringArray(ctx, i.Piercings, newValue)
@@ -720,6 +753,8 @@ func (i *Actor) AddToPiercings(ctx context.Context, newValue string) bool {
 	return updated
 }
 func (i *Actor) AddToAliases(ctx context.Context, newValue string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.Actor.AddToAliases")
+	defer span.End()
 	updated := false
 	if newValue != "" {
 		i.Aliases, updated = addToStringArray(ctx, i.Aliases, newValue)
@@ -727,6 +762,8 @@ func (i *Actor) AddToAliases(ctx context.Context, newValue string) bool {
 	return updated
 }
 func addToStringArray(ctx context.Context, inputArray string, newValue string) (string, bool) {
+	ctx, span := XBVRTrace.Start(ctx, "models.addToStringArray")
+	defer span.End()
 	var array []string
 	if inputArray == "" {
 		inputArray = "[]"
@@ -743,7 +780,11 @@ func addToStringArray(ctx context.Context, inputArray string, newValue string) (
 }
 
 func (a *Actor) CheckForSetImage(ctx context.Context) bool {
-	// check if the field was deleted by the user,
+	ctx,
+		// check if the field was deleted by the user,
+		span := XBVRTrace.Start(ctx, "models.Actor.CheckForSetImage")
+	defer span.End()
+
 	commonDb, _ := GetCommonDB(ctx)
 	var action ActionActor
 	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = 'image_url' and action_type = 'setimage'", a.ID).Order("ID desc").First(&action)
@@ -751,7 +792,11 @@ func (a *Actor) CheckForSetImage(ctx context.Context) bool {
 }
 
 func (a *Actor) CheckForUserDeletes(ctx context.Context, fieldName string, newValue string) bool {
-	// check if the field was deleted by the user,
+	ctx,
+		// check if the field was deleted by the user,
+		span := XBVRTrace.Start(ctx, "models.Actor.CheckForUserDeletes")
+	defer span.End()
+
 	commonDb, _ := GetCommonDB(ctx)
 	var action ActionActor
 	commonDb.Where("source = 'edit_actor' and actor_id = ? and changed_column = ? and new_value = ?", a.ID, fieldName, newValue).Order("ID desc").First(&action)

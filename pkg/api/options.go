@@ -22,6 +22,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/putdotio/go-putio"
 	"github.com/tidwall/gjson"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 
@@ -94,6 +95,8 @@ type RequestSaveOptionsAdvanced struct {
 // "2006-01-02" (web UI); empty or unparseable values mean "cleared" and
 // return the zero time.
 func parseIgnoreReleasedBefore(ctx context.Context, s string) time.Time {
+	ctx, span := XBVRTrace.Start(ctx, "api.parseIgnoreReleasedBefore")
+	defer span.End()
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}
@@ -476,6 +479,8 @@ func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.
 }
 
 func (i ConfigResource) toggleSiteField(ctx context.Context, req *restful.Request, resp *restful.Response, field string) {
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSiteField")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	id := req.PathParameter("site")
@@ -509,6 +514,8 @@ func (i ConfigResource) toggleSiteField(ctx context.Context, req *restful.Reques
 }
 
 func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Request, resp *restful.Response, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listSitesWithDB")
+	defer span.End()
 	var sites []models.Site
 	switch db.Dialect().GetName() {
 	case "mysql":
@@ -1329,6 +1336,8 @@ func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.R
 // normalizeWebhook trims the URL and restricts the method to GET/POST/PUT,
 // falling back to GET for anything else.
 func normalizeWebhook(ctx context.Context, w config.WebhookConfig) config.WebhookConfig {
+	ctx, span := XBVRTrace.Start(ctx, "api.normalizeWebhook")
+	defer span.End()
 	w.URL = strings.TrimSpace(w.URL)
 	switch strings.ToUpper(strings.TrimSpace(w.Method)) {
 	case "GET", "POST", "PUT":

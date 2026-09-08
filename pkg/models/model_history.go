@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"time"
@@ -21,12 +22,16 @@ type History struct {
 }
 
 func (o *History) GetIfExist(ctx context.Context, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.History.GetIfExist")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	return db.Where(&History{ID: id}).First(o).Error
 }
 
 func (o *History) Save(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.History.Save")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -46,6 +51,8 @@ func (o *History) Save(ctx context.Context) {
 }
 
 func (o *History) Delete(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.History.Delete")
+	defer span.End()
 	db, _ := GetDB(ctx)
 	db.Delete(&o)
 }

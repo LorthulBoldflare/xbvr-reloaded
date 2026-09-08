@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"log/slog"
 	"net"
@@ -35,6 +36,8 @@ var DeoPlayerHost = ""
 var DeoRequestHost = ""
 
 func DeoRemote(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "session.DeoRemote")
+	defer span.End()
 	for {
 		go common.PublishWS(ctx, "remote.state", map[string]interface{}{
 			"connected": false,
@@ -47,6 +50,8 @@ func DeoRemote(ctx context.Context) {
 }
 
 func deoLoop(ctx context.Context) error {
+	ctx, span := XBVRTrace.Start(ctx, "session.deoLoop")
+	defer span.End()
 	if DeoPlayerHost == "" || !config.Config.Interfaces.DeoVR.RemoteEnabled {
 		return nil
 	}
@@ -114,6 +119,8 @@ func deoLoop(ctx context.Context) error {
 }
 
 func encodePacket(ctx context.Context, packet DeoPacket) []byte {
+	ctx, span := XBVRTrace.Start(ctx, "session.encodePacket")
+	defer span.End()
 	data, _ := json.Marshal(packet)
 	header := make([]byte, 4)
 	binary.LittleEndian.PutUint32(header, uint32(len(data)))
@@ -122,6 +129,8 @@ func encodePacket(ctx context.Context, packet DeoPacket) []byte {
 }
 
 func decodePacket(ctx context.Context, data []byte) DeoPacket {
+	ctx, span := XBVRTrace.Start(ctx, "session.decodePacket")
+	defer span.End()
 	var packet DeoPacket
 	json.Unmarshal(data, &packet)
 	return packet

@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"html"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 )
 
 func ScrapeR18D(ctx context.Context, out *[]models.ScrapedScene, queryString string) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeR18D")
+	defer span.End()
 	scenes := strings.Split(queryString, ",")
 
 	for _, v := range scenes {
@@ -142,12 +145,16 @@ func ScrapeR18D(ctx context.Context, out *[]models.ScrapedScene, queryString str
 }
 
 func getByContentId(ctx context.Context, req *resty.Request, content_id string) *resty.Response {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getByContentId")
+	defer span.End()
 	res, _ := req.Get("https://r18.dev/videos/vod/movies/detail/-/combined=" + content_id + "/json")
 
 	return res
 }
 
 func getByDVDId(ctx context.Context, req *resty.Request, dvd_id string) *resty.Response {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.getByDVDId")
+	defer span.End()
 	res, _ := req.Get("https://r18.dev/videos/vod/movies/detail/-/dvd_id=" + dvd_id + "/json")
 
 	return res

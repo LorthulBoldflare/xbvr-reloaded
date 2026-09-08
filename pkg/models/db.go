@@ -15,6 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/common"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xo/dburl"
 )
 
@@ -27,6 +28,8 @@ var (
 )
 
 func parseDBConnString(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.parseDBConnString")
+	defer span.End()
 	var err error
 	dbConn, err = dburl.Parse(common.DATABASE_URL)
 	if err != nil {
@@ -41,10 +44,14 @@ func parseDBConnString(ctx context.Context) {
 }
 
 func GetDBConn(ctx context.Context) *dburl.URL {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetDBConn")
+	defer span.End()
 	return dbConn
 }
 
 func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.SaveWithRetry")
+	defer span.End()
 	var err error
 	err = retry.Do(
 		func() error {
@@ -70,10 +77,14 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 // handlers closed it per request, which serialised player-polling workloads
 // on connection setup.)
 func GetDB(ctx context.Context) (*gorm.DB, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetDB")
+	defer span.End()
 	return GetCommonDB(ctx)
 }
 
 func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
+	ctx, span := XBVRTrace.Start(ctx, "models.GetCommonDB")
+	defer span.End()
 	if common.EnvConfig.DebugSQL {
 		slog.DebugContext(ctx, "Getting Common DB handle", "caller", common.GetCallerFunctionName(ctx))
 	}
@@ -113,6 +124,8 @@ func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
 // that restores the previous one. Test-only seam so handler tests can run
 // against a seeded in-memory database instead of the real application DB.
 func SetCommonDBForTests(ctx context.Context, db *gorm.DB) func() {
+	ctx, span := XBVRTrace.Start(ctx, "models.SetCommonDBForTests")
+	defer span.End()
 	commonConnMu.Lock()
 	prev := commonConnection
 	commonConnection = db
@@ -127,6 +140,8 @@ func SetCommonDBForTests(ctx context.Context, db *gorm.DB) func() {
 // Lock functions
 
 func CreateLock(ctx context.Context, lock string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.CreateLock")
+	defer span.End()
 	obj := KV{Key: "lock-" + lock, Value: "1"}
 	obj.Save(ctx)
 
@@ -134,6 +149,8 @@ func CreateLock(ctx context.Context, lock string) {
 }
 
 func CheckLock(ctx context.Context, lock string) bool {
+	ctx, span := XBVRTrace.Start(ctx, "models.CheckLock")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var obj KV
@@ -143,6 +160,8 @@ func CheckLock(ctx context.Context, lock string) bool {
 }
 
 func RemoveLock(ctx context.Context, lock string) {
+	ctx, span := XBVRTrace.Start(ctx, "models.RemoveLock")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var obj KV
@@ -152,6 +171,8 @@ func RemoveLock(ctx context.Context, lock string) {
 }
 
 func RemoveAllLocks(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "models.RemoveAllLocks")
+	defer span.End()
 	db, _ := GetDB(ctx)
 
 	var locks []KV

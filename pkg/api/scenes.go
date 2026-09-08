@@ -20,6 +20,7 @@ import (
 	"github.com/go-test/deep"
 	"github.com/jinzhu/gorm"
 	"github.com/mozillazg/go-slugify"
+	. "github.com/xbapps/xbvr/pkg/otel"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -260,10 +261,15 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 // It uses DISTINCT/aggregate queries instead of preloading full scene rows
 // with all associations.
 func queryFilters(ctx context.Context, db *gorm.DB, isAvailable, isAccessible *bool) (outSites, outTags, outCast, outRelease []string) {
-	availabilityFilter := func(q *gorm.DB) *gorm.DB {
+	ctx, span := XBVRTrace.Start(ctx, "api.queryFilters")
+	defer span.
+
 		// Table("scenes") bypasses gorm's soft-delete scope, so exclude
 		// deleted scenes explicitly — otherwise filter lists include
 		// sites/tags/cast that only exist on soft-deleted scenes
+		End()
+	availabilityFilter := func(q *gorm.DB) *gorm.DB {
+
 		q = q.Where("scenes.deleted_at IS NULL")
 		if isAvailable != nil {
 			q = q.Where("scenes.is_available = ?", *isAvailable)
@@ -919,6 +925,8 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 // to an existing scene, records edit actions for changed fields, saves and
 // re-indexes the scene. Returns the updated scene.
 func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails) (models.Scene, error) {
+	ctx, span := XBVRTrace.Start(ctx, "api.ApplySceneEdit")
+	defer span.End()
 	var scene models.Scene
 	db, _ := models.GetDB(ctx)
 	err := scene.GetIfExistByPK(ctx, sceneID)
@@ -1005,6 +1013,8 @@ func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails
 }
 
 func getTagDifferences(ctx context.Context, arr1, arr2 []models.Tag) []string {
+	ctx, span := XBVRTrace.Start(ctx, "api.getTagDifferences")
+	defer span.End()
 	output := make([]string, 0)
 	for _, v := range arr1 {
 		if !tagsContains(ctx, arr2, v) {
@@ -1020,6 +1030,8 @@ func getTagDifferences(ctx context.Context, arr1, arr2 []models.Tag) []string {
 }
 
 func getCastDifferences(ctx context.Context, arr1, arr2 []models.Actor) []string {
+	ctx, span := XBVRTrace.Start(ctx, "api.getCastDifferences")
+	defer span.End()
 	output := make([]string, 0)
 	for _, v := range arr1 {
 		if !castContains(ctx, arr2, v) {
@@ -1035,6 +1047,8 @@ func getCastDifferences(ctx context.Context, arr1, arr2 []models.Actor) []string
 }
 
 func tagsContains(ctx context.Context, arr []models.Tag, val interface{}) bool {
+	ctx, span := XBVRTrace.Start(ctx, "api.tagsContains")
+	defer span.End()
 	for _, v := range arr {
 		diffs := deep.Equal(v, val)
 		if len(diffs) == 0 {
@@ -1045,6 +1059,8 @@ func tagsContains(ctx context.Context, arr []models.Tag, val interface{}) bool {
 }
 
 func castContains(ctx context.Context, arr []models.Actor, val interface{}) bool {
+	ctx, span := XBVRTrace.Start(ctx, "api.castContains")
+	defer span.End()
 	for _, v := range arr {
 		diffs := deep.Equal(v, val)
 		if len(diffs) == 0 {
@@ -1055,6 +1071,8 @@ func castContains(ctx context.Context, arr []models.Actor, val interface{}) bool
 }
 
 func ProcessTagChanges(ctx context.Context, scene *models.Scene, tags *[]string, db *gorm.DB) {
+	ctx, span := XBVRTrace.Start(ctx, "api.ProcessTagChanges")
+	defer span.End()
 	var diffs []string
 
 	newTags := make([]models.Tag, 0)

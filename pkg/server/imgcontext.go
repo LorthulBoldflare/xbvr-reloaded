@@ -11,6 +11,7 @@ import (
 	"github.com/jinzhu/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // ImageProxyContextHandler wraps the image proxy with a leading "context"
@@ -80,6 +81,8 @@ var (
 // parseImageContext validates and splits the context segment; ok=false means
 // the segment does not match the established grammar.
 func parseImageContext(ctx context.Context, seg string) (kind, id string, ok bool) {
+	ctx, span := XBVRTrace.Start(ctx, "server.parseImageContext")
+	defer span.End()
 	if m := sceneContextRe.FindStringSubmatch(seg); m != nil {
 		return "scene", m[1], true
 	}
@@ -120,7 +123,11 @@ func (h *ImageProxyContextHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 // recordAssociation best-effort records the image<->entity association for
 // this request. It must never affect serving the image.
 func (h *ImageProxyContextHandler) recordAssociation(ctx context.Context, seg, kind, id, options, urlPart, rawQuery string) {
-	// literal 0 id = unattributed: pass-through, no recording
+	ctx,
+		// literal 0 id = unattributed: pass-through, no recording
+		span := XBVRTrace.Start(ctx, "server.ImageProxyContextHandler.recordAssociation")
+	defer span.End()
+
 	if id == "0" {
 		return
 	}
@@ -165,6 +172,8 @@ func (h *ImageProxyContextHandler) recordAssociation(ctx context.Context, seg, k
 }
 
 func rowExists(ctx context.Context, q *gorm.DB) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.rowExists")
+	defer span.End()
 	var count int
 	if err := q.Count(&count).Error; err != nil {
 		slog.DebugContext(ctx, "imageproxy: existence check failed", "error", err)

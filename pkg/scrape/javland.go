@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"strings"
 
 	"github.com/gocolly/colly/v2"
@@ -10,6 +11,8 @@ import (
 )
 
 func ScrapeJavLand(ctx context.Context, out *[]models.ScrapedScene, queryString string) {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeJavLand")
+	defer span.End()
 	sceneCollector := createCollector(ctx, "jav.land")
 
 	sceneCollector.OnHTML(`html`, func(html *colly.HTMLElement) {

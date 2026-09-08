@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build the xbvr binary (embeds both UIs)"
-#MISE depends=["ui", "web"]
+#MISE depends=["web"]
 set -e
 cd "${MISE_ORIGINAL_CWD:-$PWD}"
 mkdir -p bin

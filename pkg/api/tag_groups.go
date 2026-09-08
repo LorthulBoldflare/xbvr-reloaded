@@ -9,6 +9,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type RequestDeleteTagGroup struct {
@@ -419,6 +420,8 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 }
 
 func RefreshTagGroup(ctx context.Context, tagGroup *models.TagGroup) {
+	ctx, span := XBVRTrace.Start(ctx, "api.RefreshTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	tagGroup.UpdateSceneTagRecords(ctx)

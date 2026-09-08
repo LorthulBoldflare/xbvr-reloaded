@@ -32,6 +32,8 @@ var playerRequestedWith = []string{
 // isPlayerClient reports whether the request looks like it comes from a
 // known VR player, by User-Agent regex or X-Requested-With match.
 func isPlayerClient(ctx context.Context, r *http.Request) bool {
+	ctx, span := XBVRTrace.Start(ctx, "server.isPlayerClient")
+	defer span.End()
 	ua := r.UserAgent()
 	for _, p := range playerUAPatterns {
 		if p.MatchString(ua) {
