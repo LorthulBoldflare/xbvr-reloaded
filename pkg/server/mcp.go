@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/olgasafonova/mcp-otel-go/mcpotel"
 
 	"github.com/xbapps/xbvr/pkg/api"
 	"github.com/xbapps/xbvr/pkg/common"
@@ -67,6 +68,18 @@ func newMCPServer(ctx context.Context, version string) *mcp.Server {
 		Name:    "xbvr",
 		Version: version,
 	}, nil)
+
+	// Instrument every incoming MCP method with OpenTelemetry spans and a
+	// mcp.server.operation.duration histogram (mcp-otel-go, following the OTel
+	// MCP semantic conventions). The default protocol filter drops housekeeping
+	// methods (ping, tools/list, notifications); XBVR's own per-tool XBVRTrace
+	// spans remain and nest under these method spans. Spans join the caller's
+	// trace when the request carries W3C trace context in _meta.
+	server.AddReceivingMiddleware(mcpotel.Middleware(mcpotel.Config{
+		ServiceName:    "xbvr",
+		ServiceVersion: version,
+		Filter:         mcpotel.DefaultProtocolFilter,
+	}))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "rescan_storage",
