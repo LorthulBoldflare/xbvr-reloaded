@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+
 	"github.com/xbapps/xbvr/pkg/models"
 	"gorm.io/gorm"
 )
@@ -62,7 +64,7 @@ func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Resp
 	}
 
 	var playlists []models.Playlist
-	db.Where("playlist_type = ?", playlistType).Order("ordering asc").Find(&playlists)
+	playlists, _ = gorm.G[models.Playlist](db).Where("playlist_type = ?", playlistType).Order("ordering asc").Find(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, playlists)
 }
@@ -103,9 +105,9 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	db, _ := models.GetDB(ctx)
 
 	playlist := models.Playlist{}
-	err = db.First(&playlist, id).Error
+	playlist, err = gorm.G[models.Playlist](db).Where("id = ?", id).First(ctx)
 
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		resp.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -129,9 +131,9 @@ func (i PlaylistResource) removePlaylist(req *restful.Request, resp *restful.Res
 	db, _ := models.GetDB(ctx)
 
 	playlist := models.Playlist{}
-	err = db.First(&playlist, id).Error
+	playlist, err = gorm.G[models.Playlist](db).Where("id = ?", id).First(ctx)
 
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		resp.WriteHeader(http.StatusNotFound)
 		return
 	}

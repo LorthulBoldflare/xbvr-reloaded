@@ -17,6 +17,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
@@ -255,7 +256,7 @@ func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) error {
 	}
 
 	var f models.File
-	err = db.Preload("Volume").Where(&models.File{ID: fileID}).First(&f).Error
+	f, err = gorm.G[models.File](db).Preload("Volume", nil).Where("id = ?", fileID).First(ctx)
 	if err == nil {
 		f.SceneID = scene.ID
 		f.Save(ctx)
@@ -360,7 +361,7 @@ func removeFileByFileId(ctx context.Context, fileId uint) models.Scene {
 	var file models.File
 	db, _ := models.GetDB(ctx)
 
-	err := db.Preload("Volume").Where(&models.File{ID: fileId}).First(&file).Error
+	file, err := gorm.G[models.File](db).Preload("Volume", nil).Where("id = ?", fileId).First(ctx)
 	if err == nil {
 
 		slog.InfoContext(ctx, "Deleting file", "path", filepath.Join(file.Path, file.Filename))
@@ -388,7 +389,7 @@ func removeFileByFileId(ctx context.Context, fileId uint) models.Scene {
 		}
 
 		if deleted {
-			db.Delete(&file)
+			_, _ = gorm.G[models.File](db).Where("id = ?", file.ID).Delete(ctx)
 			if file.SceneID != 0 {
 				scene.GetIfExistByPK(ctx, file.SceneID)
 				scene.UpdateStatus(ctx)
