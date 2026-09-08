@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/sqlite"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -14,13 +14,14 @@ import (
 // pending updates, so runScrapers can bypass limit scraping for that site and
 // the scenes actually get re-scraped.
 func TestSitesWithPendingUpdates(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
 
-	if err := db.AutoMigrate(&models.Scene{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.Scene{}); err != nil {
 		t.Fatal(err)
 	}
 

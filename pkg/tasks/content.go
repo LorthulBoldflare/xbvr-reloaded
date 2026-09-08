@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/go-test/deep"
-	"github.com/jinzhu/gorm"
 	jsoniter "github.com/json-iterator/go"
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/common"
@@ -28,6 +27,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"go.opentelemetry.io/otel/metric"
+	"gorm.io/gorm"
 )
 
 var (
@@ -1515,7 +1515,7 @@ func RenameTags(ctx context.Context) {
 
 	for i := range scenes {
 		currentTags := make([]models.Tag, 0)
-		db.Model(&scenes[i]).Related(&currentTags, "Tags")
+		db.Model(&scenes[i]).Association("Tags").Find(&currentTags)
 
 		newTags := make([]models.Tag, 0)
 		for j := range currentTags {

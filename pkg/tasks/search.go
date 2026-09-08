@@ -176,7 +176,9 @@ func SearchIndex(ctx context.Context) {
 		current := 0
 		var scenes []models.Scene
 		tx := db.Model(models.Scene{}).Preload("Cast").Preload("Tags")
-		tx.Count(&total)
+		var totalCount int64
+		tx.Count(&totalCount)
+		total = int(totalCount)
 
 		tlog.InfoContext(ctx, "Building search index...")
 

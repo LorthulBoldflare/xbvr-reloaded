@@ -6,8 +6,8 @@ import (
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
-	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type CreateUpdatePlaylistRequest struct {

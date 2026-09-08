@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jinzhu/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 // ImageProxyEntry records which remote images were requested through the

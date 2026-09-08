@@ -2,12 +2,14 @@ package models
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // sqlLogger captures the SQL statements gorm generates.
@@ -15,22 +17,26 @@ type sqlLogger struct {
 	queries *[]string
 }
 
-func (l sqlLogger) Print(v ...interface{}) {
-	if len(v) > 3 && v[0] == "sql" {
-		*l.queries = append(*l.queries, fmt.Sprintf("%v", v[3]))
-	}
+func (l sqlLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+func (l sqlLogger) Info(context.Context, string, ...interface{})     {}
+func (l sqlLogger) Warn(context.Context, string, ...interface{})     {}
+func (l sqlLogger) Error(context.Context, string, ...interface{})    {}
+func (l sqlLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	sql, _ := fc()
+	*l.queries = append(*l.queries, sql)
 }
 
 func setupAttributeFilterDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
 
-	if err := db.AutoMigrate(&Scene{}, &File{}, &Volume{}, &KV{}).Error; err != nil {
+	if err := db.AutoMigrate(&Scene{}, &File{}, &Volume{}, &KV{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,16 +73,14 @@ func queryAttributeIDs(t *testing.T, db *gorm.DB, attrs ...string) ([]uint, []st
 	t.Helper()
 
 	var queries []string
-	db.LogMode(true)
-	db.SetLogger(sqlLogger{queries: &queries})
-	defer db.LogMode(false)
+	qdb := db.Session(&gorm.Session{Logger: sqlLogger{queries: &queries}})
 
 	r := RequestSceneList{}
 	for _, a := range attrs {
 		r.Attributes = append(r.Attributes, optional.NewString(a))
 	}
 
-	_, tx := queryScenes(context.Background(), db, r)
+	_, tx := queryScenes(context.Background(), qdb, r)
 
 	var ids []uint
 	if err := tx.Pluck("scenes.id", &ids).Error; err != nil {

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 type Actor struct {
@@ -87,13 +87,13 @@ type RequestActorList struct {
 	Sort           optional.String   `json:"sort"`
 }
 type ResponseActorList struct {
-	Results            int     `json:"results"`
+	Results            int64   `json:"results"`
 	Actors             []Actor `json:"actors"`
-	CountAny           int     `json:"count_any"`
-	CountAvailable     int     `json:"count_available"`
-	CountDownloaded    int     `json:"count_downloaded"`
-	CountNotDownloaded int     `json:"count_not_downloaded"`
-	CountHidden        int     `json:"count_hidden"`
+	CountAny           int64   `json:"count_any"`
+	CountAvailable     int64   `json:"count_available"`
+	CountDownloaded    int64   `json:"count_downloaded"`
+	CountNotDownloaded int64   `json:"count_not_downloaded"`
+	CountHidden        int64   `json:"count_hidden"`
 	Offset             int     `json:"offset"`
 }
 
@@ -172,7 +172,7 @@ func QueryActorFull(ctx context.Context, r RequestActorList) ResponseActorList {
 	q := QueryActors(ctx, r, true)
 	actors = q.Actors
 
-	for len(actors) < q.Results {
+	for len(actors) < int(q.Results) {
 		r.Offset = optional.NewInt(len(actors))
 		q := QueryActors(ctx, r, true)
 		if len(q.Actors) == 0 {
@@ -277,10 +277,13 @@ func orderActorsByIDs(ctx context.Context, actors []Actor, ids []uint) []Actor {
 func countActorAvailability(ctx context.Context, preCountTx *gorm.DB, out *ResponseActorList) {
 	ctx, span := XBVRTrace.Start(ctx, "models.countActorAvailability")
 	defer span.End()
-	preCountTx.Count(&out.CountAny)
-	preCountTx.Where(actorAccessibleSceneExists).Count(&out.CountAvailable)
-	preCountTx.Where("actors.avail_count > 0").Count(&out.CountDownloaded)
-	preCountTx.Where("actors.avail_count = 0").Count(&out.CountNotDownloaded)
+	// gorm v2 chains mutate in place when the receiver isn't flagged for
+	// cloning, so base each option count on a fresh Session copy of the
+	// pre-count query to avoid clauses accumulating across the badge counts.
+	preCountTx.Session(&gorm.Session{}).Count(&out.CountAny)
+	preCountTx.Session(&gorm.Session{}).Where(actorAccessibleSceneExists).Count(&out.CountAvailable)
+	preCountTx.Session(&gorm.Session{}).Where("actors.avail_count > 0").Count(&out.CountDownloaded)
+	preCountTx.Session(&gorm.Session{}).Where("actors.avail_count = 0").Count(&out.CountNotDownloaded)
 }
 
 // queryActors builds the actor list query (all filters and the sort) so tests
@@ -595,7 +598,9 @@ func queryActors(ctx context.Context, db *gorm.DB, r RequestActorList) (*gorm.DB
 		tx = tx.Order("name asc")
 	}
 
-	preCountTx := tx.Group("actors.id")
+	preCountTx := tx.Session(&gorm.Session{})
+	tx = tx.Session(&gorm.Session{})
+	preCountTx = preCountTx.Group("actors.id")
 	tx = tx.Group("actors.id")
 
 	// Apply availability after counting (mirrors queryScenes).

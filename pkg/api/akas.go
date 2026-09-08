@@ -100,7 +100,7 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 		db.Where("name = ?", a).First(&tmpActor)
 		if tmpActor.ID != 0 {
 			// check if the actor is already in a group
-			cnt := 0
+			cnt := int64(0)
 			db.Model(&aka).
 				Joins("join actor_akas on actor_akas.aka_id =akas.id").
 				Where("actor_akas.actor_id  = ?", tmpActor.ID).Count(&cnt)
@@ -333,7 +333,7 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 			db.Where("name = ?", a).First(&tmpActor)
 			if tmpActor.ID != 0 {
 				// check if the actor is already this group
-				cnt := 0
+				cnt := int64(0)
 				db.Model(&aka).
 					Joins("join actor_akas on actor_akas.aka_id = akas.id").
 					Where("actor_akas.actor_id  = ?", tmpActor.ID).Count(&cnt)

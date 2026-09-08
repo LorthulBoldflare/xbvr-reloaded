@@ -5,20 +5,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/sqlite"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
 func TestQueryFilters(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&models.Scene{}, &models.Tag{}, &models.Actor{}, &models.File{}, &models.Volume{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.Scene{}, &models.Tag{}, &models.Actor{}, &models.File{}, &models.Volume{}); err != nil {
 		t.Fatal(err)
 	}
 

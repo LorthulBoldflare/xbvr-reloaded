@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/sqlite"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -14,13 +14,14 @@ import (
 func setupRestoreActionsDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
 
-	if err := db.AutoMigrate(&models.Action{}, &models.History{}, &models.Scene{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.Action{}, &models.History{}, &models.Scene{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -60,7 +61,7 @@ func TestRestoreActionsOverwritePreservesHistory(t *testing.T) {
 	RestoreActions(context.Background(), bundle, true, nil, true, db)
 
 	// history preserved
-	var historyCount int
+	var historyCount int64
 	if err := db.Model(&models.History{}).Where("scene_id = ?", scene.ID).Count(&historyCount).Error; err != nil {
 		t.Fatal(err)
 	}

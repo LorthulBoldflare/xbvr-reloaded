@@ -14,9 +14,9 @@ import (
 
 	"github.com/araddon/dateparse"
 	"github.com/avast/retry-go/v4"
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
 )
@@ -127,7 +127,7 @@ type Scene struct {
 	// player auth is disabled.
 	DeoVRDeeplinkToken string `gorm:"-" json:"deovr_deeplink_token,omitempty" xbvrbackup:"-"`
 
-	AlternateSource []ExternalReferenceLink `json:"alternate_source" xbvrbackup:"-"`
+	AlternateSource []ExternalReferenceLink `gorm:"-" json:"alternate_source" xbvrbackup:"-"`
 }
 
 type Image struct {
@@ -814,13 +814,13 @@ type RequestSceneList struct {
 }
 
 type ResponseSceneList struct {
-	Results            int     `json:"results"`
+	Results            int64   `json:"results"`
 	Scenes             []Scene `json:"scenes"`
-	CountAny           int     `json:"count_any"`
-	CountAvailable     int     `json:"count_available"`
-	CountDownloaded    int     `json:"count_downloaded"`
-	CountNotDownloaded int     `json:"count_not_downloaded"`
-	CountHidden        int     `json:"count_hidden"`
+	CountAny           int64   `json:"count_any"`
+	CountAvailable     int64   `json:"count_available"`
+	CountDownloaded    int64   `json:"count_downloaded"`
+	CountNotDownloaded int64   `json:"count_not_downloaded"`
+	CountHidden        int64   `json:"count_hidden"`
 }
 
 func QueryScenesFull(ctx context.Context, r RequestSceneList) ResponseSceneList {
@@ -833,7 +833,7 @@ func QueryScenesFull(ctx context.Context, r RequestSceneList) ResponseSceneList 
 	q := QueryScenes(ctx, r, true)
 	scenes = q.Scenes
 
-	for len(scenes) < q.Results {
+	for len(scenes) < int(q.Results) {
 		r.Offset = optional.NewInt(len(scenes))
 		q := QueryScenes(ctx, r, true)
 		if len(q.Scenes) == 0 {
@@ -858,15 +858,17 @@ func QueryScenes(ctx context.Context, r RequestSceneList, enablePreload bool) Re
 
 	var out ResponseSceneList
 
-	// Count other variations
-	preCountTx.Where("is_hidden = ?", false).Count(&out.CountAny)
-	preCountTx.Where("is_available = ?", true).Where("is_accessible = ?", true).Where("is_hidden = ?", false).Count(&out.CountAvailable)
-	preCountTx.Where("is_available = ?", true).Where("is_hidden = ?", false).Count(&out.CountDownloaded)
-	preCountTx.Where("is_available = ?", false).Where("is_hidden = ?", false).Count(&out.CountNotDownloaded)
-	preCountTx.Where("is_hidden = ?", true).Count(&out.CountHidden)
+	// Count other variations. Each count is based on a fresh Session copy of the
+	// pre-count query so option clauses do not accumulate (gorm v2 chains mutate
+	// in place when the receiver is not flagged for cloning).
+	preCountTx.Session(&gorm.Session{}).Where("is_hidden = ?", false).Count(&out.CountAny)
+	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", true).Where("is_accessible = ?", true).Where("is_hidden = ?", false).Count(&out.CountAvailable)
+	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", true).Where("is_hidden = ?", false).Count(&out.CountDownloaded)
+	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", false).Where("is_hidden = ?", false).Count(&out.CountNotDownloaded)
+	preCountTx.Session(&gorm.Session{}).Where("is_hidden = ?", true).Count(&out.CountHidden)
 
 	// r.Offset must _not_ apply to the count, as the count query always returns a single value
-	finalTx.Offset(0).Count(&out.Results)
+	finalTx.Session(&gorm.Session{}).Offset(0).Count(&out.Results)
 
 	if enablePreload {
 		finalTx = finalTx.
@@ -1031,7 +1033,7 @@ func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB
 				break
 			}
 			div := "/"
-			if tx.Dialect().GetName() == "mysql" {
+			if IsMySQL(tx) {
 				div = "div"
 			}
 			where = "exists (select 1 from files where files.scene_id = scenes.id and ((files.video_width * (case when files.video_projection like '%_tb' then 2 else 1 end) + 500) " + div + " 1000) = ?)"
@@ -1333,17 +1335,17 @@ func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB
 	case "release_asc":
 		tx = tx.Order("release_date asc")
 	case "title_desc":
-		switch tx.Dialect().GetName() {
+		switch db.Dialector.Name() {
 		case "mysql":
 			tx = tx.Order("title desc")
-		case "sqlite3":
+		case "sqlite":
 			tx = tx.Order("title COLLATE NOCASE desc")
 		}
 	case "title_asc":
-		switch tx.Dialect().GetName() {
+		switch db.Dialector.Name() {
 		case "mysql":
 			tx = tx.Order("title asc")
-		case "sqlite3":
+		case "sqlite":
 			tx = tx.Order("title COLLATE NOCASE asc")
 		}
 	case "total_file_size_desc":

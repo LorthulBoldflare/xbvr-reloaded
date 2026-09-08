@@ -17,7 +17,6 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
-	"github.com/jinzhu/gorm"
 	"github.com/mcuadros/go-version"
 	"github.com/pkg/errors"
 	"github.com/putdotio/go-putio"
@@ -25,6 +24,7 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -517,10 +517,10 @@ func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Reques
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listSitesWithDB")
 	defer span.End()
 	var sites []models.Site
-	switch db.Dialect().GetName() {
+	switch db.Dialector.Name() {
 	case "mysql":
 		db.Order("name asc").Find(&sites)
-	case "sqlite3":
+	case "sqlite":
 		db.Order("name COLLATE NOCASE asc").Find(&sites)
 	}
 
@@ -824,7 +824,7 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 		return
 	}
 
-	var volumeCount int
+	var volumeCount int64
 	db.Model(&models.Volume{}).Count(&volumeCount)
 	if volumeCount <= 1 {
 		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))

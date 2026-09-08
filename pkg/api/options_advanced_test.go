@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/emicklei/go-restful/v3"
-	"github.com/jinzhu/gorm"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -20,20 +21,21 @@ import (
 func setupAdvancedSaveDB(t *testing.T) {
 	t.Helper()
 
-	db, err := gorm.Open("sqlite3", "file:"+strings.ReplaceAll(t.Name(), "/", "-")+"?mode=memory&cache=shared")
+	db, err := gorm.Open(sqlite.Open("file:" + strings.ReplaceAll(t.Name(), "/", "-") + "?mode=memory&cache=shared"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.DB().SetMaxOpenConns(1)
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
 
-	if err := db.AutoMigrate(&models.KV{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.KV{}); err != nil {
 		t.Fatal(err)
 	}
 
 	restore := models.SetCommonDBForTests(context.Background(), db)
 	t.Cleanup(func() {
 		restore()
-		db.Close()
+		sqlDB.Close()
 	})
 }
 

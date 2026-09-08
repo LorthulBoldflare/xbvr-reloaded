@@ -5,20 +5,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // Scenes must be orderable by the creation time of their newest video file;
 // scenes without video files sort last in both directions.
 func TestQueryScenesSortsByFileAdded(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&Scene{}, &File{}, &KV{}).Error; err != nil {
+	if err := db.AutoMigrate(&Scene{}, &File{}, &KV{}); err != nil {
 		t.Fatal(err)
 	}
 

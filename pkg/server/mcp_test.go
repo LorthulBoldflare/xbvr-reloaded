@@ -186,7 +186,7 @@ func TestMCPMatchFile(t *testing.T) {
 		t.Fatalf("get db: %v", err)
 	}
 	if err := db.AutoMigrate(&models.Scene{}, &models.Tag{}, &models.Actor{}, &models.File{},
-		&models.Volume{}, &models.Action{}, &models.History{}, &models.SceneCuepoint{}).Error; err != nil {
+		&models.Volume{}, &models.Action{}, &models.History{}, &models.SceneCuepoint{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 

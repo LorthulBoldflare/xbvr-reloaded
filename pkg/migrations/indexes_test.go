@@ -5,8 +5,8 @@ import (
 
 	"testing"
 
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/sqlite"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // indexExistsMust is a test helper wrapping indexExists.
@@ -20,11 +20,12 @@ func indexExistsMust(t *testing.T, db *gorm.DB, table, name string) bool {
 }
 
 func TestAddPerformanceIndexes(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
 	// minimal tables
 	for _, stmt := range []string{
@@ -64,11 +65,12 @@ func TestAddPerformanceIndexes(t *testing.T) {
 }
 
 func TestAddPerformanceIndexesDropsDuplicateSceneIDIndex(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
 	for _, stmt := range []string{
 		"CREATE TABLE scenes (id integer primary key, scene_id text, is_available boolean, is_accessible boolean, is_hidden boolean, release_date datetime)",

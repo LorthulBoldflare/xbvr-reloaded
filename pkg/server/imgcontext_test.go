@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jinzhu/gorm"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -58,7 +58,7 @@ func setupImgCtxDB(t *testing.T) (*gorm.DB, models.Scene, models.Actor) {
 	if err != nil {
 		t.Fatalf("get db: %v", err)
 	}
-	if err := db.AutoMigrate(&models.Scene{}, &models.Actor{}, &models.ImageProxyEntry{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.Scene{}, &models.Actor{}, &models.ImageProxyEntry{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 
@@ -84,11 +84,11 @@ func setupImgCtxDB(t *testing.T) (*gorm.DB, models.Scene, models.Actor) {
 
 func countEntries(t *testing.T, db *gorm.DB, context string) int {
 	t.Helper()
-	var n int
+	var n int64
 	if err := db.Model(&models.ImageProxyEntry{}).Where("context = ?", context).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
-	return n
+	return int(n)
 }
 
 func TestImageProxyContextRecording(t *testing.T) {

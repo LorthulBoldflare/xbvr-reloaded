@@ -3,8 +3,8 @@ package migrations
 import (
 	"context"
 
-	"github.com/jinzhu/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 // performanceIndexes lists indexes added by migration 0088. These columns are
@@ -34,7 +34,7 @@ var performanceIndexes = []struct {
 func indexExists(ctx context.Context, tx *gorm.DB, table, name string) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.indexExists")
 	defer span.End()
-	if tx.Dialect().GetName() == "mysql" {
+	if tx.Dialector.Name() == "mysql" {
 		var cnt int
 		if err := tx.Raw("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?", table, name).Row().Scan(&cnt); err != nil {
 			return false, err
@@ -61,7 +61,7 @@ func addIndexIfNotExists(ctx context.Context, tx *gorm.DB, table, name, column s
 	if exists {
 		return nil
 	}
-	return tx.Table(table).AddIndex(name, column).Error
+	return tx.Exec("CREATE INDEX " + name + " ON " + table + " (" + column + ")").Error
 }
 
 // sceneIDIndexCount returns how many indexes on the scenes table have
@@ -69,7 +69,7 @@ func addIndexIfNotExists(ctx context.Context, tx *gorm.DB, table, name, column s
 func sceneIDIndexCount(ctx context.Context, tx *gorm.DB) int {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.sceneIDIndexCount")
 	defer span.End()
-	if tx.Dialect().GetName() == "mysql" {
+	if tx.Dialector.Name() == "mysql" {
 		var cnt int
 		tx.Raw("SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'scenes' AND column_name = 'scene_id' AND seq_in_index = 1").Row().Scan(&cnt)
 		return cnt
@@ -122,7 +122,7 @@ func addPerformanceIndexes(ctx context.Context, tx *gorm.DB) error {
 		}
 		if exists {
 			var drop string
-			if tx.Dialect().GetName() == "mysql" {
+			if tx.Dialector.Name() == "mysql" {
 				drop = "ALTER TABLE scenes DROP INDEX idx_scenes_scene_id"
 			} else {
 				drop = "DROP INDEX IF EXISTS idx_scenes_scene_id"

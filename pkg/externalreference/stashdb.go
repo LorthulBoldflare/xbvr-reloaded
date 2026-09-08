@@ -531,7 +531,7 @@ func MatchAkaPerformers(ctx context.Context) {
 	var sqlcmd string
 
 	// find performers, that are unmatched, get their scenes, cross join with their aliases
-	switch db.Dialect().GetName() {
+	switch db.Dialector.Name() {
 	case "mysql":
 		sqlcmd = `
 		select trim('"' from json_extract(value, '$.Performer.id')) as actor_id, trim('"' from json_extract(value, '$.As')) as aka_name, erl_s.internal_db_id scene_internal_db_id, json_extract(value, '$.Performer.aliases') as aliases
@@ -542,7 +542,7 @@ func MatchAkaPerformers(ctx context.Context) {
 		JOIN JSON_TABLE(er_s.external_data , '$.performers[*]' COLUMNS(value JSON PATH '$' )) u
 		where er_p.external_source ='stashdb performer' and erl_p.internal_db_id is null
 		`
-	case "sqlite3":
+	case "sqlite":
 		sqlcmd = `
 		select json_extract(value, '$.Performer.id') as actor_id, json_extract(value, '$.As') as aka_name, erl_s.internal_db_id scene_internal_db_id,  json_extract(value, '$.Performer.aliases') as aliases
 		from external_references er_p  

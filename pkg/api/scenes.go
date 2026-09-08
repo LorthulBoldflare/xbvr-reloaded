@@ -18,9 +18,9 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-test/deep"
-	"github.com/jinzhu/gorm"
 	"github.com/mozillazg/go-slugify"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -305,7 +305,7 @@ func queryFilters(ctx context.Context, db *gorm.DB, isAvailable, isAccessible *b
 	// Available release dates (YYYY-MM)
 	outRelease = []string{}
 	monthExpr := "strftime('%Y-%m', scenes.release_date)"
-	if db.Dialect().GetName() == "mysql" {
+	if db.Dialector.Name() == "mysql" {
 		monthExpr = "DATE_FORMAT(scenes.release_date, '%Y-%m')"
 	}
 	availabilityFilter(db.Table("scenes")).
@@ -419,14 +419,14 @@ func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) 
 	}
 	var results []Results
 	// resolutions
-	switch db.Dialect().GetName() {
+	switch db.Dialector.Name() {
 	case "mysql":
 		db.Table("files").Select("distinct case when  video_projection = '360_tb' then (video_width+499)*2 div 1000 else (video_width+499) div 1000 end as result").
 			Where("`type`='video'").
 			Order("case when  video_projection = '360_tb' then (video_width+499)*2 div 1000 else (video_width+499) div 1000 end").
 			Find(&results)
 
-	case "sqlite3":
+	case "sqlite":
 		db.Table("files").Select("distinct case when video_projection = '360_tb' then (video_width+499)*2 / 1000 else (video_width+499) / 1000 end as result").
 			Where("`type`='video'").
 			Order("case when video_projection = '360_tb' then (video_width+499)*2 / 1000 else (video_width+499) / 1000 end").

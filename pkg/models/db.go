@@ -2,7 +2,6 @@ package models
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -10,14 +9,14 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/mysql"
-	_ "github.com/jinzhu/gorm/dialects/sqlite"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/common"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xo/dburl"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 var dbConn *dburl.URL
@@ -37,8 +36,7 @@ func parseDBConnString(ctx context.Context) {
 		slog.ErrorContext(ctx, "Error parsing database connection", "url", common.DATABASE_URL, "error", err)
 		os.Exit(1)
 	}
-	_, ok := gorm.GetDialect(dbConn.Driver)
-	if !ok || !funk.Contains(supportedDB, dbConn.Driver) {
+	if !funk.Contains(supportedDB, dbConn.Driver) {
 		slog.ErrorContext(ctx, "Unsupported database", "database", dbConn.Short())
 		os.Exit(1)
 	}
@@ -48,6 +46,30 @@ func GetDBConn(ctx context.Context) *dburl.URL {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetDBConn")
 	defer span.End()
 	return dbConn
+}
+
+// newDialector builds the gorm dialector for the configured database driver.
+func newDialector(ctx context.Context, driver, dsn string) gorm.Dialector {
+	switch driver {
+	case "mysql":
+		// The gorm v2 mysql driver does not auto-append parseTime/charset the way
+		// the legacy jinzhu/gorm dialect did; without parseTime time columns are
+		// returned as raw bytes. Match the legacy behavior explicitly.
+		if !strings.Contains(strings.ToLower(dsn), "parsetime") {
+			sep := "?"
+			if strings.Contains(dsn, "?") {
+				sep = "&"
+			}
+			dsn += sep + "charset=utf8mb4&parseTime=true&loc=Local"
+		}
+		return mysql.Open(dsn)
+	case "sqlite3":
+		return sqlite.Open(dsn)
+	default:
+		slog.ErrorContext(ctx, "Unsupported database", "database", driver)
+		os.Exit(1)
+		return nil
+	}
 }
 
 func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
@@ -102,17 +124,20 @@ func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
 
 	err := retry.Do(
 		func() error {
-			conn, err := gorm.Open(dbConn.Driver, dbConn.DSN)
+			dialector := newDialector(ctx, dbConn.Driver, dbConn.DSN)
+			conn, err := gorm.Open(dialector, &gorm.Config{
+				Logger: gormSlogLogger{},
+			})
 			if err != nil {
 				return err
 			}
-			conn.LogMode(common.EnvConfig.DebugSQL)
-			// gorm's default logger prints straight to stdout; route it
-			// through slog like everything else.
-			conn.SetLogger(gormSlogLogger{})
-			conn.DB().SetConnMaxIdleTime(4 * time.Minute)
+			sqlDB, err := conn.DB()
+			if err != nil {
+				return err
+			}
+			sqlDB.SetConnMaxIdleTime(4 * time.Minute)
 			if common.DBConnectionPoolSize > 0 {
-				conn.DB().SetMaxOpenConns(common.DBConnectionPoolSize)
+				sqlDB.SetMaxOpenConns(common.DBConnectionPoolSize)
 			}
 			commonConnection = conn
 			return nil
@@ -193,21 +218,36 @@ func RemoveAllLocks(ctx context.Context) {
 
 // gormSlogLogger routes gorm's internal logging through slog instead of
 // gorm's default stdout logger. SQL traces (produced when DebugSQL enables
-// LogMode) are emitted at Info so DEBUG_SQL works independently of the DEBUG
+// the log) are emitted at Info so DEBUG_SQL works independently of the DEBUG
 // flag — the same convention as the HTTP request log middleware; gorm's
 // error entries map to Error. SQL traces are high-volume, so they carry
 // common.SkipWampAttr to stay off the WAMP service.log topic.
 type gormSlogLogger struct{}
 
-func (gormSlogLogger) Print(values ...interface{}) {
-	kind, _ := values[0].(string)
-	level := slog.LevelInfo
-	if kind == "error" {
-		level = slog.LevelError
+func (gormSlogLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return gormSlogLogger{} }
+
+func (gormSlogLogger) Info(ctx context.Context, msg string, data ...interface{}) {
+	slog.InfoContext(ctx, "gorm "+msg, data...)
+}
+
+func (gormSlogLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
+	slog.WarnContext(ctx, "gorm "+msg, data...)
+}
+
+func (gormSlogLogger) Error(ctx context.Context, msg string, data ...interface{}) {
+	slog.ErrorContext(ctx, "gorm "+msg, data...)
+}
+
+func (gormSlogLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	if err != nil {
+		sql, _ := fc()
+		slog.ErrorContext(ctx, "gorm error", "elapsed", time.Since(begin).String(), "sql", sql, "source", "gorm")
+		return
 	}
-	slog.Log(context.Background(), level,
-		strings.TrimRight(fmt.Sprintln(gorm.LogFormatter(values...)...), "\n"),
-		"source", "gorm", common.SkipWampAttr, true)
+	if common.EnvConfig.DebugSQL {
+		sql, rows := fc()
+		slog.InfoContext(ctx, "gorm sql", "elapsed", time.Since(begin).String(), "rows", rows, "sql", sql, "source", "gorm", common.SkipWampAttr, true)
+	}
 }
 
 func init() {

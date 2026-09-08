@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/blevesearch/bleve/v2"
-	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"go.opentelemetry.io/otel/metric"
+	"gorm.io/gorm"
 )
 
 var (

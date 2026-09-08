@@ -15,7 +15,7 @@ func TestGetIfExistByURL(t *testing.T) {
 		t.Fatalf("get db: %v", err)
 	}
 	if err := db.AutoMigrate(&Scene{}, &Tag{}, &Actor{}, &File{},
-		&Volume{}, &Action{}, &History{}, &SceneCuepoint{}).Error; err != nil {
+		&Volume{}, &Action{}, &History{}, &SceneCuepoint{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 

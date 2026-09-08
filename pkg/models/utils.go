@@ -3,8 +3,8 @@ package models
 import (
 	"context"
 
-	"github.com/jinzhu/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 type DMSData struct {
@@ -13,6 +13,16 @@ type DMSData struct {
 	Tags         []string `json:"tags"`
 	ReleaseGroup []string `json:"release_group"`
 	Volumes      []Volume `json:"volumes"`
+}
+
+// IsMySQL reports whether db is backed by MySQL (as opposed to SQLite).
+func IsMySQL(db *gorm.DB) bool {
+	return db.Dialector.Name() == "mysql"
+}
+
+// IsSQLite reports whether db is backed by SQLite.
+func IsSQLite(db *gorm.DB) bool {
+	return db.Dialector.Name() == "sqlite"
 }
 
 func GetDMSData(ctx context.Context) DMSData {
@@ -39,7 +49,7 @@ func GetDMSData(ctx context.Context) DMSData {
 
 	// Available release dates (YYYY-MM)
 	monthExpr := "strftime('%Y-%m', scenes.release_date)"
-	if db.Dialect().GetName() == "mysql" {
+	if IsMySQL(db) {
 		monthExpr = "DATE_FORMAT(scenes.release_date, '%Y-%m')"
 	}
 	outRelease := []string{}

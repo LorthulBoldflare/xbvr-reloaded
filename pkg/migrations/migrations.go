@@ -18,11 +18,10 @@ import (
 
 	"github.com/go-resty/resty/v2"
 	"github.com/gocolly/colly/v2"
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
 	"github.com/mozillazg/go-slugify"
 	"github.com/tidwall/gjson"
-	"gopkg.in/gormigrate.v1"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -59,6 +58,72 @@ func (i *RequestSceneList) ToJSON() string {
 	return string(b)
 }
 
+// migrationEntry is a single database migration. Schema changes are handled by
+// the canonical AutoMigrate step; entries here carry the one-time data
+// migrations that must run exactly once, tracked by ID in the migrations table.
+type migrationEntry struct {
+	ID      string
+	Migrate func(tx *gorm.DB) error
+}
+
+// migrateLedger applies any pending entries, tracked in the migrations table
+// (same schema gormigrate used, so pre-existing databases are honoured). When
+// migrateTo is non-empty, only entries up to and including that ID are run.
+// The runner is deliberately non-transactional: migration bodies call
+// models.Save/GetFiles which write through the shared connection, matching the
+// legacy gormigrate UseTransaction:false behaviour.
+func migrateLedger(ctx context.Context, db *gorm.DB, migrateTo string, migrations []migrationEntry) error {
+	tlog := slog.With("task", "migration")
+
+	// Ensure the migrations table exists (identical shape to gormigrate's).
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS migrations (id VARCHAR(255) PRIMARY KEY)").Error; err != nil {
+		return err
+	}
+
+	// Snapshot of already-applied migration IDs.
+	var applied []string
+	if err := db.Table("migrations").Pluck("id", &applied).Error; err != nil {
+		return err
+	}
+	appliedSet := make(map[string]struct{}, len(applied))
+	for _, id := range applied {
+		appliedSet[id] = struct{}{}
+	}
+
+	total := len(migrations)
+	for i, m := range migrations {
+		if _, ok := appliedSet[m.ID]; ok {
+			continue
+		}
+		// In migrateTo mode, stop once we have passed the target migration.
+		if migrateTo != "" && !reachedTarget(migrations, i, migrateTo) {
+			break
+		}
+
+		msg := fmt.Sprintf("Running migration %s", m.ID)
+		tlog.InfoContext(ctx, msg)
+		config.UpdateMigrationStatus(ctx, m.ID, i+1, total, msg)
+		if err := m.Migrate(db); err != nil {
+			return err
+		}
+		if err := db.Exec("INSERT INTO migrations (id) VALUES (?)", m.ID).Error; err != nil {
+			return err
+		}
+		appliedSet[m.ID] = struct{}{}
+	}
+
+	return nil
+}
+
+func reachedTarget(migrations []migrationEntry, i int, target string) bool {
+	for j := i; j < len(migrations); j++ {
+		if migrations[j].ID == target {
+			return true
+		}
+	}
+	return false
+}
+
 func Migrate(ctx context.Context, migrateTo string) {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.Migrate")
 	defer span.End()
@@ -69,20 +134,19 @@ func Migrate(ctx context.Context, migrateTo string) {
 	var retryMigration []string
 	db, _ := models.GetDB(ctx)
 
-	migrations := []*gormigrate.Migration{
+	migrations := []migrationEntry{
 		{
 			ID: "0001",
 			Migrate: func(tx *gorm.DB) error {
-				return tx.
-					AutoMigrate(&models.Scene{}).
-					AutoMigrate(&models.SceneCuepoint{}).
-					AutoMigrate(&models.Actor{}).
-					AutoMigrate(&models.Tag{}).
-					AutoMigrate(&models.File{}).
-					AutoMigrate(&models.Volume{}).
-					AutoMigrate(&models.History{}).
-					AutoMigrate(&models.Site{}).
-					AutoMigrate(&models.KV{}).Error
+				return tx.AutoMigrate(&models.Scene{},
+					&models.SceneCuepoint{},
+					&models.Actor{},
+					&models.Tag{},
+					&models.File{},
+					&models.Volume{},
+					&models.History{},
+					&models.Site{},
+					&models.KV{})
 			},
 		},
 		{
@@ -91,7 +155,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					VideoAvgFrameRateVal float64
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -115,7 +179,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					NeedsUpdate bool
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -125,7 +189,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					Type     string
 					Metadata string
 				}
-				return tx.AutoMigrate(Volume{}).Error
+				return tx.AutoMigrate(Volume{})
 			},
 		},
 		{
@@ -149,7 +213,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Site struct {
 					AvatarURL string
 				}
-				return tx.AutoMigrate(Site{}).Error
+				return tx.AutoMigrate(Site{})
 			},
 		},
 		// 0.3.0-beta.12
@@ -187,7 +251,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					SearchParams string `sql:"type:text;"`
 					PlaylistType string `json:"playlist_type" xbvrbackup:"playlist_type"`
 				}
-				return tx.AutoMigrate(Playlist{}).Error
+				return tx.AutoMigrate(Playlist{})
 			},
 		},
 		{
@@ -265,7 +329,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					HasVideoPreview bool `json:"has_preview" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -289,7 +353,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					TotalFileSize int64 `json:"total_file_size" gorm:"default:0"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -331,7 +395,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 		{
 			ID: "0015-scene-edits",
 			Migrate: func(tx *gorm.DB) error {
-				return tx.AutoMigrate(&models.Action{}).Error
+				return tx.AutoMigrate(&models.Action{})
 			},
 		},
 		{
@@ -352,13 +416,13 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					IsMultipart bool `json:"is_multipart"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
 			ID: "0018-added-file-type",
 			Migrate: func(tx *gorm.DB) error {
-				err := tx.AutoMigrate(&models.File{}).Error
+				err := tx.AutoMigrate(&models.File{})
 
 				var files []models.File
 				db.Find(&files)
@@ -375,7 +439,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					IsScripted bool `json:"is_scripted" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -384,13 +448,13 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					TotalWatchTime int `json:"total_watch_time" gorm:"default:0"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
 			ID: "0021-change-mkx200-projection",
 			Migrate: func(tx *gorm.DB) error {
-				err := tx.AutoMigrate(&models.File{}).Error
+				err := tx.AutoMigrate(&models.File{})
 
 				filenameSeparator := regexp.MustCompile("[ _.-]+")
 				var files []models.File
@@ -413,7 +477,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 		{
 			ID: "0022-change-video-projection",
 			Migrate: func(tx *gorm.DB) error {
-				err := tx.AutoMigrate(&models.File{}).Error
+				err := tx.AutoMigrate(&models.File{})
 
 				filenameSeparator := regexp.MustCompile("[ _.-]+")
 				var files []models.File
@@ -439,7 +503,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					HasHeatmap bool `json:"has_heatmap" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -448,7 +512,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					IsSelectedScript bool `json:"is_selected_script" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -457,7 +521,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					IsExported bool `json:"is_exported" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -466,7 +530,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					EditsApplied bool `json:"edits_applied" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -475,21 +539,21 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					OsHash string `json:"oshash"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
 			ID: "0043-actor-akas",
 			Migrate: func(tx *gorm.DB) error {
 				return tx.
-					AutoMigrate(&models.Aka{}).Error
+					AutoMigrate(&models.Aka{})
 			},
 		},
 		{
 			ID: "0043-ActorsAvailCount",
 			Migrate: func(tx *gorm.DB) error {
 				// auto migrate actor table to add avail_count column
-				return tx.AutoMigrate(&models.Actor{}).Error
+				return tx.AutoMigrate(&models.Actor{})
 			},
 		},
 		{
@@ -500,7 +564,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					TrailerSource string `gorm:"size:1000" json:"trailer_source" xbvrbackup:"trailer_source"`
 					Trailerlist   bool   `json:"trailerlist" gorm:"default:false" xbvrbackup:"trailerlist"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -509,7 +573,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type SceneCuepoint struct {
 					SceneID uint `gorm:"index" json:"-" xbvrbackup:"-"`
 				}
-				return tx.AutoMigrate(SceneCuepoint{}).Error
+				return tx.AutoMigrate(SceneCuepoint{})
 			},
 		},
 		{
@@ -518,7 +582,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					MemberURL string `json:"members_url" xbvrbackup:"members_url"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -527,7 +591,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					IsHidden bool `json:"is_hidden" gorm:"default:false" xbvrbackup:"is_hidden"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -540,7 +604,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					Rating  float64 `json:"rating" xbvrbackup:"rating"`
 				}
 
-				return tx.AutoMigrate(&SceneCuepoint{}).Error
+				return tx.AutoMigrate(&SceneCuepoint{})
 			},
 		},
 		{
@@ -549,7 +613,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					SceneID uint `gorm:"index" json:"scene_id" xbvrbackup:"-"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -559,7 +623,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					LegacySceneID string `json:"legacy_scene_id" xbvrbackup:"legacy_scene_id"`
 					ScraperId     string `json:"scraper_id" xbvrbackup:"scraper_id"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -571,9 +635,9 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					IsSubscribed bool `json:"is_subscribed" gorm:"default:false"`
 				}
-				err := tx.AutoMigrate(Site{}).Error
+				err := tx.AutoMigrate(Site{})
 				if err == nil {
-					err = tx.AutoMigrate(Scene{}).Error
+					err = tx.AutoMigrate(Scene{})
 				}
 				return err
 			},
@@ -581,15 +645,15 @@ func Migrate(ctx context.Context, migrateTo string) {
 		{
 			ID: "0057-Tag-groups",
 			Migrate: func(tx *gorm.DB) error {
-				return tx.AutoMigrate(&models.TagGroup{}).Error
+				return tx.AutoMigrate(&models.TagGroup{})
 			},
 		},
 		{
 			ID: "0058-Change-NewValue-Column-To-Text",
 			Migrate: func(tx *gorm.DB) error {
 				var err error
-				switch tx.Dialect().GetName() {
-				case "sqlite3":
+				switch tx.Dialector.Name() {
+				case "sqlite":
 					err = tx.Model(&models.Action{}).Exec("ALTER TABLE actions RENAME TO actions_old2").Error
 				case "mysql":
 					err = tx.Model(&models.Action{}).Exec("RENAME TABLE actions TO actions_old2").Error
@@ -608,29 +672,29 @@ func Migrate(ctx context.Context, migrateTo string) {
 		{
 			ID: "0063-actors",
 			Migrate: func(tx *gorm.DB) error {
-				err := tx.AutoMigrate(models.Actor{}).Error
+				err := tx.AutoMigrate(models.Actor{})
 				if err != nil {
 					return err
 				}
-				err = tx.AutoMigrate(models.ActionActor{}).Error
+				err = tx.AutoMigrate(models.ActionActor{})
 				if err != nil {
 					return err
 				}
 
 				// create an index on the actor to support querying Actors by Studio
-				db.Table("scene_cast").AddIndex("scene_cast_actor_id_IDX", "actor_id")
+				db.Exec("CREATE INDEX scene_cast_actor_id_IDX ON scene_cast (actor_id)")
 
-				err = tx.AutoMigrate(&models.ExternalReference{}).Error
+				err = tx.AutoMigrate(&models.ExternalReference{})
 				if err != nil {
 					return err
 				}
-				err = tx.AutoMigrate(&models.ExternalReferenceLink{}).Error
+				err = tx.AutoMigrate(&models.ExternalReferenceLink{})
 				if err != nil {
 					return err
 				}
 
 				// add a new playlist_type to distinguish between scene and actor playlists
-				err = tx.AutoMigrate(models.Playlist{}).Error
+				err = tx.AutoMigrate(models.Playlist{})
 				if err != nil {
 					return err
 				}
@@ -726,7 +790,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					ChromaKey string `json:"chromakey" xbvrbackup:"chromakey"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -735,7 +799,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					ScriptPublished time.Time `json:"script_published" xbvrbackup:"script_published"`
 				}
-				err := tx.AutoMigrate(Scene{}).Error
+				err := tx.AutoMigrate(Scene{})
 				if err != nil {
 					return err
 				}
@@ -749,7 +813,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 					AiScript    bool `json:"ai_script" gorm:"default:false" xbvrbackup:"ai_script"`
 					HumanScript bool `json:"human_script" gorm:"default:false" xbvrbackup:"human_script"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -758,7 +822,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Scene struct {
 					Wishlist bool `json:"wishlist" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(Scene{}).Error
+				return tx.AutoMigrate(Scene{})
 			},
 		},
 		{
@@ -767,7 +831,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					RefreshHeatmapCache bool `json:"refresh_heatmap_cache" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 		{
@@ -780,7 +844,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 
 				sql := `CREATE INDEX idx_scenes_scene_id ON scenes (scene_id)`
 				tx.Exec(sql)
-				return tx.AutoMigrate(&Scene{}).Error
+				return tx.AutoMigrate(&Scene{})
 			},
 		},
 		{
@@ -789,7 +853,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Site struct {
 					LimitScraping bool `json:"limit_scraping" xbvrbackup:"limit_scraping"`
 				}
-				return tx.AutoMigrate(Site{}).Error
+				return tx.AutoMigrate(Site{})
 			},
 		},
 		{
@@ -807,26 +871,26 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type ExternalReferenceLink struct {
 					UdfDatetime1 time.Time `json:"udf_datetime1" xbvrbackup:"udf_datetime1"`
 				}
-				err := tx.AutoMigrate(Site{}).Error
+				err := tx.AutoMigrate(Site{})
 				if err != nil {
 					return err
 				}
-				err = tx.AutoMigrate(ExternalReferenceLink{}).Error
+				err = tx.AutoMigrate(ExternalReferenceLink{})
 				if err != nil {
 					return err
 				}
-				return tx.AutoMigrate(ExternalReference{}).Error
+				return tx.AutoMigrate(ExternalReference{})
 			},
 		},
 		{
 			ID: "0077-trailer-source-and-external-data-size-change",
 			Migrate: func(tx *gorm.DB) error {
 				if models.GetDBConn(ctx).Driver == "mysql" {
-					err := tx.Debug().Model(&models.Scene{}).ModifyColumn("trailer_source", "longtext").Error
+					err := tx.Exec("ALTER TABLE scenes MODIFY trailer_source LONGTEXT").Error
 					if err != nil {
 						return err
 					}
-					return tx.Model(&models.ExternalReference{}).ModifyColumn("external_data", "longtext").Error
+					return tx.Exec("ALTER TABLE external_references MODIFY external_data LONGTEXT").Error
 				}
 				return nil
 			},
@@ -837,7 +901,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type Site struct {
 					ScrapeStash bool `json:"scrape_stash" xbvrbackup:"scrape_stash"`
 				}
-				err := tx.AutoMigrate(Site{}).Error
+				err := tx.AutoMigrate(Site{})
 				if err != nil {
 					return err
 				}
@@ -850,7 +914,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				type File struct {
 					HasAlpha bool `json:"has_alpha" gorm:"default:false"`
 				}
-				return tx.AutoMigrate(File{}).Error
+				return tx.AutoMigrate(File{})
 			},
 		},
 
@@ -1320,7 +1384,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 			ID: "0039-title-size-change",
 			Migrate: func(tx *gorm.DB) error {
 				if models.GetDBConn(ctx).Driver == "mysql" {
-					return tx.Model(&models.Scene{}).ModifyColumn("title", "varchar(1024)").Error
+					return tx.Exec("ALTER TABLE scenes MODIFY title VARCHAR(1024)").Error
 				}
 				return nil
 			},
@@ -2394,7 +2458,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 			Migrate: func(tx *gorm.DB) error {
 				// Add index on scraper_id to improve scene count query performance
 				// This prevents timeout on Scrapers page for users with large databases
-				return tx.Table("scenes").AddIndex("idx_scenes_scraper_id", "scraper_id").Error
+				return tx.Exec("CREATE INDEX idx_scenes_scraper_id ON scenes (scraper_id)").Error
 			},
 		},
 		{
@@ -2406,43 +2470,14 @@ func Migrate(ctx context.Context, migrateTo string) {
 		{
 			ID: "0089-image-proxy-entries",
 			Migrate: func(tx *gorm.DB) error {
-				return tx.AutoMigrate(&models.ImageProxyEntry{}).Error
+				return tx.AutoMigrate(&models.ImageProxyEntry{})
 			},
 		},
 	}
 
-	// Wrap migrations to automatically track progress
-	totalMigrations := len(migrations)
-	wrappedMigrations := make([]*gormigrate.Migration, len(migrations))
-	for i, migration := range migrations {
-		currentIndex := i
-		originalMigrate := migration.Migrate
-		wrappedMigrations[i] = &gormigrate.Migration{
-			ID: migration.ID,
-			Migrate: func(tx *gorm.DB) error {
-				// Update status before running migration
-				msg := fmt.Sprintf("Running migration %s", migrations[currentIndex].ID)
-				tlog.InfoContext(ctx, msg)
-				config.UpdateMigrationStatus(ctx, migrations[currentIndex].ID, currentIndex+1, totalMigrations, msg)
-
-				// Run the actual migration
-				return originalMigrate(tx)
-			},
-		}
-	}
-
-	m := gormigrate.New(db, gormigrate.DefaultOptions, wrappedMigrations)
-
-	if migrateTo != "" {
-		if err := m.MigrateTo(migrateTo); err != nil {
-			tlog.ErrorContext(ctx, "Could not migrate", "error", err)
-			os.Exit(1)
-		}
-	} else {
-		if err := m.Migrate(); err != nil {
-			tlog.ErrorContext(ctx, "Could not migrate", "error", err)
-			os.Exit(1)
-		}
+	if err := migrateLedger(ctx, db, migrateTo, migrations); err != nil {
+		tlog.ErrorContext(ctx, "Could not migrate", "error", err)
+		os.Exit(1)
 	}
 	if len(retryMigration) > 0 {
 		for _, migration := range retryMigration {

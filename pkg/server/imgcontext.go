@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jinzhu/gorm"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -174,7 +174,7 @@ func (h *ImageProxyContextHandler) recordAssociation(ctx context.Context, seg, k
 func rowExists(ctx context.Context, q *gorm.DB) bool {
 	ctx, span := XBVRTrace.Start(ctx, "server.rowExists")
 	defer span.End()
-	var count int
+	var count int64
 	if err := q.Count(&count).Error; err != nil {
 		slog.DebugContext(ctx, "imageproxy: existence check failed", "error", err)
 		return false

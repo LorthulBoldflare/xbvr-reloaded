@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestOldestCreationTime(t *testing.T) {
@@ -40,13 +41,14 @@ func TestOldestCreationTime(t *testing.T) {
 }
 
 func TestQueryScenesSortsByDuration(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&Scene{}, &KV{}).Error; err != nil {
+	if err := db.AutoMigrate(&Scene{}, &KV{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -108,13 +110,14 @@ func TestQueryScenesSortsByDuration(t *testing.T) {
 // cuepoints.
 func TestSceneCreateUpdateFromExternalImportsCuepointsOnRescrape(t *testing.T) {
 	setup := func(t *testing.T) (*gorm.DB, Scene) {
-		db, err := gorm.Open("sqlite3", ":memory:")
+		db, err := gorm.Open(sqlite.Open(":memory:"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { db.Close() })
+		sqlDB, _ := db.DB()
+		t.Cleanup(func() { sqlDB.Close() })
 
-		if err := db.AutoMigrate(&Scene{}, &SceneCuepoint{}, &Tag{}, &Actor{}, &Site{}, &ExternalReference{}, &ExternalReferenceLink{}, &KV{}).Error; err != nil {
+		if err := db.AutoMigrate(&Scene{}, &SceneCuepoint{}, &Tag{}, &Actor{}, &Site{}, &ExternalReference{}, &ExternalReferenceLink{}, &KV{}); err != nil {
 			t.Fatal(err)
 		}
 

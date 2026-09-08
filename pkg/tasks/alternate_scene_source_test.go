@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinzhu/gorm"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -13,13 +14,14 @@ import (
 func setupUpdateLinksDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
 
-	if err := db.AutoMigrate(&models.ExternalReference{}, &models.ExternalReferenceLink{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.ExternalReference{}, &models.ExternalReferenceLink{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

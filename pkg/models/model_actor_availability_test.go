@@ -5,8 +5,9 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // Phase-2 page assembly must restore the phase-1 ID order (the IN(...) fetch
@@ -38,13 +39,14 @@ func TestOrderActorsByIDs(t *testing.T) {
 // Note: tests must not set Attributes (GetCountryList uses the global DB) or
 // sort "random" (reads the global dbConn).
 func TestQueryActorsAvailability(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&Actor{}, &Scene{}).Error; err != nil {
+	if err := db.AutoMigrate(&Actor{}, &Scene{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,13 +128,14 @@ func TestQueryActorsAvailability(t *testing.T) {
 // The per-option availability badge counts mirror the preset clauses and are
 // computed under the remaining filters (preCountTx).
 func TestQueryActorsAvailabilityCounts(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&Actor{}, &Scene{}).Error; err != nil {
+	if err := db.AutoMigrate(&Actor{}, &Scene{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,13 +199,14 @@ func TestQueryActorsAvailabilityCounts(t *testing.T) {
 
 // avail_count must exclude hidden scenes while count keeps them.
 func TestCountActorTagsExcludesHiddenScenes(t *testing.T) {
-	db, err := gorm.Open("sqlite3", ":memory:")
+	db, err := gorm.Open(sqlite.Open(":memory:"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
 
-	if err := db.AutoMigrate(&Actor{}, &Scene{}).Error; err != nil {
+	if err := db.AutoMigrate(&Actor{}, &Scene{}); err != nil {
 		t.Fatal(err)
 	}
 

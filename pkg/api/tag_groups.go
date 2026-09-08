@@ -336,7 +336,7 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 			db.Where("name = ?", t).First(&tmpTag)
 			if tmpTag.ID != 0 {
 				// check if the tag is already this group
-				cnt := 0
+				cnt := int64(0)
 				db.Model(&tagGroup).
 					Joins("join tag_group_tags on tag_group_tags.tag_group_id = tag_groups.id").
 					Where("tag_group_tags.tag_id  = ?", tmpTag.ID).Count(&cnt)
@@ -388,7 +388,7 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 	r.Name = strings.TrimSpace(strings.ToLower(r.Name))
 
 	var tagGroup models.TagGroup
-	cnt := 0
+	cnt := int64(0)
 	db.Where("name = ?", r.Name).First(&tagGroup).Count(&cnt)
 	if cnt > 0 {
 		createResp := &ResponseTagGroup{

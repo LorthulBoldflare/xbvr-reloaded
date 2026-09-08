@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/djherbis/times"
-	"github.com/jinzhu/gorm"
 	"github.com/markphelps/optional"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/common"
@@ -26,6 +25,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"go.opentelemetry.io/otel/metric"
+	"gorm.io/gorm"
 )
 
 var (

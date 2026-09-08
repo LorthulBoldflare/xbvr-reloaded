@@ -66,7 +66,7 @@ func GenericActorScrapers(ctx context.Context) {
 	sqlcmd := ""
 
 	var output []outputList
-	switch commonDb.Dialect().GetName() {
+	switch commonDb.Dialector.Name() {
 	// gets the list of an actors Urls for scraper and join to external_reference_links to see if the haven't been linked
 	case "mysql":
 		sqlcmd = `
@@ -81,7 +81,7 @@ func GenericActorScrapers(ctx context.Context) {
 		LEFT JOIN external_reference_links erl ON erl.internal_db_id = actorlist.id AND external_source = linktype
 		where erl.id is null and linktype like '% scrape'
 			`
-	case "sqlite3":
+	case "sqlite":
 		sqlcmd = `
 		with actorlist as (
 			SELECT actors.id, json_extract(json_each.value, '$.url') as url, json_extract(json_each.value, '$.type') as linktype
