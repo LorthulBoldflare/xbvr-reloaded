@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -262,5 +263,60 @@ func TestQueryScenesAvailabilityCounts(t *testing.T) {
 	}
 	if out.CountNotDownloaded != 1 {
 		t.Errorf("CountNotDownloaded = %d, want 1", out.CountNotDownloaded)
+	}
+}
+
+// The total `results` count must not be capped by the page limit (or reduced
+// by the page offset). Under gorm v2, Count kept the statement's LIMIT and —
+// because the query has a GROUP BY — reported the number of group rows as the
+// total, so scene lists capped at exactly one page and the web UI's infinite
+// scroll stopped after the first page. Offset(0) also failed to reset a prior
+// offset (v2 requires Offset(-1)), shrinking the reported total per page.
+func TestQueryScenesResultsIgnorePagination(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+
+	if err := db.AutoMigrate(&Scene{}, &KV{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 12; i++ {
+		if err := db.Create(&Scene{ID: uint(i), SceneID: fmt.Sprintf("scene-%d", i)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restore := SetCommonDBForTests(context.Background(), db)
+	defer restore()
+
+	tests := []struct {
+		name   string
+		limit  optional.Int
+		offset optional.Int
+	}{
+		{name: "first page", limit: optional.NewInt(5), offset: optional.NewInt(0)},
+		{name: "middle page", limit: optional.NewInt(5), offset: optional.NewInt(5)},
+		{name: "last page", limit: optional.NewInt(5), offset: optional.NewInt(10)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := RequestSceneList{Limit: tt.limit, Offset: tt.offset}
+			out := QueryScenes(context.Background(), r, false)
+
+			if out.Results != 12 {
+				t.Errorf("Results = %d, want 12 (true total, not the page)", out.Results)
+			}
+			wantPage := 5
+			if tt.name == "last page" {
+				wantPage = 2
+			}
+			if len(out.Scenes) != wantPage {
+				t.Errorf("got %d scene rows, want %d on this page", len(out.Scenes), wantPage)
+			}
+		})
 	}
 }

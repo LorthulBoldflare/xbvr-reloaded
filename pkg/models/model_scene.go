@@ -1001,8 +1001,12 @@ func QueryScenes(ctx context.Context, r RequestSceneList, enablePreload bool) Re
 	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", false).Where("is_hidden = ?", false).Count(&out.CountNotDownloaded)
 	preCountTx.Session(&gorm.Session{}).Where("is_hidden = ?", true).Count(&out.CountHidden)
 
-	// r.Offset must _not_ apply to the count, as the count query always returns a single value
-	finalTx.Session(&gorm.Session{}).Offset(0).Count(&out.Results)
+	// Pagination must not apply to the count. gorm v2's Count keeps the LIMIT
+	// on the statement, and with a GROUP BY it sets the result to the number
+	// of group rows — capping the total at the page size. Offset(0) also does
+	// NOT reset a previous offset (v2's MergeClause keeps it unless -1), so
+	// both clauses must be cancelled explicitly.
+	finalTx.Session(&gorm.Session{}).Limit(-1).Offset(-1).Count(&out.Results)
 
 	if enablePreload {
 		finalTx = finalTx.

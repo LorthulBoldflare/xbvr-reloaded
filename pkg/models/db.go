@@ -31,6 +31,12 @@ var (
 	commonConnMu     sync.Mutex
 )
 
+func init() {
+	common.InitPaths()
+	parseDBConnString(context.Background())
+	GetCommonDB(context.Background())
+}
+
 func parseDBConnString(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "models.parseDBConnString")
 	defer span.End()
