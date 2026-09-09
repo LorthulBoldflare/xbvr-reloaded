@@ -2,6 +2,8 @@ package otel
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
@@ -10,6 +12,10 @@ import (
 var XBVRTrace trace.Tracer
 
 func init() {
-	setupOTelSDK(context.Background())
+	_, err := setupOTelSDK(context.Background())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%+v\n", err)
+		os.Exit(1)
+	}
 	XBVRTrace = otel.Tracer("xbvr-reloaded")
 }

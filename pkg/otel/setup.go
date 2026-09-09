@@ -104,7 +104,11 @@ func newPropagator() propagation.TextMapPropagator {
 }
 
 func newTracerProvider() (*trace.TracerProvider, error) {
-	traceExporter, err := stdouttrace.New(stdouttrace.WithPrettyPrint())
+	f, err := os.Open("traces.ndjson")
+	if err != nil {
+		return nil, err
+	}
+	traceExporter, err := stdouttrace.New(stdouttrace.WithWriter(f))
 	if err != nil {
 		return nil, err
 	}
@@ -112,13 +116,17 @@ func newTracerProvider() (*trace.TracerProvider, error) {
 	tracerProvider := trace.NewTracerProvider(
 		trace.WithBatcher(traceExporter,
 			// Default is 5s. Set to 1s for demonstrative purposes.
-			trace.WithBatchTimeout(time.Second)),
+			trace.WithBatchTimeout(5*time.Second)),
 	)
 	return tracerProvider, nil
 }
 
 func newMeterProvider() (*metric.MeterProvider, error) {
-	metricExporter, err := stdoutmetric.New(stdoutmetric.WithPrettyPrint())
+	f, err := os.Open("metrics.ndjson")
+	if err != nil {
+		return nil, err
+	}
+	metricExporter, err := stdoutmetric.New(stdoutmetric.WithWriter(f))
 	if err != nil {
 		return nil, err
 	}
@@ -126,13 +134,13 @@ func newMeterProvider() (*metric.MeterProvider, error) {
 	meterProvider := metric.NewMeterProvider(
 		metric.WithReader(metric.NewPeriodicReader(metricExporter,
 			// Default is 1m. Set to 3s for demonstrative purposes.
-			metric.WithInterval(3*time.Second))),
+			metric.WithInterval(15*time.Second))),
 	)
 	return meterProvider, nil
 }
 
 func newLoggerProvider() (*sdklog.LoggerProvider, error) {
-	logExporter, err := stdoutlog.New(stdoutlog.WithPrettyPrint())
+	logExporter, err := stdoutlog.New()
 	if err != nil {
 		return nil, err
 	}
