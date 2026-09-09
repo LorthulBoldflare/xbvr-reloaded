@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -43,42 +42,22 @@ type RequestFileList struct {
 
 type FilesResource struct{}
 
-func (i FilesResource) WebService() *restful.WebService {
-	tags := []string{"Files"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/files").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/list").To(i.listFiles).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/match").To(i.matchFile).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/unmatch").To(i.unmatchFile).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/file/{file-id}").To(i.getFile).
-		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.File{}))
-
-	ws.Route(ws.DELETE("/file/{file-id}").To(i.removeFile).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	return ws
+func (i FilesResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.POST("/list", i.listFiles)
+	r.POST("/match", i.matchFile)
+	r.POST("/unmatch", i.unmatchFile)
+	r.GET("/file/:file-id", i.getFile)
+	r.DELETE("/file/:file-id", i.removeFile)
 }
 
-func (i FilesResource) getFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i FilesResource) getFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.getFile")
 	defer span.End()
 	var file models.File
 
-	id, err := strconv.Atoi(req.PathParameter("file-id"))
+	id, err := strconv.Atoi(c.Param("file-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse file id", "error", err)
 		return
@@ -86,17 +65,17 @@ func (i FilesResource) getFile(req *restful.Request, resp *restful.Response) {
 
 	_ = file.GetIfExistByPK(ctx, uint(id))
 
-	resp.WriteHeaderAndEntity(http.StatusOK, file)
+	c.JSON(http.StatusOK, file)
 }
 
-func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i FilesResource) listFiles(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.listFiles")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestFileList
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -223,15 +202,15 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 
 	tx.Find(&files)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, files)
+	c.JSON(http.StatusOK, files)
 }
 
-func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i FilesResource) matchFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.matchFile")
 	defer span.End()
 	var r RequestMatchFile
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -242,7 +221,7 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }
 
 // MatchFileToScene assigns a file (by primary key) to a scene (by its string
@@ -296,14 +275,14 @@ func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) (retErr 
 	return nil
 }
 
-func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i FilesResource) unmatchFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.unmatchFile")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestUnmatchFile
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -356,19 +335,19 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 		scene.UpdateStatus(ctx)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i FilesResource) removeFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.removeFile")
 	defer span.End()
-	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	fileId, err := strconv.Atoi(c.Param("file-id"))
 	if err != nil {
 		return
 	}
 	scene := removeFileByFileId(ctx, uint(fileId))
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 func removeFileByFileId(ctx context.Context, fileId uint) models.Scene {
 	ctx, span := XBVRTrace.Start(ctx, "api.removeFileByFileId")

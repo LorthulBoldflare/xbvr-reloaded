@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -40,49 +39,25 @@ type ResponseAkas struct {
 
 type AkaResource struct{}
 
-func (i AkaResource) WebService() *restful.WebService {
-	tags := []string{"Aka"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/aka").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/list").To(i.getAkas).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.POST("/create").To(i.createAkaGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/delete").To(i.deleteAka).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/{aka-id}").To(i.getAka).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/add").To(i.addToAkaGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/remove").To(i.removeFromAkaGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-	return ws
+func (i AkaResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/list", i.getAkas)
+	r.POST("/create", i.createAkaGroup)
+	r.POST("/delete", i.deleteAka)
+	r.GET("/:aka-id", i.getAka)
+	r.POST("/add", i.addToAkaGroup)
+	r.POST("/remove", i.removeFromAkaGroup)
 }
 
-func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) createAkaGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.createAkaGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -138,7 +113,7 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 			Aka:    aka,
 		}
 		RefreshAka(ctx, &aka)
-		resp.WriteHeaderAndEntity(ret, createResp)
+		c.JSON(ret, createResp)
 		return
 	}
 
@@ -149,17 +124,17 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 	}
 
 	externalreference.LinkOnXbvrAkaGroups(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 }
 
-func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) deleteAka(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.deleteAka")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteAka
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -181,13 +156,13 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
-		resp.WriteHeaderAndEntity(http.StatusNotFound, nil)
+		c.JSON(http.StatusNotFound, nil)
 		return
 	}
 
 	db.Model(&aka).Association("Akas").Clear() // delete aka links with actors
 	gorm.G[models.Aka](db).Where("id = ?", aka.ID).Delete(ctx)
-	defer resp.WriteHeaderAndEntity(http.StatusOK, aka)
+	defer c.JSON(http.StatusOK, aka)
 
 	var akaActor models.Actor
 	akaActor.ID = aka.AkaActorId
@@ -196,22 +171,22 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 	aka.UpdateAkaSceneCastRecords(ctx)
 }
 
-func (i AkaResource) getAkas(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) getAkas(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.getAkas")
 	defer span.End()
 	var akas []models.Aka
 	db, _ := models.GetDB(ctx)
 
 	akas, _ = gorm.G[models.Aka](db).Preload("Actors", nil).Find(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, akas)
+	c.JSON(http.StatusOK, akas)
 }
 
-func (i AkaResource) getAka(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) getAka(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.getAka")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("aka-id"))
+	sceneId, err := strconv.Atoi(c.Param("aka-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -220,18 +195,18 @@ func (i AkaResource) getAka(req *restful.Request, resp *restful.Response) {
 	var aka models.Aka
 	_ = aka.GetIfExistByPK(ctx, uint(sceneId))
 
-	resp.WriteHeaderAndEntity(http.StatusOK, aka)
+	c.JSON(http.StatusOK, aka)
 }
 
-func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) removeFromAkaGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.removeFromAkaGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -268,7 +243,7 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 			Status: "A Group needs at least 2 actors. Delete the group instead",
 			Aka:    aka,
 		}
-		resp.WriteHeaderAndEntity(ret, createResp)
+		c.JSON(ret, createResp)
 		return
 	}
 
@@ -296,7 +271,7 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 			Status: strings.Join(errors, ","),
 			Aka:    aka,
 		}
-		resp.WriteHeaderAndEntity(ret, createResp)
+		c.JSON(ret, createResp)
 		return
 	}
 
@@ -304,19 +279,19 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 		Aka: aka,
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 
 }
 
-func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i AkaResource) addToAkaGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.addToAkaGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditAkaMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -382,7 +357,7 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 			Status: strings.Join(errors, ","),
 			Aka:    aka,
 		}
-		resp.WriteHeaderAndEntity(ret, createResp)
+		c.JSON(ret, createResp)
 		return
 	}
 
@@ -390,7 +365,7 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 		Aka: aka,
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 
 }
 func RefreshAka(ctx context.Context, aka *models.Aka) {

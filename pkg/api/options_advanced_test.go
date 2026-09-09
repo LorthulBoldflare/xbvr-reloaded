@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -42,13 +42,13 @@ func setupAdvancedSaveDB(t *testing.T) {
 func saveAdvanced(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	container.Add(ConfigResource{}.WebService())
+	r := gin.New()
+	ConfigResource{}.RegisterRoutes(r.Group("/api/options"))
 
 	req := httptest.NewRequest(http.MethodPut, "http://xbvr.local/api/options/interface/advanced", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 

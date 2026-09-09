@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gorilla/mux"
+	"github.com/gin-gonic/gin"
 )
 
 // Behaviour tests for /img/<context>/<options>/<url>, one per call-site
@@ -27,12 +27,12 @@ import (
 // path; imageproxy maps upstream 404 → client 404). Live tests always run —
 // they require network access by design decision.
 
-// mockImgHandler mounts the production /img handler chain on a mux router
+// mockImgHandler mounts the production /img handler chain on a gin engine
 // exactly like StartServer does — newImageProxyBackends + newImageProxyHandler
-// registered via PathPrefix("/img/"), with SkipClean(true) so remote URLs
+// registered via Any("/img/*rest"), with default path handling so remote URLs
 // containing "://" survive routing — so the suite exercises the real wiring
 // AND the routing layer: ForceCache, FollowRedirects, NopCache routing, the
-// ForceShortCacheHandler wrapper, and PathPrefix matching. Only the disk
+// ForceShortCacheHandler wrapper, and catch-all matching. Only the disk
 // cache location is swapped for a test temp dir, and skipBlocklist is true
 // so loopback httptest upstreams are reachable (DenyHosts coverage lives in
 // TestImageProxyBehaviourProductionBackendsDenyInternalTargets, which uses
@@ -41,9 +41,13 @@ func mockImgHandler(t *testing.T) (h http.Handler, cacheDir string) {
 	t.Helper()
 	cacheDir = t.TempDir()
 	caching, noCache := newImageProxyBackends(context.Background(), cacheDir, true)
-	r := mux.NewRouter()
-	r.PathPrefix("/img/").Handler(newImageProxyHandler(context.Background(), caching, noCache))
-	r.SkipClean(true)
+	r := gin.New()
+	// Mirror the production engine: no trailing-slash redirect, so the bare
+	// "/img" path is a router-level 404 rather than a 301 to "/img/".
+	r.RedirectTrailingSlash = false
+	r.RedirectFixedPath = false
+	r.HandleMethodNotAllowed = true
+	r.Any("/img/*rest", gin.WrapH(newImageProxyHandler(context.Background(), caching, noCache)))
 	return r, cacheDir
 }
 

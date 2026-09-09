@@ -17,8 +17,7 @@ import (
 	"sync"
 
 	"github.com/dustin/go-humanize"
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/markphelps/optional"
 	"github.com/tidwall/gjson"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -127,7 +126,7 @@ type heresphereRequestBodyKeyT struct{}
 
 var heresphereRequestBodyKey heresphereRequestBodyKeyT
 
-func getHeresphereRequestBody(ctx context.Context, req *restful.Request) []byte {
+func getHeresphereRequestBody(ctx context.Context) []byte {
 	ctx, span := XBVRTrace.Start(ctx, "api.getHeresphereRequestBody")
 	defer span.End()
 	if body, ok := ctx.Value(heresphereRequestBodyKey).([]byte); ok {
@@ -136,13 +135,13 @@ func getHeresphereRequestBody(ctx context.Context, req *restful.Request) []byte 
 	return nil
 }
 
-func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
-	ctx := req.Request.Context()
-	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereAuthFilter")
+func heresphereAuthFilter(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.heresphereAuthFilter")
 	defer span.End()
-	requestBody, _ := io.ReadAll(req.Request.Body)
-	req.Request = req.Request.WithContext(context.WithValue(req.Request.Context(), heresphereRequestBodyKey, requestBody))
-	e := authlog.Start(ctx, "heresphere", req.Request, requestBody)
+	requestBody, _ := io.ReadAll(c.Request.Body)
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), heresphereRequestBodyKey, requestBody))
+	e := authlog.Start(ctx, "heresphere", c.Request, requestBody)
 	defer e.Done()
 
 	if isDeoAuthEnabled(ctx) {
@@ -178,63 +177,43 @@ func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *r
 					},
 				},
 			}
-			resp.WriteHeaderAndEntity(http.StatusOK, unauthLib)
+			c.Abort()
+			c.JSON(http.StatusOK, unauthLib)
 			return
 		}
 	} else {
 		e.Note("player auth disabled, allowing request")
 	}
-	setPlayerSessionCookie(ctx, e, resp)
-	chain.ProcessFilter(req, resp)
+	setPlayerSessionCookie(ctx, e, c.Writer)
+	c.Next()
 }
 
-func HeresphereResponseFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
-	ctx := req.Request.Context()
-	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResponseFilter")
+func heresphereResponseFilter(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.heresphereResponseFilter")
 	defer span.End()
-	resp.AddHeader("HereSphere-JSON-Version", "1")
-	chain.ProcessFilter(req, resp)
+	c.Header("HereSphere-JSON-Version", "1")
+	c.Next()
 }
 
 type HeresphereResource struct{}
 
-func (i HeresphereResource) WebService() *restful.WebService {
-	tags := []string{"HereSphere"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/heresphere").
-		Filter(HeresphereResponseFilter).
-		Consumes(restful.MIME_JSON, "application/x-www-form-urlencoded").
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.HEAD("/").To(i.getHeresphereLibrary))
-
-	ws.Route(ws.GET("/").Filter(HeresphereAuthFilter).To(i.getHeresphereLibrary).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoLibrary{}))
-	ws.Route(ws.POST("/").Filter(HeresphereAuthFilter).To(i.getHeresphereLibrary).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoLibrary{}))
-
-	ws.Route(ws.GET("/{scene-id}").Filter(HeresphereAuthFilter).To(i.getHeresphereScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoScene{}))
-	ws.Route(ws.POST("/{scene-id}").Filter(HeresphereAuthFilter).To(i.getHeresphereScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoScene{}))
-
-	ws.Route(ws.GET("/file/{file-id}").Filter(HeresphereAuthFilter).To(i.getHeresphereFile).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoScene{}))
-	ws.Route(ws.POST("file/{file-id}").Filter(HeresphereAuthFilter).To(i.getHeresphereFile).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(DeoScene{}))
-	return ws
+func (i HeresphereResource) RegisterRoutes(g *gin.RouterGroup) {
+	// The HereSphere-JSON-Version header applies to every response, including
+	// the unauthenticated HEAD probe.
+	g.Use(heresphereResponseFilter)
+	r := RR{g}
+	r.HEAD("", i.getHeresphereLibrary)
+	r.GET("", heresphereAuthFilter, i.getHeresphereLibrary)
+	r.POST("", heresphereAuthFilter, i.getHeresphereLibrary)
+	r.GET("/:scene-id", heresphereAuthFilter, i.getHeresphereScene)
+	r.POST("/:scene-id", heresphereAuthFilter, i.getHeresphereScene)
+	r.GET("/file/:file-id", heresphereAuthFilter, i.getHeresphereFile)
+	r.POST("/file/:file-id", heresphereAuthFilter, i.getHeresphereFile)
 }
 
-func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i HeresphereResource) getHeresphereFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereFile")
 	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
@@ -242,8 +221,8 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 	}
 
 	var requestData HereSphereAuthRequest
-	if err := json.Unmarshal(getHeresphereRequestBody(ctx, req), &requestData); err != nil {
-		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", req.Request.RequestURI)
+	if err := json.Unmarshal(getHeresphereRequestBody(ctx), &requestData); err != nil {
+		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", c.Request.RequestURI)
 	}
 
 	dnt := ""
@@ -253,7 +232,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 
 	db, _ := models.GetDB(ctx)
 
-	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	fileId, err := strconv.Atoi(c.Param("file-id"))
 	if err != nil {
 		return
 	}
@@ -277,7 +256,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 				Height:     height,
 				Width:      width,
 				Size:       file.Size,
-				URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, req), req.Request.Host, file.ID, dnt),
+				URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
 			},
 		},
 	})
@@ -286,7 +265,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 		Access:               1,
 		Title:                file.Filename,
 		Description:          file.Filename,
-		ThumbnailImage:       getProto(ctx, req) + "://" + req.Request.Host + "/ui/images/blank.png",
+		ThumbnailImage:       getProto(ctx, c) + "://" + c.Request.Host + "/ui/images/blank.png",
 		DateReleased:         file.CreatedTime.Format("2006-01-02"),
 		DateAdded:            file.CreatedTime.Format("2006-01-02"),
 		DurationMilliseconds: uint(file.VideoDuration * 1000),
@@ -297,11 +276,11 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 		removeFileByFileId(ctx, file.ID)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, video)
+	c.JSON(http.StatusOK, video)
 }
 
-func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i HeresphereResource) getHeresphereScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereScene")
 	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
@@ -310,11 +289,11 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 
 	var requestData HereSphereAuthRequest
 
-	if err := json.Unmarshal(getHeresphereRequestBody(ctx, req), &requestData); err != nil {
-		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", req.Request.RequestURI)
+	if err := json.Unmarshal(getHeresphereRequestBody(ctx), &requestData); err != nil {
+		slog.WarnContext(ctx, "Error decoding heresphere api POST request", "error", err, "uri", c.Request.RequestURI)
 	}
 
-	sceneID := req.PathParameter("scene-id")
+	sceneID := c.Param("scene-id")
 	if sceneID == "" {
 		return
 	}
@@ -394,7 +373,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 					Height:     height,
 					Width:      width,
 					Size:       file.Size,
-					URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, req), req.Request.Host, file.ID, dnt),
+					URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
 				},
 			},
 		}
@@ -610,7 +589,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		addFeatureTag("Is scripted")
 		heresphereScriptFiles = append(heresphereScriptFiles, HeresphereScript{
 			Name: file.Filename,
-			URL:  fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, file.ID),
+			URL:  fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, c), c.Request.Host, file.ID),
 		})
 
 		if scene.HumanScript {
@@ -653,7 +632,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		heresphereSubtitlesFiles = append(heresphereSubtitlesFiles, HeresphereSubtitles{
 			Name:     file.Filename,
 			Language: getLanguage(file.Filename),
-			URL:      fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, file.ID),
+			URL:      fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, c), c.Request.Host, file.ID),
 		})
 	}
 
@@ -667,7 +646,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 
 	if len(hspFiles) > 0 {
 		addFeatureTag("Has HSP file")
-		hspUrl = fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, req), req.Request.Host, hspFiles[0].ID)
+		hspUrl = fmt.Sprintf("%v://%v/api/dms/file/%v", getProto(ctx, c), c.Request.Host, hspFiles[0].ID)
 	}
 
 	var projection string = "equirectangular"
@@ -737,12 +716,12 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	title := scene.Title
-	thumbnailURL := getProto(ctx, req) + "://" + req.Request.Host + "/img/scene-" + scene.SceneID + "/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
+	thumbnailURL := getProto(ctx, c) + "://" + c.Request.Host + "/img/scene-" + scene.SceneID + "/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
 
 	if scene.IsScripted {
 		title = scene.GetFunscriptTitle(ctx)
 		if config.Config.Interfaces.DeoVR.RenderHeatmaps {
-			thumbnailURL = getProto(ctx, req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
+			thumbnailURL = getProto(ctx, c) + "://" + c.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
 		}
 	}
 
@@ -803,10 +782,10 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	if scene.HasVideoPreview {
-		video.ThumbnailVideo = fmt.Sprintf("%v://%v/api/dms/preview/%v", getProto(ctx, req), req.Request.Host, scene.SceneID)
+		video.ThumbnailVideo = fmt.Sprintf("%v://%v/api/dms/preview/%v", getProto(ctx, c), c.Request.Host, scene.SceneID)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, video)
+	c.JSON(http.StatusOK, video)
 }
 
 func copyVideoSourceResponse(ctx context.Context, sources models.VideoSourceResponse, media []HeresphereMedia) []HeresphereMedia {
@@ -1032,8 +1011,8 @@ func findEndPos(ctx context.Context, requestData HereSphereAuthRequest) float64 
 	return endpos
 }
 
-func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i HeresphereResource) getHeresphereLibrary(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereLibrary")
 	defer span.End()
 	slog.InfoContext(ctx, "getHeresphereLibrary called", "enabled", config.Config.Interfaces.DeoVR.Enabled)
@@ -1058,7 +1037,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 			list := models.QuerySceneIDs(ctx, r)
 
 			for i := range list {
-				list[i] = fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, req), req.Request.Host, list[i])
+				list[i] = fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, c), c.Request.Host, list[i])
 			}
 
 			sceneLists = append(sceneLists, HeresphereListScenes{
@@ -1080,7 +1059,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 	if len(unmatched) > 0 {
 		list := make([]string, len(unmatched))
 		for i := range unmatched {
-			url := fmt.Sprintf("%v://%v/heresphere/file/%v", getProto(ctx, req), req.Request.Host, unmatched[i].ID)
+			url := fmt.Sprintf("%v://%v/heresphere/file/%v", getProto(ctx, c), c.Request.Host, unmatched[i].ID)
 			list[i] = url
 		}
 
@@ -1104,7 +1083,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 					}
 				}
 				if !downloadTag {
-					url := fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, req), req.Request.Host, trailerlist[i].ID)
+					url := fmt.Sprintf("%v://%v/heresphere/%v", getProto(ctx, c), c.Request.Host, trailerlist[i].ID)
 					list = append(list, url)
 				}
 			}
@@ -1117,7 +1096,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 		}
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, HeresphereLibrary{
+	c.JSON(http.StatusOK, HeresphereLibrary{
 		Access:  1,
 		Library: sceneLists,
 	})

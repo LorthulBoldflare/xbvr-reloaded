@@ -16,8 +16,7 @@ import (
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/document"
 	index "github.com/blevesearch/bleve_index_api"
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/go-test/deep"
 	"github.com/mozillazg/go-slugify"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -106,86 +105,34 @@ type ResponseGetAlternateSources struct {
 
 type SceneResource struct{}
 
-func (i SceneResource) WebService() *restful.WebService {
-	tags := []string{"Scene"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/scene").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/filters").To(i.getFilters).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetFilters{}))
-
-	ws.Route(ws.POST("/list").To(i.getScenes).
-		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.GET("/search").To(i.searchSceneIndex).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.GET("/searchfields").To(i.getSearchFields).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.POST("/create").To(i.createCustomScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/delete").To(i.deleteScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/{scene-id}/cuepoint").To(i.addSceneCuepoint).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.DELETE("/{scene-id}/cuepoint/{cuepoint-id}").To(i.deleteSceneCuepoint).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/rate/{scene-id}").To(i.rateScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/selectscript/{scene-id}").To(i.selectScript).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/edit/{scene-id}").To(i.editScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.DELETE("/{scene-id}/preview").To(i.deleteScenePreview).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/toggle").To(i.toggleList).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.GET("/{scene-id}").To(i.getScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.GET("/alternate_source/{scene-id}").To(i.getSceneAlternateSources).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetAlternateSources{}))
-
-	return ws
+func (i SceneResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/filters", i.getFilters)
+	r.POST("/list", i.getScenes)
+	r.GET("/search", i.searchSceneIndex)
+	r.GET("/searchfields", i.getSearchFields)
+	r.POST("/create", i.createCustomScene)
+	r.POST("/delete", i.deleteScene)
+	r.POST("/:scene-id/cuepoint", i.addSceneCuepoint)
+	r.DELETE("/:scene-id/cuepoint/:cuepoint-id", i.deleteSceneCuepoint)
+	r.POST("/rate/:scene-id", i.rateScene)
+	r.POST("/selectscript/:scene-id", i.selectScript)
+	r.POST("/edit/:scene-id", i.editScene)
+	r.DELETE("/:scene-id/preview", i.deleteScenePreview)
+	r.POST("/toggle", i.toggleList)
+	r.GET("/alternate_source/:scene-id", i.getSceneAlternateSources)
+	r.GET("/:scene-id", i.getScene)
 }
 
-func (i SceneResource) createCustomScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) createCustomScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.createCustomScene")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	// Get request data
 	var r RequestCustomScene
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -230,17 +177,17 @@ func (i SceneResource) createCustomScene(req *restful.Request, resp *restful.Res
 	scenes := []models.Scene{resultingScene}
 	tasks.IndexScenes(ctx, &scenes)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, resultingScene)
+	c.JSON(http.StatusOK, resultingScene)
 }
 
-func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) deleteScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.deleteScene")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteScene
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -259,7 +206,7 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 		file.Save(ctx)
 	}
 	gorm.G[models.Scene](db).Where("id = ?", scene.ID).Delete(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
 // queryFilters returns the distinct sites, tags, cast members and release
@@ -320,19 +267,19 @@ func queryFilters(ctx context.Context, db *gorm.DB, isAvailable, isAccessible *b
 	return outSites, outTags, outCast, outRelease
 }
 
-func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) getFilters(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.getFilters")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var isAvailable, isAccessible *bool
-	if v := req.QueryParameter("is_available"); v != "" {
+	if v := c.Query("is_available"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			isAvailable = &b
 		}
 	}
-	if v := req.QueryParameter("is_accessible"); v != "" {
+	if v := c.Query("is_accessible"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			isAccessible = &b
 		}
@@ -472,7 +419,7 @@ func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) 
 		outCuepoints = append(outCuepoints, r.Result)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, ResponseGetFilters{
+	c.JSON(http.StatusOK, ResponseGetFilters{
 		Tags:          outTags,
 		Cast:          outCast,
 		Sites:         outSites,
@@ -483,16 +430,16 @@ func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) 
 	})
 }
 
-func (i SceneResource) getScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) getScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.getScene")
 	defer span.End()
 	var scene models.Scene
 
-	if strings.Contains(req.PathParameter("scene-id"), "-") {
-		scene.GetIfExist(ctx, req.PathParameter("scene-id"))
+	if strings.Contains(c.Param("scene-id"), "-") {
+		scene.GetIfExist(ctx, c.Param("scene-id"))
 	} else {
-		id, err := strconv.Atoi(req.PathParameter("scene-id"))
+		id, err := strconv.Atoi(c.Param("scene-id"))
 		if err != nil {
 			slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 			return
@@ -506,63 +453,63 @@ func (i SceneResource) getScene(req *restful.Request, resp *restful.Response) {
 		scene.DeoVRDeeplinkToken = config.DeoVRDeeplinkToken(ctx, scene.ID)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) deleteScenePreview(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) deleteScenePreview(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.deleteScenePreview")
 	defer span.End()
 	var scene models.Scene
 	db, _ := models.GetDB(ctx)
 
-	id, err := strconv.Atoi(req.PathParameter("scene-id"))
+	id, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
-		resp.WriteError(http.StatusBadRequest, err)
+		APIError(c, http.StatusBadRequest, err)
 		return
 	}
 
 	if _, err := gorm.G[models.Scene](db).Where("id = ?", id).First(ctx); err != nil {
 		slog.ErrorContext(ctx, "Failed to find scene", "error", err)
-		resp.WriteError(http.StatusNotFound, err)
+		APIError(c, http.StatusNotFound, err)
 		return
 	}
 
 	previewFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
 	if err := os.Remove(previewFile); err != nil && !os.IsNotExist(err) {
 		slog.ErrorContext(ctx, "Failed to remove preview file", "error", err)
-		resp.WriteError(http.StatusInternalServerError, err)
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
 	scene.HasVideoPreview = false
 	scene.Save(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) getScenes(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) getScenes(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.getScenes")
 	defer span.End()
 	var r models.RequestSceneList
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	out := models.QueryScenes(ctx, r, true)
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
-func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) toggleList(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.toggleList")
 	defer span.End()
 	var r RequestToggleList
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -610,25 +557,25 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 	scene.Save(ctx)
 }
 
-func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) getSearchFields(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.getSearchFields")
 	defer span.End()
-	q := req.QueryParameter("q")
+	q := c.Query("q")
 	var results []ResponseSceneSearchValue
 
 	db, _ := models.GetDB(ctx)
 
 	if models.CheckLock(ctx, "index") {
 		results = append(results, ResponseSceneSearchValue{"Error", "Search indexes locked - reindex in progress"})
-		resp.WriteHeaderAndEntity(http.StatusOK, results)
+		c.JSON(http.StatusOK, results)
 		return
 	}
 
 	idx, err := tasks.GetSharedIndex(ctx, "scenes")
 	if err != nil {
 		results = append(results, ResponseSceneSearchValue{"Error opening indexs", err.Error()})
-		resp.WriteHeaderAndEntity(http.StatusOK, results)
+		c.JSON(http.StatusOK, results)
 		return
 	}
 
@@ -663,14 +610,14 @@ func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Respo
 			})
 		})
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, results)
+	c.JSON(http.StatusOK, results)
 }
 
-func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) searchSceneIndex(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.searchSceneIndex")
 	defer span.End()
-	q := req.QueryParameter("q")
+	q := c.Query("q")
 
 	db, _ := models.GetDB(ctx)
 	var scenes []models.Scene
@@ -785,21 +732,21 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		scenes = append(scenes, scene)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, ResponseGetScenes{Results: len(scenes), Scenes: scenes})
+	c.JSON(http.StatusOK, ResponseGetScenes{Results: len(scenes), Scenes: scenes})
 }
 
-func (i SceneResource) addSceneCuepoint(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) addSceneCuepoint(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.addSceneCuepoint")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
+	sceneId, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSceneCuepoint
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -821,20 +768,20 @@ func (i SceneResource) addSceneCuepoint(req *restful.Request, resp *restful.Resp
 		scene.GetIfExistByPK(ctx, uint(sceneId))
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) deleteSceneCuepoint(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.deleteSceneCuepoint")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
+	sceneId, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
-	cuepointId, err := strconv.Atoi(req.PathParameter("cuepoint-id"))
+	cuepointId, err := strconv.Atoi(c.Param("cuepoint-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse cuepoint id", "error", err)
 		return
@@ -845,7 +792,7 @@ func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.R
 	_, err = gorm.G[models.SceneCuepoint](db).Where("id = ?", cuepointId).First(ctx)
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		resp.WriteHeader(http.StatusNotFound)
+		c.Status(http.StatusNotFound)
 		return
 	}
 
@@ -855,21 +802,21 @@ func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.R
 	var scene models.Scene
 	_ = scene.GetIfExistByPK(ctx, uint(sceneId))
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) rateScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) rateScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.rateScene")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
+	sceneId, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSetSceneRating
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -882,21 +829,21 @@ func (i SceneResource) rateScene(req *restful.Request, resp *restful.Response) {
 		scene.Save(ctx)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) selectScript(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) selectScript(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.selectScript")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
+	sceneId, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestSelectScript
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -921,21 +868,21 @@ func (i SceneResource) selectScript(req *restful.Request, resp *restful.Response
 		_ = scene.GetIfExistByPK(ctx, uint(sceneId))
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) editScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.editScene")
 	defer span.End()
-	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
+	sceneId, err := strconv.Atoi(c.Param("scene-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 		return
 	}
 
 	var r RequestEditSceneDetails
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -947,7 +894,7 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
 // ApplySceneEdit applies scene detail edits (as sent by the EditScene modal)
@@ -1145,18 +1092,18 @@ func ProcessTagChanges(ctx context.Context, scene *models.Scene, tags *[]string,
 		}
 	}
 }
-func (i SceneResource) getSceneAlternateSources(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i SceneResource) getSceneAlternateSources(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.SceneResource.getSceneAlternateSources")
 	defer span.End()
 	var extref models.ExternalReferenceLink
 	var refs []models.ExternalReferenceLink
 	var ressults []ResponseGetAlternateSources
 
-	if strings.Contains(req.PathParameter("scene-id"), "-") {
-		refs = extref.FindByInternalName(ctx, "scenes", req.PathParameter("scene-id"))
+	if strings.Contains(c.Param("scene-id"), "-") {
+		refs = extref.FindByInternalName(ctx, "scenes", c.Param("scene-id"))
 	} else {
-		id, err := strconv.Atoi(req.PathParameter("scene-id"))
+		id, err := strconv.Atoi(c.Param("scene-id"))
 		if err != nil {
 			slog.ErrorContext(ctx, "Failed to parse scene id", "error", err)
 			return
@@ -1177,5 +1124,5 @@ func (i SceneResource) getSceneAlternateSources(req *restful.Request, resp *rest
 		}
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, ressults)
+	c.JSON(http.StatusOK, ressults)
 }

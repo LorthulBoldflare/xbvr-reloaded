@@ -10,16 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	auth "github.com/abbot/go-http-auth"
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
-	restfullog "github.com/emicklei/go-restful/v3/log"
-	"github.com/go-openapi/spec"
-	"github.com/gorilla/mux"
+	"github.com/gin-contrib/gzip"
+	"github.com/gin-gonic/gin"
 	"github.com/gregjones/httpcache/diskcache"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/peterbourgon/diskv"
-	"github.com/rs/cors"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"willnorris.com/go/imageproxy"
 
 	"github.com/xbapps/xbvr/pkg/api"
@@ -40,47 +36,6 @@ import (
 var (
 	httpRequestsCounter, _ = Meter().Int64Counter("xbvr.http.requests", metric.WithDescription("Number of HTTP requests served (UI, API, media)"))
 )
-
-func authHandle(ctx context.Context, pattern string, authEnabled bool, authSecret auth.SecretProvider, handler http.Handler) {
-	ctx, span := XBVRTrace.Start(ctx, "server.authHandle")
-	defer span.End()
-	if authEnabled {
-		authenticator := auth.NewBasicAuthenticator("default", authSecret)
-		basicWrapped := authenticator.Wrap(func(res http.ResponseWriter, req *auth.AuthenticatedRequest) {
-			http.StripPrefix(pattern, handler).ServeHTTP(res, &req.Request)
-		})
-		// A valid player-session cookie (minted by a native DeoVR/HereSphere
-		// login) is accepted as an alternative to Basic Auth, so the headset
-		// browser reaches the Web UI without a second login.
-		http.HandleFunc(pattern, func(res http.ResponseWriter, req *http.Request) {
-			reqCtx := req.Context()
-			e := authlog.Start(reqCtx, "ui", req, nil)
-			defer e.Done()
-			markPresented(reqCtx, e, req)
-			if hasValidPlayerSession(reqCtx, req) {
-				e.AuthMethod = "cookie"
-				e.AuthResult = "accepted"
-				http.StripPrefix(pattern, handler).ServeHTTP(res, req)
-				return
-			}
-			// The player credential pair (DeoVR/HereSphere) is accepted as an
-			// alternative to the UI credentials, and mints the session cookie
-			// so the Basic prompt does not reappear for every asset.
-			if user, password, ok := req.BasicAuth(); ok && checkPlayerBasicAuth(reqCtx, user, password) {
-				e.AuthMethod = "basic-player"
-				e.AuthUser = user
-				e.AuthResult = "success"
-				setPlayerSessionCookie(reqCtx, e, res)
-				http.StripPrefix(pattern, handler).ServeHTTP(res, req)
-				return
-			}
-			e.Note("delegating to basic auth (UI credentials)")
-			basicWrapped(res, req)
-		})
-	} else {
-		http.Handle(pattern, http.StripPrefix(pattern, handler))
-	}
-}
 
 func StartServer(ctx context.Context, version, commit, branch, date string) {
 	ctx, span := XBVRTrace.Start(ctx, "server.StartServer")
@@ -116,119 +71,8 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 
 	models.InitSites(ctx)
 
-	restful.DefaultContainer.EnableContentEncoding(true)
-	restful.DefaultContainer.Filter(apiAuthFilter)
-	// go-restful logs package-internally (duplicate routes, compressor
-	// failures, invalid paths); bridge it into slog instead of its default
-	// stderr logger.
-	restfullog.SetLogger(common.StdLogBridge{Source: "restful", Level: slog.LevelWarn})
-
-	// API endpoints
-	ws := new(restful.WebService)
-	ws.Route(ws.GET("/").To(func(req *restful.Request, resp *restful.Response) {
-		// Everyone lands on the login page first; a valid session cookie
-		// there forwards straight to the Web UI.
-		e := authlog.Start(req.Request.Context(), "root", req.Request, nil)
-		e.PlayerClient = isPlayerClient(req.Request.Context(), req.Request)
-		e.RedirectTo = "/login"
-		e.Done()
-		resp.AddHeader("Location", "/login")
-		resp.WriteHeader(http.StatusFound)
-	}))
-
-	restful.Add(ws)
-	restful.Add(api.SceneResource{}.WebService())
-	restful.Add(api.ActorResource{}.WebService())
-	restful.Add(api.TaskResource{}.WebService())
-	restful.Add(api.DMSResource{}.WebService())
-	restful.Add(api.ConfigResource{}.WebService())
-	restful.Add(api.FilesResource{}.WebService())
-	restful.Add(api.DeoVRResource{}.WebService())
-	restful.Add(api.DeoVRDeeplinkResource{}.WebService())
-	restful.Add(api.HeresphereResource{}.WebService())
-	restful.Add(api.PlaylistResource{}.WebService())
-	restful.Add(api.AkaResource{}.WebService())
-	restful.Add(api.TagGroupResource{}.WebService())
-	restful.Add(api.ExternalReference{}.WebService())
-	restful.Add(api.BackupResource{}.WebService())
-
-	restConfig := restfulspec.Config{
-		WebServices: restful.RegisteredWebServices(),
-		APIPath:     "/api.json",
-		PostBuildSwaggerObjectHandler: func(swo *spec.Swagger) {
-			e := spec.VendorExtensible{}
-			e.AddExtension("x-logo", map[string]interface{}{
-				"url": "/ui/icons/xbvr-512.png",
-			})
-
-			swo.Info = &spec.Info{
-				InfoProps: spec.InfoProps{
-					Title:   "XBVR API",
-					Version: common.CurrentVersion,
-				},
-				VendorExtensible: e,
-			}
-			swo.Tags = []spec.Tag{
-				{
-					TagProps: spec.TagProps{
-						Name:        "Config",
-						Description: "Endpoints used by options screen",
-					},
-				},
-				{
-					TagProps: spec.TagProps{
-						Name:        "DeoVR",
-						Description: "Endpoints for interfacing with DeoVR player",
-					},
-				},
-				{
-					TagProps: spec.TagProps{
-						Name:        "HereSphere",
-						Description: "Endpoints for interfacing with HereSphere player",
-					},
-				},
-			}
-		},
-	}
-	restful.Add(restfulspec.NewOpenAPIService(restConfig))
-
-	// Static files
-	authHandle(ctx, "/ui/", common.IsUIAuthEnabled(ctx), common.GetUISecret, http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))
-	// New SPA (React), same auth semantics as /ui/.
-	authHandle(ctx, "/web/", common.IsUIAuthEnabled(ctx), common.GetUISecret, web.GetHandler(common.EnvConfig.Debug))
-
-	// Login page (issues the xbvr_player_session cookie). Standalone
-	// handler: reachable without prior auth, open to all clients.
-	http.HandleFunc("/login", loginHandler)
-
-	// Imageproxy. Two backends behind the context handler: a persistent disk
-	// cache for attributed requests, and a NopCache for zero-id (unattributed,
-	// transient) requests. See ImageProxyContextHandler for the routing rule.
-	r := mux.NewRouter()
-	cachingProxy, noCacheProxy := newImageProxyBackends(ctx, filepath.Join(common.AppDir, "imageproxy"), false)
-	r.PathPrefix("/img/").Handler(newImageProxyHandler(ctx, cachingProxy, noCacheProxy))
-	hmp := NewHeatmapThumbnailProxy(cachingProxy, diskCache(ctx, filepath.Join(common.AppDir, "heatmapthumbnailproxy")))
-	r.PathPrefix("/imghm/").Handler(http.StripPrefix("/imghm", hmp))
-	downloadhandler := DownloadHandler{}
-	r.PathPrefix("/download/").Handler(http.StripPrefix("/download/", downloadhandler))
-	myfileshandler := MyFilesHandler{}
-	r.PathPrefix("/myfiles/").Handler(http.StripPrefix("/myfiles/", myfileshandler))
-	r.SkipClean(true)
-
-	r.PathPrefix("/").Handler(http.DefaultServeMux)
-
-	// CORS
-	handler := cors.Default().Handler(r)
-
-	// MCP endpoint (Streamable HTTP). Only served when UI auth is enabled —
-	// without UI credentials there would be no bearer token to protect it,
-	// so the route is not registered at all (requests fall through to 404).
-	// See mcpAuthMiddleware for the token check.
-	if common.IsUIAuthEnabled(ctx) {
-		mcpServer := newMCPServer(ctx, version)
-		http.Handle("/mcp", mcpAuthMiddleware(ctx, mcp.NewStreamableHTTPHandler(
-			func(r *http.Request) *mcp.Server { return mcpServer }, nil)))
-	}
+	// CORS — hand-rolled wrapper replicating rs/cors Default() wire behaviour.
+	handler := corsWrapper(buildRouter(ctx, version))
 
 	slog.InfoContext(ctx, "XBVR starting", "version", version, "build_date", date)
 
@@ -280,6 +124,108 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 			os.Exit(1)
 		}
 	}
+}
+
+// buildRouter constructs the gin engine that is XBVR's single top-level
+// router. Extracted from StartServer so tests can assert the exact
+// registered route table (golden route test).
+//
+// Engine behaviour contract (parity with the previous go-restful/mux stack):
+//   - RedirectTrailingSlash=false: resources dual-register both slash forms
+//     (see api.RR), so /x and /x/ are served directly with no redirect.
+//   - HandleMethodNotAllowed=true: wrong method on an existing path → 405.
+//   - RemoveExtraSlash=false: media/proxy handlers read the raw URL path
+//     (remote URLs containing "://" must survive routing).
+func buildRouter(ctx context.Context, version string) *gin.Engine {
+	ctx, span := XBVRTrace.Start(ctx, "server.buildRouter")
+	defer span.End()
+
+	// Release mode keeps gin's own stdout chatter off (slog owns all output);
+	// otelgin roots every request's span tree; recovery records panics through
+	// slog + the otel span.
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.RedirectTrailingSlash = false
+	r.RedirectFixedPath = false
+	r.HandleMethodNotAllowed = true
+	r.RemoveExtraSlash = false
+	r.Use(otelgin.Middleware("xbvr"))
+	r.Use(recoveryMiddleware)
+
+	gzipMw := gzip.Gzip(gzip.DefaultCompression)
+
+	// API endpoints. apiAuthMiddleware self-exempts /api/dms/; the DMS group
+	// is registered separately so streaming responses skip gzip.
+	apiG := r.Group("/api", apiAuthMiddleware, gzipMw)
+	api.SceneResource{}.RegisterRoutes(apiG.Group("/scene"))
+	api.ActorResource{}.RegisterRoutes(apiG.Group("/actor"))
+	api.TaskResource{}.RegisterRoutes(apiG.Group("/task"))
+	api.ConfigResource{}.RegisterRoutes(apiG.Group("/options"))
+	api.FilesResource{}.RegisterRoutes(apiG.Group("/files"))
+	api.PlaylistResource{}.RegisterRoutes(apiG.Group("/playlist"))
+	api.AkaResource{}.RegisterRoutes(apiG.Group("/aka"))
+	api.TagGroupResource{}.RegisterRoutes(apiG.Group("/tag_group"))
+	api.ExternalReference{}.RegisterRoutes(apiG.Group("/extref"))
+	api.BackupResource{}.RegisterRoutes(apiG.Group("/backup"))
+	api.DeoVRDeeplinkResource{}.RegisterRoutes(apiG.Group("/deovr"))
+
+	dmsG := r.Group("/api/dms", apiAuthMiddleware)
+	api.DMSResource{}.RegisterRoutes(dmsG)
+
+	// Player endpoints live outside /api and use their own auth middleware.
+	api.DeoVRResource{}.RegisterRoutes(r.Group("/deovr", gzipMw))
+	api.HeresphereResource{}.RegisterRoutes(r.Group("/heresphere", gzipMw))
+
+	// Root: everyone lands on the login page first; a valid session cookie
+	// there forwards straight to the Web UI.
+	r.GET("/", func(c *gin.Context) {
+		e := authlog.Start(c.Request.Context(), "root", c.Request, nil)
+		e.PlayerClient = isPlayerClient(c.Request.Context(), c.Request)
+		e.RedirectTo = "/login"
+		e.Done()
+		c.Redirect(http.StatusFound, "/login")
+	})
+
+	// Static files. /ui and /web (no trailing slash) keep the previous 307
+	// redirect to the slash form; the redirect itself is unauthenticated, the
+	// target is not.
+	uiAuth := uiAuthMiddleware(ctx, common.IsUIAuthEnabled(ctx), common.GetUISecret)
+	r.GET("/ui", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/ui/") })
+	r.GET("/web", func(c *gin.Context) { c.Redirect(http.StatusTemporaryRedirect, "/web/") })
+	uiG := r.Group("/ui", uiAuth)
+	uiG.Any("/*filepath", gin.WrapH(http.StripPrefix("/ui/", http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))))
+	// New SPA (React), same auth semantics as /ui/.
+	webG := r.Group("/web", uiAuth)
+	webG.Any("/*filepath", gin.WrapH(http.StripPrefix("/web/", web.GetHandler(common.EnvConfig.Debug))))
+
+	// Login page (issues the xbvr_player_session cookie). Standalone
+	// handler: reachable without prior auth, open to all clients.
+	r.Any("/login", gin.WrapF(loginHandler))
+
+	// Imageproxy. Two backends behind the context handler: a persistent disk
+	// cache for attributed requests, and a NopCache for zero-id (unattributed,
+	// transient) requests. See ImageProxyContextHandler for the routing rule.
+	// These media surfaces intentionally carry no auth (unchanged behaviour).
+	cachingProxy, noCacheProxy := newImageProxyBackends(ctx, filepath.Join(common.AppDir, "imageproxy"), false)
+	r.Any("/img/*rest", gin.WrapH(newImageProxyHandler(ctx, cachingProxy, noCacheProxy)))
+	hmp := NewHeatmapThumbnailProxy(cachingProxy, diskCache(ctx, filepath.Join(common.AppDir, "heatmapthumbnailproxy")))
+	r.Any("/imghm/*rest", gin.WrapH(http.StripPrefix("/imghm", hmp)))
+	downloadhandler := DownloadHandler{}
+	r.Any("/download/*rest", gin.WrapH(http.StripPrefix("/download/", downloadhandler)))
+	myfileshandler := MyFilesHandler{}
+	r.Any("/myfiles/*rest", gin.WrapH(http.StripPrefix("/myfiles/", myfileshandler)))
+
+	// MCP endpoint (Streamable HTTP). Only served when UI auth is enabled —
+	// without UI credentials there would be no bearer token to protect it,
+	// so the route is not registered at all (requests fall through to 404).
+	// See mcpAuthMiddleware for the token check.
+	if common.IsUIAuthEnabled(ctx) {
+		mcpServer := newMCPServer(ctx, version)
+		r.Any("/mcp", gin.WrapH(mcpAuthMiddleware(ctx, mcp.NewStreamableHTTPHandler(
+			func(req *http.Request) *mcp.Server { return mcpServer }, nil))))
+	}
+
+	return r
 }
 
 // metricMiddleware counts every HTTP request served by XBVR (UI, API, media),

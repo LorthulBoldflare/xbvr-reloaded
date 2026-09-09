@@ -5,9 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
-
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"gorm.io/gorm"
@@ -23,45 +21,21 @@ type CreateUpdatePlaylistRequest struct {
 
 type PlaylistResource struct{}
 
-func (i PlaylistResource) WebService() *restful.WebService {
-	tags := []string{"Playlist"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/playlist").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("").To(i.listPlaylists).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes([]models.Playlist{}))
-
-	ws.Route(ws.GET("/{playlist_type}").To(i.listPlaylists).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes([]models.Playlist{}))
-
-	ws.Route(ws.POST("").To(i.createPlaylist).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Playlist{}))
-
-	ws.Route(ws.PUT("/{playlist-id}").To(i.updatePlaylist).
-		Param(ws.PathParameter("playlist-id", "Playlist ID").DataType("int")).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Playlist{}))
-
-	ws.Route(ws.DELETE("/{playlist-id}").To(i.removePlaylist).
-		Param(ws.PathParameter("playlist-id", "Playlist ID").DataType("int")).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	return ws
+func (i PlaylistResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("", i.listPlaylists)
+	r.GET("/:playlist_type", i.listPlaylists)
+	r.POST("", i.createPlaylist)
+	r.PUT("/:playlist-id", i.updatePlaylist)
+	r.DELETE("/:playlist-id", i.removePlaylist)
 }
 
-func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i PlaylistResource) listPlaylists(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.listPlaylists")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
-	playlistType := req.PathParameter("playlist_type")
+	playlistType := c.Param("playlist_type")
 	if playlistType == "" {
 		playlistType = "scene"
 	}
@@ -69,17 +43,17 @@ func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Resp
 	var playlists []models.Playlist
 	playlists, _ = gorm.G[models.Playlist](db).Where("playlist_type = ?", playlistType).Order("ordering asc").Find(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, playlists)
+	c.JSON(http.StatusOK, playlists)
 }
 
-func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i PlaylistResource) createPlaylist(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.createPlaylist")
 	defer span.End()
 	var r CreateUpdatePlaylistRequest
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -89,23 +63,23 @@ func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Res
 	nv := models.Playlist{Name: r.Name, IsDeoEnabled: r.IsDeoEnabled, IsSmart: r.IsSmart, PlaylistType: r.PlaylistType, SearchParams: r.SearchParams}
 	nv.Save(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nv)
+	c.JSON(http.StatusOK, nv)
 }
 
-func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i PlaylistResource) updatePlaylist(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.updatePlaylist")
 	defer span.End()
-	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
+	id, err := strconv.Atoi(c.Param("playlist-id"))
 	if err != nil {
-		resp.WriteHeader(http.StatusBadRequest)
+		c.Status(http.StatusBadRequest)
 		return
 	}
 
 	var r CreateUpdatePlaylistRequest
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -115,7 +89,7 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	playlist, err = gorm.G[models.Playlist](db).Where("id = ?", id).First(ctx)
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		resp.WriteHeader(http.StatusNotFound)
+		c.Status(http.StatusNotFound)
 		return
 	}
 
@@ -124,16 +98,16 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	playlist.IsDeoEnabled = r.IsDeoEnabled
 	playlist.Save(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, playlist)
+	c.JSON(http.StatusOK, playlist)
 }
 
-func (i PlaylistResource) removePlaylist(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i PlaylistResource) removePlaylist(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.removePlaylist")
 	defer span.End()
-	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
+	id, err := strconv.Atoi(c.Param("playlist-id"))
 	if err != nil {
-		resp.WriteHeader(http.StatusBadRequest)
+		c.Status(http.StatusBadRequest)
 		return
 	}
 
@@ -143,12 +117,12 @@ func (i PlaylistResource) removePlaylist(req *restful.Request, resp *restful.Res
 	playlist, err = gorm.G[models.Playlist](db).Where("id = ?", id).First(ctx)
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		resp.WriteHeader(http.StatusNotFound)
+		c.Status(http.StatusNotFound)
 		return
 	}
 
 	db.Where("id = ?", id).Delete(models.Playlist{})
 	db.Delete(&playlist)
 
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }

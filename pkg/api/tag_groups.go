@@ -6,8 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"gorm.io/gorm"
@@ -39,54 +38,26 @@ type ResponseTagGroups struct {
 
 type TagGroupResource struct{}
 
-func (i TagGroupResource) WebService() *restful.WebService {
-	tags := []string{"TagGroup"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/tag_group").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/list").To(i.getTagGroups).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetScenes{}))
-
-	ws.Route(ws.POST("/create").To(i.createTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/delete").To(i.deleteTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/{tag-group-name}").To(i.getTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/add").To(i.addToTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/remove").To(i.removeFromTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	ws.Route(ws.POST("/rename").To(i.renameTagGroup).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-
-	return ws
+func (i TagGroupResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/list", i.getTagGroups)
+	r.POST("/create", i.createTagGroup)
+	r.POST("/delete", i.deleteTagGroup)
+	r.GET("/:tag-group-name", i.getTagGroup)
+	r.POST("/add", i.addToTagGroup)
+	r.POST("/remove", i.removeFromTagGroup)
+	r.POST("/rename", i.renameTagGroup)
 }
 
-func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) createTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.createTagGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -133,7 +104,7 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 			TagGroup: tagGroup,
 		}
 		RefreshTagGroup(ctx, &tagGroup)
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -143,17 +114,17 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 		TagGroup: tagGroup,
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 }
 
-func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) deleteTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.deleteTagGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteTagGroup
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -175,13 +146,13 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
-		resp.WriteHeaderAndEntity(http.StatusNotFound, nil)
+		c.JSON(http.StatusNotFound, nil)
 		return
 	}
 
 	db.Model(&tagGroup).Association("Tags").Clear() // delete tags links with tag group
 	gorm.G[models.TagGroup](db).Where("id = ?", tagGroup.ID).Delete(ctx)
-	defer resp.WriteHeaderAndEntity(http.StatusOK, tagGroup)
+	defer c.JSON(http.StatusOK, tagGroup)
 
 	var tagGroupTag models.Tag
 	tagGroupTag.ID = tagGroup.TagGroupTagId
@@ -190,25 +161,25 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 	tagGroup.UpdateSceneTagRecords(ctx)
 }
 
-func (i TagGroupResource) getTagGroups(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) getTagGroups(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.getTagGroups")
 	defer span.End()
 	var tagGroups []models.TagGroup
 	db, _ := models.GetDB(ctx)
 
 	tagGroups, _ = gorm.G[models.TagGroup](db).Preload("Tags", nil).Find(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, tagGroups)
+	c.JSON(http.StatusOK, tagGroups)
 }
 
-func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) getTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.getTagGroup")
 	defer span.End()
-	tagGroupName := strings.TrimPrefix(req.PathParameter("tag-group-name"), "tag group:")
+	tagGroupName := strings.TrimPrefix(c.Param("tag-group-name"), "tag group:")
 	var tagGroup models.TagGroup
 	if tagGroupName == "" {
-		resp.WriteHeaderAndEntity(http.StatusOK, &ResponseTagGroup{
+		c.JSON(http.StatusOK, &ResponseTagGroup{
 			Status:   "Specify a Tag Group Name",
 			TagGroup: tagGroup,
 		})
@@ -218,27 +189,27 @@ func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Respon
 	err := tagGroup.GetIfExistByName(ctx, tagGroupName)
 
 	if err != nil || tagGroup.ID == 0 {
-		resp.WriteHeaderAndEntity(http.StatusOK, &ResponseTagGroup{
+		c.JSON(http.StatusOK, &ResponseTagGroup{
 			Status:   "Tag Group Not Found",
 			TagGroup: tagGroup,
 		})
 	} else {
-		resp.WriteHeaderAndEntity(http.StatusOK, &ResponseTagGroup{
+		c.JSON(http.StatusOK, &ResponseTagGroup{
 			Status:   "",
 			TagGroup: tagGroup,
 		})
 	}
 }
 
-func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) removeFromTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.removeFromTagGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -274,7 +245,7 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 			Status:   "A Group needs at least 2 tags. Delete the group instead",
 			TagGroup: tagGroup,
 		}
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -301,7 +272,7 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 			Status:   strings.Join(errors, ","),
 			TagGroup: tagGroup,
 		}
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -309,19 +280,19 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 		TagGroup: tagGroup,
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 
 }
 
-func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) addToTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.addToTagGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -375,7 +346,7 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 			Status:   strings.Join(errors, ","),
 			TagGroup: tagGroup,
 		}
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -383,18 +354,18 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 		TagGroup: tagGroup,
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 
 }
-func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i TagGroupResource) renameTagGroup(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.renameTagGroup")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
 	var r RequestEditTagGroupMembers
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -410,7 +381,7 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 			Status:   "Error: Tag Group " + r.Name + " already exists",
 			TagGroup: tagGroup,
 		}
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -418,7 +389,7 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 		createResp := &ResponseTagGroup{
 			Status: "Error: no tag group specified",
 		}
-		resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+		c.JSON(http.StatusOK, createResp)
 		return
 	}
 
@@ -431,7 +402,7 @@ func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Res
 		Status:   "",
 		TagGroup: tagGroup,
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, createResp)
+	c.JSON(http.StatusOK, createResp)
 }
 
 func RefreshTagGroup(ctx context.Context, tagGroup *models.TagGroup) {

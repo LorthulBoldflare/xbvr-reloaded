@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
@@ -47,19 +47,13 @@ func setupPlayerSessionTest(t *testing.T) {
 func dispatchAPI(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	container.Filter(apiAuthFilter)
-	ws := new(restful.WebService)
-	ws.Route(ws.GET("/api/ping").To(func(req *restful.Request, resp *restful.Response) {
-		resp.WriteHeader(http.StatusOK)
-	}))
-	ws.Route(ws.POST("/api/ping").To(func(req *restful.Request, resp *restful.Response) {
-		resp.WriteHeader(http.StatusOK)
-	}))
-	container.Add(ws)
+	r := gin.New()
+	r.Use(apiAuthMiddleware)
+	r.GET("/api/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.POST("/api/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 

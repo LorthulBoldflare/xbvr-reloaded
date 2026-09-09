@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
@@ -25,74 +24,26 @@ type ResponseGetActors struct {
 
 type ActorResource struct{}
 
-func (i ActorResource) WebService() *restful.WebService {
-	tags := []string{"Actor"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/actor").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/filters").To(i.getFilters).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetFilters{}))
-
-	ws.Route(ws.POST("/list").To(i.getActors).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetActors{}))
-
-	ws.Route(ws.POST("/rate/{actor-id}").To(i.rateActor).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.POST("/toggle").To(i.toggleList).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ResponseGetActors{}))
-
-	ws.Route(ws.GET("/{actor-id}").To(i.getActor).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.POST("/edit/{id}").To(i.editActor).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.DELETE("/delete/{id}").To(i.deleteActor).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.POST("/setimage").To(i.setActorImage).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-	ws.Route(ws.DELETE("/delimage").To(i.deleteActorImage).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.GET("/countrylist").To(i.getCountryList).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.CountryDetails{}))
-
-	ws.Route(ws.GET("/akas/{actor-id}").To(i.getActorAkas).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Actor{}))
-
-	ws.Route(ws.GET("/colleagues/{actor-id}").To(i.getActorColleagues).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes([]models.Actor{}))
-
-	ws.Route(ws.GET("/extrefs/{actor-id}").To(i.getActorExtRefs).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.ExternalReferenceLink{}))
-
-	ws.Route(ws.POST("/edit_extrefs/{id}").To(i.editActorExtRefs).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.ExternalReferenceLink{}))
-	return ws
+func (i ActorResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/filters", i.getFilters)
+	r.POST("/list", i.getActors)
+	r.POST("/rate/:actor-id", i.rateActor)
+	r.POST("/toggle", i.toggleList)
+	r.GET("/countrylist", i.getCountryList)
+	r.GET("/akas/:actor-id", i.getActorAkas)
+	r.GET("/colleagues/:actor-id", i.getActorColleagues)
+	r.GET("/extrefs/:actor-id", i.getActorExtRefs)
+	r.POST("/edit/:id", i.editActor)
+	r.POST("/edit_extrefs/:id", i.editActorExtRefs)
+	r.POST("/setimage", i.setActorImage)
+	r.DELETE("/delimage", i.deleteActorImage)
+	r.DELETE("/delete/:id", i.deleteActor)
+	r.GET("/:actor-id", i.getActor)
 }
 
-func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getFilters(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getFilters")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
@@ -211,23 +162,23 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 		outAttributes = append(outAttributes, "Gender "+r.Result)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, ResponseGetActorFilters{
+	c.JSON(http.StatusOK, ResponseGetActorFilters{
 		Attributes: outAttributes,
 		Cast:       outCast,
 		Sites:      outSites,
 	})
 }
 
-func (i ActorResource) getActor(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getActor(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActor")
 	defer span.End()
 	var actor models.Actor
 
-	if strings.Contains(req.PathParameter("actor-id"), "-") {
-		actor.GetIfExist(ctx, req.PathParameter("actor-id"))
+	if strings.Contains(c.Param("actor-id"), "-") {
+		actor.GetIfExist(ctx, c.Param("actor-id"))
 	} else {
-		id, err := strconv.Atoi(req.PathParameter("actor-id"))
+		id, err := strconv.Atoi(c.Param("actor-id"))
 		if err != nil {
 			slog.ErrorContext(ctx, "Error", "error", err)
 			return
@@ -235,36 +186,36 @@ func (i ActorResource) getActor(req *restful.Request, resp *restful.Response) {
 		_ = actor.GetIfExistByPKWithSceneAvg(ctx, uint(id))
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
-func (i ActorResource) getActors(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getActors(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActors")
 	defer span.End()
 	var r models.RequestActorList
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	out := models.QueryActors(ctx, r, true)
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
-func (i ActorResource) rateActor(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) rateActor(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.rateActor")
 	defer span.End()
-	actorId, err := strconv.Atoi(req.PathParameter("actor-id"))
+	actorId, err := strconv.Atoi(c.Param("actor-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var r RequestSetActorRating
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -278,7 +229,7 @@ func (i ActorResource) rateActor(req *restful.Request, resp *restful.Response) {
 		actor.Save(ctx)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
 type RequestToggleActorList struct {
@@ -331,12 +282,12 @@ type ResponseGetActorFilters struct {
 	Attributes []string `json:"attributes"`
 }
 
-func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) toggleList(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.toggleList")
 	defer span.End()
 	var r RequestToggleActorList
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -366,18 +317,18 @@ func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) 
 	actor.Save(ctx)
 }
 
-func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) editActor(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.editActor")
 	defer span.End()
-	name, err := strconv.Atoi(req.PathParameter("id"))
+	name, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
 	}
 
 	var r RequestEditActorDetails
-	err = req.ReadEntity(&r)
+	err = c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -386,7 +337,7 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 	var actor models.Actor
 	err = actor.GetIfExistByPK(ctx, uint(name))
 	if err != nil {
-		resp.WriteHeaderAndEntity(http.StatusOK, nil)
+		c.JSON(http.StatusOK, nil)
 		return
 	}
 
@@ -438,14 +389,14 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 
 	actor.Save(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
-func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) deleteActor(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.deleteActor")
 	defer span.End()
-	id, err := strconv.Atoi(req.PathParameter("id"))
+	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -459,7 +410,7 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 	gorm.G[models.ExternalReferenceLink](db).Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(ctx)
 	gorm.G[models.Actor](db).Where("id = ?", uint(id)).Delete(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
 func checkStringFieldChanged(ctx context.Context, field_name string, newValue *string, actorField *string, actorId uint) {
@@ -522,12 +473,12 @@ func checkStringArrayChanged(ctx context.Context, field_name string, newValue *s
 	}
 }
 
-func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) setActorImage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.setActorImage")
 	defer span.End()
 	var r RequestSetActorImage
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -549,15 +500,15 @@ func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Respons
 
 	aa := models.ActionActor{ActorID: actor.ID, ActionType: "setimage", Source: "edit_actor", ChangedColumn: "image_url", NewValue: actor.ImageUrl}
 	aa.Save(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
-func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) deleteActorImage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.deleteActorImage")
 	defer span.End()
 	var r RequestSetActorImage
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -603,14 +554,14 @@ func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Resp
 
 	aa := models.ActionActor{ActorID: actor.ID, ActionType: "delete", Source: "edit_actor", ChangedColumn: "image_arr", NewValue: r.Url}
 	aa.Save(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
-func (i ActorResource) getCountryList(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getCountryList(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getCountryList")
 	defer span.End()
-	resp.WriteHeaderAndEntity(http.StatusOK, models.GetCountryList(ctx))
+	c.JSON(http.StatusOK, models.GetCountryList(ctx))
 }
 
 type AkaResponse struct {
@@ -619,15 +570,15 @@ type AkaResponse struct {
 	PossibleAkas []models.Actor `json:"possible_akas"`
 }
 
-func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getActorAkas(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorAkas")
 	defer span.End()
 	var actor models.Actor
 	db, _ := models.GetDB(ctx)
 
 	var akaresp AkaResponse
-	actor_id, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
+	actor_id, _ := strconv.ParseUint(c.Param("actor-id"), 10, 32)
 	got, _ := gorm.G[models.Actor](db).Preload("AkaGroups", nil).Where("id = ?", actor_id).First(ctx)
 	actor = got
 
@@ -706,16 +657,16 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 			akaresp.PossibleAkas = append(akaresp.PossibleAkas, a)
 		}
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, akaresp)
+	c.JSON(http.StatusOK, akaresp)
 }
-func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getActorColleagues(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorColleagues")
 	defer span.End()
 	var colleagues []models.Actor
 	db, _ := models.GetDB(ctx)
 
-	actor_id, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
+	actor_id, _ := strconv.ParseUint(c.Param("actor-id"), 10, 32)
 
 	db.Model(&models.Actor{}).
 		Table("actors a").
@@ -736,7 +687,7 @@ func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Re
 	loaded, err := models.GetActorsWithSceneAvgByPKs(ctx, colleagueIDs)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
-		resp.WriteHeaderAndEntity(http.StatusOK, colleagues)
+		c.JSON(http.StatusOK, colleagues)
 		return
 	}
 	byID := make(map[uint]models.Actor, len(loaded))
@@ -748,15 +699,15 @@ func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Re
 			colleagues[idx] = full
 		}
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, colleagues)
+	c.JSON(http.StatusOK, colleagues)
 }
-func (i ActorResource) getActorExtRefs(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) getActorExtRefs(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorExtRefs")
 	defer span.End()
-	u64, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
+	u64, _ := strconv.ParseUint(c.Param("actor-id"), 10, 32)
 	actor_id := uint(u64)
-	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(ctx, actor_id))
+	c.JSON(http.StatusOK, readExtRefs(ctx, actor_id))
 }
 
 func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceLink {
@@ -769,11 +720,11 @@ func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceL
 	return extrefs
 }
 
-func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ActorResource) editActorExtRefs(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.editActorExtRefs")
 	defer span.End()
-	u64, err := strconv.ParseUint(req.PathParameter("id"), 10, 32)
+	u64, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	id := uint(u64)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -784,7 +735,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 	actor.GetIfExistByPK(ctx, id)
 
 	var urls []string
-	err = req.ReadEntity(&urls)
+	err = c.ShouldBindJSON(&urls)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -852,5 +803,5 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 			}
 		}
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(ctx, id))
+	c.JSON(http.StatusOK, readExtRefs(ctx, id))
 }

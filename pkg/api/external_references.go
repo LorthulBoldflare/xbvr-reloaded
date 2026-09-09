@@ -5,8 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"gorm.io/gorm"
@@ -26,70 +25,33 @@ type RequestEditExtRefLink struct {
 
 type ExternalReference struct{}
 
-func (i ExternalReference) WebService() *restful.WebService {
-	tags := []string{"Extref"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/extref").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-	ws.Route(ws.GET("/stashdb/apply_scene_rules").To(i.stashSceneApplyRules).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/stashdb/match_akas").To(i.matchAkaPerformers).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/stashdb/update_performer_data").To(i.stashDbUpdateData).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/stashdb/run_all").To(i.stashRunAll).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/stashdb/refresh_performer/{performerid}").To(i.refreshStashPerformer).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/generic/scrape_all").To(i.genericActorScraper).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-	ws.Route(ws.GET("/stashdb/link2scene/{scene-id}/{stashdb-id}").To(i.linkScene2Stashdb).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-	ws.Route(ws.GET("/stashdb/search/{scene-id}").To(i.searchForStashdbScene).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-	ws.Route(ws.GET("/stashdb/link2actor/{actor-id}/{stashdb-id}").To(i.linkActor2Stashdb).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(models.Scene{}))
-	ws.Route(ws.GET("/stashdb/searchactor/{actor-id}").To(i.searchForStashdbActor).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/generic/scrape_single").To(i.genericSingleActorScraper).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-	ws.Route(ws.GET("/generic/scrape_by_site/{site-id}").To(i.genericActorScraperBySite).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-	ws.Route(ws.POST("/edit_link").To(i.editExtRefLink).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes())
-	ws.Route(ws.DELETE("/delete_extref").To(i.deleteExtRefLink).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes())
-	ws.Route(ws.DELETE("/delete_extref_source").To(i.deleteExtRefSource).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes())
-	ws.Route(ws.DELETE("/delete_extref_source_links/all").To(i.deleteExtRefSourceLinks).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes())
-	ws.Route(ws.DELETE("/delete_extref_source_links/keep_manual").To(i.deleteExtRefSourceLinksKeepManualMatches).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes())
-	return ws
+func (i ExternalReference) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/stashdb/apply_scene_rules", i.stashSceneApplyRules)
+	r.GET("/stashdb/match_akas", i.matchAkaPerformers)
+	r.GET("/stashdb/update_performer_data", i.stashDbUpdateData)
+	r.GET("/stashdb/run_all", i.stashRunAll)
+	r.GET("/stashdb/refresh_performer/:performerid", i.refreshStashPerformer)
+	r.GET("/stashdb/link2scene/:scene-id/:stashdb-id", i.linkScene2Stashdb)
+	r.GET("/stashdb/search/:scene-id", i.searchForStashdbScene)
+	r.GET("/stashdb/link2actor/:actor-id/:stashdb-id", i.linkActor2Stashdb)
+	r.GET("/stashdb/searchactor/:actor-id", i.searchForStashdbActor)
+	r.GET("/generic/scrape_all", i.genericActorScraper)
+	r.GET("/generic/scrape_by_site/:site-id", i.genericActorScraperBySite)
+	r.POST("/generic/scrape_single", i.genericSingleActorScraper)
+	r.POST("/edit_link", i.editExtRefLink)
+	r.DELETE("/delete_extref", i.deleteExtRefLink)
+	r.DELETE("/delete_extref_source", i.deleteExtRefSource)
+	r.DELETE("/delete_extref_source_links/all", i.deleteExtRefSourceLinks)
+	r.DELETE("/delete_extref_source_links/keep_manual", i.deleteExtRefSourceLinksKeepManualMatches)
 }
 
-func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) editExtRefLink(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.editExtRefLink")
 	defer span.End()
 	var r RequestEditExtRefLink
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -103,7 +65,7 @@ func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Re
 		commonDb, _ := models.GetCommonDB(ctx)
 		extreflink, _ = gorm.G[models.ExternalReferenceLink](commonDb).Where("id = ?", r.ID).First(ctx)
 		if extreflink.ID == 0 {
-			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
+			c.String(http.StatusNotFound, "external reference link not found")
 			return
 		}
 	} else {
@@ -114,15 +76,15 @@ func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Re
 	extreflink.InternalNameId = r.InternalNameId
 	extreflink.MatchType = r.MatchType
 	extreflink.Save(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, extreflink)
+	c.JSON(http.StatusOK, extreflink)
 }
-func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) deleteExtRefLink(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefLink")
 	defer span.End()
 	// delete a single external_reference_link
 	var r RequestEditExtRefLink
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -133,7 +95,7 @@ func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.
 		commonDb, _ := models.GetCommonDB(ctx)
 		extreflink, _ = gorm.G[models.ExternalReferenceLink](commonDb).Where("id = ?", r.ID).First(ctx)
 		if extreflink.ID == 0 {
-			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
+			c.String(http.StatusNotFound, "external reference link not found")
 			return
 		}
 	} else {
@@ -142,15 +104,15 @@ func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.
 	// delete only the link; the parent external_reference may be referenced
 	// by other links
 	extreflink.Delete(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }
-func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) deleteExtRefSource(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSource")
 	defer span.End()
 	// deletes all external_reference_links and external_references for a source
 	var r RequestEditExtRefLink
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -160,15 +122,15 @@ func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restfu
 	commonDb.Where("external_source = ?", r.ExternalSource).Delete(models.ExternalReferenceLink{})
 	commonDb.Where("external_source = ?", r.ExternalSource).Delete(models.ExternalReference{})
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }
-func (i ExternalReference) deleteExtRefSourceLinks(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) deleteExtRefSourceLinks(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSourceLinks")
 	defer span.End()
 	// deletes external_reference_links for a source
 	var r RequestEditExtRefLink
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -176,15 +138,15 @@ func (i ExternalReference) deleteExtRefSourceLinks(req *restful.Request, resp *r
 	commonDb, _ := models.GetCommonDB(ctx)
 	commonDb.Where("external_source like ?", r.ExternalSource).Delete(models.ExternalReferenceLink{})
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }
-func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSourceLinksKeepManualMatches")
 	defer span.End()
 	// deletes external_reference_links for a source, but keeps links the user has manually set, ie match_type = 99999
 	var r RequestEditExtRefLink
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
 		return
@@ -205,5 +167,5 @@ func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(req *restful
 
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }

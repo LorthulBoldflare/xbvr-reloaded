@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -26,48 +26,48 @@ var (
 	stashdbDuration, _    = Meter().Float64Histogram("xbvr.tasks.stashdb.duration_seconds", metric.WithDescription("Duration of a StashDB refresh run in seconds"))
 )
 
-func (i ExternalReference) refreshStashPerformer(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) refreshStashPerformer(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.refreshStashPerformer")
 	defer span.End()
-	performerId := req.PathParameter("performerid")
+	performerId := c.Param("performerid")
 	scrape.RefreshPerformer(ctx, performerId)
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }
 
-func (i ExternalReference) stashSceneApplyRules(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) stashSceneApplyRules(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashSceneApplyRules")
 	defer span.End()
 	go externalreference.ApplySceneRules(ctx)
 }
 
-func (i ExternalReference) matchAkaPerformers(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) matchAkaPerformers(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.matchAkaPerformers")
 	defer span.End()
 	go externalreference.MatchAkaPerformers(ctx)
 
 }
-func (i ExternalReference) stashDbUpdateData(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) stashDbUpdateData(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashDbUpdateData")
 	defer span.End()
 	go externalreference.UpdateAllPerformerData(ctx)
 
 }
-func (i ExternalReference) stashRunAll(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) stashRunAll(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashRunAll")
 	defer span.End()
 	StashdbRunAll(ctx)
 }
-func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) linkScene2Stashdb(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.linkScene2Stashdb")
 	defer span.End()
-	sceneId := req.PathParameter("scene-id")
-	stashdbId := req.PathParameter("stashdb-id")
+	sceneId := c.Param("scene-id")
+	stashdbId := c.Param("stashdb-id")
 	stashdbId = strings.TrimPrefix(stashdbId, "https://stashdb.org/scenes/")
 	var scene models.Scene
 
@@ -76,7 +76,7 @@ func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful
 	if strings.Contains(sceneId, "-") {
 		scene.GetIfExist(ctx, sceneId)
 	} else {
-		id, _ := strconv.Atoi(req.PathParameter("scene-id"))
+		id, _ := strconv.Atoi(c.Param("scene-id"))
 		scene.GetIfExistByPK(ctx, uint(id))
 	}
 	if scene.ID == 0 {
@@ -136,14 +136,14 @@ func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful
 
 	// reread the scene to return updated data
 	scene.GetIfExistByPK(ctx, scene.ID)
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	c.JSON(http.StatusOK, scene)
 }
 
-func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) searchForStashdbScene(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.searchForStashdbScene")
 	defer span.End()
-	query := req.QueryParameter("q")
+	query := c.Query("q")
 
 	var warnings []string
 	type StashSearchScenePerformerResult struct {
@@ -168,7 +168,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 	}
 	results := make(map[string]StashSearchSceneResult)
 
-	sceneId := req.PathParameter("scene-id")
+	sceneId := c.Param("scene-id")
 	var scene models.Scene
 
 	db, _ := models.GetDB(ctx)
@@ -176,14 +176,14 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 	if strings.Contains(sceneId, "-") {
 		scene.GetIfExist(ctx, sceneId)
 	} else {
-		id, _ := strconv.Atoi(req.PathParameter("scene-id"))
+		id, _ := strconv.Atoi(c.Param("scene-id"))
 		scene.GetIfExistByPK(ctx, uint(id))
 	}
 	if scene.ID == 0 {
 		var response StashSearchSceneResponse
 		response.Results = []StashSearchSceneResult{}
 		response.Status = "XBVR Scene not found"
-		resp.WriteHeaderAndEntity(http.StatusOK, response)
+		c.JSON(http.StatusOK, response)
 		return
 	}
 
@@ -218,7 +218,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 			var response StashSearchSceneResponse
 			response.Results = []StashSearchSceneResult{results[stashScene.Data.Scene.ID]}
 			response.Status = ""
-			resp.WriteHeaderAndEntity(http.StatusOK, response)
+			c.JSON(http.StatusOK, response)
 			return
 		}
 	}
@@ -228,7 +228,7 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 		var response StashSearchSceneResponse
 		response.Results = []StashSearchSceneResult{}
 		response.Status = "Cannot find Stashdb Studio"
-		resp.WriteHeaderAndEntity(http.StatusOK, response)
+		c.JSON(http.StatusOK, response)
 		return
 	}
 
@@ -440,15 +440,15 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 	var response StashSearchSceneResponse
 	response.Results = top100
 	response.Status = strings.Join(warnings, ", ")
-	resp.WriteHeaderAndEntity(http.StatusOK, response)
+	c.JSON(http.StatusOK, response)
 }
 
-func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) linkActor2Stashdb(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.linkActor2Stashdb")
 	defer span.End()
-	actorId := req.PathParameter("actor-id")
-	stashPerformerId := req.PathParameter("stashdb-id")
+	actorId := c.Param("actor-id")
+	stashPerformerId := c.Param("stashdb-id")
 	stashPerformerId = strings.TrimPrefix(stashPerformerId, "https://stashdb.org/performers/")
 	var actor models.Actor
 
@@ -482,14 +482,14 @@ func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful
 
 	// reread the actor to return updated data
 	actor.GetIfExistByPK(ctx, actor.ID)
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	c.JSON(http.StatusOK, actor)
 }
 
-func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ExternalReference) searchForStashdbActor(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.searchForStashdbActor")
 	defer span.End()
-	query := req.QueryParameter("q")
+	query := c.Query("q")
 	query = strings.TrimSpace(strings.TrimPrefix(query, "aka:"))
 
 	var warnings []string
@@ -529,10 +529,10 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 	}
 	results := make(map[string]StashSearchPerformerResult)
 
-	actorId := req.PathParameter("actor-id")
+	actorId := c.Param("actor-id")
 	var actor models.Actor
 
-	id, _ := strconv.Atoi(req.PathParameter("actor-id"))
+	id, _ := strconv.Atoi(c.Param("actor-id"))
 	if id == 0 {
 		actor.GetIfExist(ctx, actorId)
 	} else {
@@ -542,7 +542,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 		var response StashSearchPerformersResponse
 		response.Results = []StashSearchPerformerResult{}
 		response.Status = "XBVR Actor not found"
-		resp.WriteHeaderAndEntity(http.StatusOK, response)
+		c.JSON(http.StatusOK, response)
 		return
 	}
 
@@ -587,7 +587,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 			var response StashSearchPerformersResponse
 			response.Results = []StashSearchPerformerResult{results[stashPerformer.Data.Performer.ID]}
 			response.Status = ""
-			resp.WriteHeaderAndEntity(http.StatusOK, response)
+			c.JSON(http.StatusOK, response)
 			return
 		}
 	}
@@ -683,7 +683,7 @@ func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *res
 	var response StashSearchPerformersResponse
 	response.Results = top100
 	response.Status = strings.Join(warnings, ", ")
-	resp.WriteHeaderAndEntity(http.StatusOK, response)
+	c.JSON(http.StatusOK, response)
 }
 
 func StashdbRunAll(ctx context.Context) {

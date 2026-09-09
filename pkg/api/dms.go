@@ -6,10 +6,9 @@ import (
 	"path/filepath"
 	"strconv"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
 	"gorm.io/gorm"
 
+	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -18,62 +17,41 @@ import (
 
 type DMSResource struct{}
 
-func (i DMSResource) WebService() *restful.WebService {
-	tags := []string{"DMS"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/dms").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/file/{file-id}").To(i.getFile).
-		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
-		ContentEncodingEnabled(false).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/file/{file-id}/{var:*}").To(i.getFile).
-		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
-		ContentEncodingEnabled(false).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/heatmap/{file-id}").To(i.getHeatmap).
-		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
-		ContentEncodingEnabled(false).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/preview/{scene-id}").To(i.getPreview).
-		Param(ws.PathParameter("scene-id", "Scene ID")).
-		ContentEncodingEnabled(false).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	return ws
+func (i DMSResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	// NOTE: /file/:file-id is registered WITHOUT the RR trailing-slash twin:
+	// the catch-all below already serves /file/<id>/..., and gin panics when a
+	// catch-all's parent node gains a "/" child.
+	g.GET("/file/:file-id", i.getFile)
+	g.GET("/file/:file-id/*filename", i.getFile)
+	r.GET("/heatmap/:file-id", i.getHeatmap)
+	r.GET("/preview/:scene-id", i.getPreview)
 }
 
-func (i DMSResource) getPreview(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i DMSResource) getPreview(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getPreview")
 	defer span.End()
-	sceneID := req.PathParameter("scene-id")
-	http.ServeFile(resp.ResponseWriter, req.Request, filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", sceneID)))
+	sceneID := c.Param("scene-id")
+	http.ServeFile(c.Writer, c.Request, filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", sceneID)))
 }
 
-func (i DMSResource) getHeatmap(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i DMSResource) getHeatmap(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getHeatmap")
 	defer span.End()
-	fileID := req.PathParameter("file-id")
-	http.ServeFile(resp.ResponseWriter, req.Request, filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%v.png", fileID)))
+	fileID := c.Param("file-id")
+	http.ServeFile(c.Writer, c.Request, filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%v.png", fileID)))
 }
 
-func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i DMSResource) getFile(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getFile")
 	defer span.End()
-	doNotTrack := req.QueryParameter("dnt")
-	id, err := strconv.Atoi(req.PathParameter("file-id"))
+	doNotTrack := c.Query("dnt")
+	id, err := strconv.Atoi(c.Param("file-id"))
 	if err != nil {
-		resp.WriteHeader(http.StatusBadRequest)
+		c.Status(http.StatusBadRequest)
 		return
 	}
 
@@ -86,15 +64,15 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 	switch f.Volume.Type {
 	case "local":
 		// Track current session
-		setDeoPlayerHost(ctx, req)
+		setDeoPlayerHost(ctx, c)
 		session.TrackSessionFromFile(ctx, f, doNotTrack)
 
 		if err == gorm.ErrRecordNotFound {
-			resp.WriteHeader(http.StatusNotFound)
+			c.Status(http.StatusNotFound)
 			return
 		}
 
-		http.ServeFile(resp.ResponseWriter, req.Request, f.GetPath(ctx))
+		http.ServeFile(c.Writer, c.Request, f.GetPath(ctx))
 		select {
 		case <-ctx.Done():
 			session.FinishTrackingFromFile(ctx, doNotTrack)
@@ -111,6 +89,6 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 		if err != nil {
 			return
 		}
-		http.Redirect(resp.ResponseWriter, req.Request, url, http.StatusFound)
+		http.Redirect(c.Writer, c.Request, url, http.StatusFound)
 	}
 }

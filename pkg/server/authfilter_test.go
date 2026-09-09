@@ -5,28 +5,29 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 
 	"github.com/xbapps/xbvr/pkg/common"
 )
 
+func init() { gin.SetMode(gin.TestMode) }
+
+// runFilter dispatches a request through a bare engine whose only middleware
+// is apiAuthMiddleware. Unmatched paths exercise the filter through gin's
+// NoRoute chain (global middleware runs there), mirroring the previous
+// go-restful container filter semantics.
 func runFilter(t *testing.T, path string, withCreds bool) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	container.Filter(apiAuthFilter)
-	ws := new(restful.WebService)
-	ws.Route(ws.GET("/x").To(func(req *restful.Request, resp *restful.Response) {
-		resp.WriteHeader(http.StatusOK)
-	}))
-	container.Add(ws)
+	r := gin.New()
+	r.Use(apiAuthMiddleware)
 
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	if withCreds {
 		req.SetBasicAuth(common.EnvConfig.UIUsername, common.EnvConfig.UIPassword)
 	}
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -40,7 +41,6 @@ func TestAPIAuthFilter(t *testing.T) {
 	common.EnvConfig.UIPassword = "secret"
 	common.EnvConfig.NoAPIAuth = false
 
-	// ws root path doesn't matter for routing here; use full paths
 	t.Run("rejects unauthenticated /api request", func(t *testing.T) {
 		rec := runFilter(t, "/api/options/state", false)
 		if rec.Code != http.StatusUnauthorized {
@@ -53,7 +53,7 @@ func TestAPIAuthFilter(t *testing.T) {
 
 	t.Run("accepts valid credentials", func(t *testing.T) {
 		rec := runFilter(t, "/api/options/state", true)
-		// 404 from the mux is fine — auth passed, route simply not registered
+		// 404 from the router is fine — auth passed, route simply not registered
 		if rec.Code == http.StatusUnauthorized {
 			t.Fatalf("expected auth to pass, got 401")
 		}
@@ -81,13 +81,6 @@ func TestAPIAuthFilter(t *testing.T) {
 		}
 	})
 
-	t.Run("openapi spec unaffected", func(t *testing.T) {
-		rec := runFilter(t, "/api.json", false)
-		if rec.Code == http.StatusUnauthorized {
-			t.Fatalf("expected /api.json to bypass API auth, got 401")
-		}
-	})
-
 	t.Run("disabled when UI auth is off", func(t *testing.T) {
 		common.EnvConfig.UIUsername = ""
 		common.EnvConfig.UIPassword = ""
@@ -111,9 +104,9 @@ func TestAPIAuthFilter(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/options/state", nil)
 		req.SetBasicAuth("admin", "wrong")
 		rec := httptest.NewRecorder()
-		container := restful.NewContainer()
-		container.Filter(apiAuthFilter)
-		container.Dispatch(rec, req)
+		r := gin.New()
+		r.Use(apiAuthMiddleware)
+		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("expected 401, got %d", rec.Code)
 		}

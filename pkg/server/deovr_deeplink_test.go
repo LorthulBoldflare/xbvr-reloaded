@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 
 	"github.com/xbapps/xbvr/pkg/api"
 	"github.com/xbapps/xbvr/pkg/config"
@@ -15,16 +15,16 @@ import (
 func dispatchDeoVRDeeplink(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	container.Filter(apiAuthFilter)
-	// Register the real resource so the filter's path grammar is tested
+	r := gin.New()
+	r.Use(apiAuthMiddleware)
+	// Register the real resource so the middleware's path grammar is tested
 	// against the production route, not a stub copy of it. The handler runs
 	// without a seeded DB, so accepted requests surface as 404 (unknown
-	// scene) — the filter decision is what these tests assert on.
-	container.Add(api.DeoVRDeeplinkResource{}.WebService())
+	// scene) — the auth decision is what these tests assert on.
+	api.DeoVRDeeplinkResource{}.RegisterRoutes(r.Group("/api/deovr"))
 
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 

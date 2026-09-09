@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 	"log/slog"
 
@@ -50,47 +50,49 @@ func hasValidPlayerSession(ctx context.Context, r *http.Request) bool {
 // (video, funscripts, previews), and neither DeoVR nor HereSphere can send
 // Authorization headers on those requests.
 // Set XBVR_NO_API_AUTH=1 to disable API-scoped authentication.
-func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
-	ctx := req.Request.Context()
-	ctx, span := XBVRTrace.Start(ctx, "server.apiAuthFilter")
+// apiAuthMiddleware is the gin form of the previous go-restful container
+// filter; the auth rules are unchanged.
+func apiAuthMiddleware(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.apiAuthMiddleware")
 	defer span.End()
-	if !strings.HasPrefix(req.Request.URL.Path, "/api/") {
-		chain.ProcessFilter(req, resp)
+	if !strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		c.Next()
 		return
 	}
 
-	if strings.HasPrefix(req.Request.URL.Path, "/api/dms/") {
+	if strings.HasPrefix(c.Request.URL.Path, "/api/dms/") {
 		// Exempt media surface. Bodies are binary streams, but the entry
 		// still records any authentication data the player happens to send —
 		// this tells us whether cookie auth could be required on this
 		// surface in the future.
-		e := authlog.Start(ctx, "dms", req.Request, nil)
+		e := authlog.Start(ctx, "dms", c.Request, nil)
 		e.Note("exempt from auth")
-		markPresented(ctx, e, req.Request)
+		markPresented(ctx, e, c.Request)
 		e.Done()
-		chain.ProcessFilter(req, resp)
+		c.Next()
 		return
 	}
 
 	if !common.IsUIAuthEnabled(ctx) || common.EnvConfig.NoAPIAuth {
-		e := authlog.Start(ctx, "api", req.Request, nil)
+		e := authlog.Start(ctx, "api", c.Request, nil)
 		e.Note("auth disabled")
-		markPresented(ctx, e, req.Request)
+		markPresented(ctx, e, c.Request)
 		e.Done()
-		chain.ProcessFilter(req, resp)
+		c.Next()
 		return
 	}
 
 	// Buffer the raw body for the auth log and restore it for downstream
 	// consumers.
 	var rawBody []byte
-	if req.Request.Body != nil && req.Request.Body != http.NoBody {
-		rawBody, _ = io.ReadAll(req.Request.Body)
-		req.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
+	if c.Request.Body != nil && c.Request.Body != http.NoBody {
+		rawBody, _ = io.ReadAll(c.Request.Body)
+		c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	}
-	e := authlog.Start(ctx, "api", req.Request, rawBody)
+	e := authlog.Start(ctx, "api", c.Request, rawBody)
 	defer e.Done()
-	markPresented(ctx, e, req.Request)
+	markPresented(ctx, e, c.Request)
 
 	// DeoVR deeplinks: DeoVR fetches /api/deovr/<scene-id>.json via a plain
 	// GET and can present neither Basic credentials nor (reliably) the
@@ -99,13 +101,13 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	// authenticates exactly that one scene JSON; anything else falls through
 	// to the normal Basic/cookie chain (which keeps the link working for the
 	// owner in an authenticated browser session).
-	if sceneID, ok := deoVRDeeplinkSceneID(ctx, req.Request.URL.Path); ok {
+	if sceneID, ok := deoVRDeeplinkSceneID(ctx, c.Request.URL.Path); ok {
 		if want := config.DeoVRDeeplinkToken(ctx, sceneID); want != "" {
-			if got := req.Request.URL.Query().Get("token"); got != "" {
+			if got := c.Request.URL.Query().Get("token"); got != "" {
 				if subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
 					e.AuthMethod = "deeplink-token"
 					e.AuthResult = "accepted"
-					chain.ProcessFilter(req, resp)
+					c.Next()
 					return
 				}
 				e.Note("invalid deeplink token presented")
@@ -118,21 +120,21 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 	// non-standard browsers whose Origin headers cannot be relied upon, so
 	// a mismatch is logged but the request is allowed. SameSite=Lax on the
 	// cookie remains the effective layer in standard browsers.
-	if isMutatingMethod(ctx, req.Request.Method) && !browserOriginMatchesHost(ctx, req.Request) {
+	if isMutatingMethod(ctx, c.Request.Method) && !browserOriginMatchesHost(ctx, c.Request) {
 		slog.WarnContext(ctx, "mutating API request with non-matching Origin — allowing (non-standard browser)",
-			"method", req.Request.Method, "path", req.Request.URL.Path, "origin", req.Request.Header.Get("Origin"), "host", req.Request.Host)
+			"method", c.Request.Method, "path", c.Request.URL.Path, "origin", c.Request.Header.Get("Origin"), "host", c.Request.Host)
 		e.Note("origin mismatch on mutating request (allowed): Origin %q vs Host %q",
-			req.Request.Header.Get("Origin"), req.Request.Host)
+			c.Request.Header.Get("Origin"), c.Request.Host)
 	}
 
-	if hasValidPlayerSession(ctx, req.Request) {
+	if hasValidPlayerSession(ctx, c.Request) {
 		e.AuthMethod = "cookie"
 		e.AuthResult = "accepted"
-		chain.ProcessFilter(req, resp)
+		c.Next()
 		return
 	}
 
-	user, password, ok := req.Request.BasicAuth()
+	user, password, ok := c.Request.BasicAuth()
 	basicUI := ok && user == common.EnvConfig.UIUsername && checkUIPassword(ctx, password)
 	basicPlayer := !basicUI && checkPlayerBasicAuth(ctx, user, password)
 	switch {
@@ -153,17 +155,18 @@ func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.
 		e.AuthResult = "failed"
 	}
 	if !basicUI && !basicPlayer {
-		resp.AddHeader("WWW-Authenticate", `Basic realm="default"`)
-		resp.WriteErrorString(http.StatusUnauthorized, "401: Unauthorized")
+		c.Header("WWW-Authenticate", `Basic realm="default"`)
+		c.Abort()
+		c.String(http.StatusUnauthorized, "401: Unauthorized")
 		return
 	}
 	if basicPlayer {
 		// Mint the player-session cookie so subsequent requests from this
 		// browser authenticate without the Basic prompt.
-		setPlayerSessionCookie(ctx, e, resp.ResponseWriter)
+		setPlayerSessionCookie(ctx, e, c.Writer)
 	}
 
-	chain.ProcessFilter(req, resp)
+	c.Next()
 }
 
 // deoVRDeeplinkSceneID extracts the numeric scene ID from a DeoVR deeplink

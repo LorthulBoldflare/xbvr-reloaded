@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/xbapps/xbvr/pkg/config"
@@ -38,19 +38,16 @@ func setupPlayerAuth(t *testing.T, enabled bool) {
 	config.Config.Interfaces.DeoVR.Password = string(hash)
 }
 
-func dispatchWithFilter(t *testing.T, path string, filter restful.FilterFunction, req *http.Request) *httptest.ResponseRecorder {
+func dispatchWithFilter(t *testing.T, path string, filter gin.HandlerFunc, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	ws := new(restful.WebService)
-	ws.Path(path)
-	ws.Route(ws.POST("/").Filter(filter).To(func(req *restful.Request, resp *restful.Response) {
-		resp.WriteHeader(http.StatusOK)
-	}))
-	container.Add(ws)
+	r := gin.New()
+	g := r.Group(path)
+	rr := RR{g}
+	rr.POST("", filter, func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -74,7 +71,7 @@ func TestDeoVRFilterMintsSessionCookie(t *testing.T) {
 	}
 
 	t.Run("successful login sets cookie", func(t *testing.T) {
-		rec := dispatchWithFilter(t, "/deovr", restfulAuthFilter, deoReq("login=player&password="+playerTestPassword))
+		rec := dispatchWithFilter(t, "/deovr", deoAuthFilter, deoReq("login=player&password="+playerTestPassword))
 		c := sessionCookie(t, rec)
 		if c == nil {
 			t.Fatal("expected session cookie on successful DeoVR auth")
@@ -88,14 +85,14 @@ func TestDeoVRFilterMintsSessionCookie(t *testing.T) {
 	})
 
 	t.Run("failed login sets no cookie", func(t *testing.T) {
-		rec := dispatchWithFilter(t, "/deovr", restfulAuthFilter, deoReq("login=player&password=wrong"))
+		rec := dispatchWithFilter(t, "/deovr", deoAuthFilter, deoReq("login=player&password=wrong"))
 		if c := sessionCookie(t, rec); c != nil {
 			t.Fatalf("unexpected cookie on failed auth: %+v", c)
 		}
 	})
 
 	t.Run("missing credentials set no cookie", func(t *testing.T) {
-		rec := dispatchWithFilter(t, "/deovr", restfulAuthFilter, deoReq(""))
+		rec := dispatchWithFilter(t, "/deovr", deoAuthFilter, deoReq(""))
 		if c := sessionCookie(t, rec); c != nil {
 			t.Fatalf("unexpected cookie without credentials: %+v", c)
 		}
@@ -112,7 +109,7 @@ func TestHeresphereFilterMintsSessionCookie(t *testing.T) {
 	}
 
 	t.Run("successful login sets cookie", func(t *testing.T) {
-		rec := dispatchWithFilter(t, "/heresphere", HeresphereAuthFilter,
+		rec := dispatchWithFilter(t, "/heresphere", heresphereAuthFilter,
 			hsReq(`{"username":"player","password":"`+playerTestPassword+`"}`))
 		c := sessionCookie(t, rec)
 		if c == nil {
@@ -124,7 +121,7 @@ func TestHeresphereFilterMintsSessionCookie(t *testing.T) {
 	})
 
 	t.Run("failed login sets no cookie", func(t *testing.T) {
-		rec := dispatchWithFilter(t, "/heresphere", HeresphereAuthFilter,
+		rec := dispatchWithFilter(t, "/heresphere", heresphereAuthFilter,
 			hsReq(`{"username":"player","password":"wrong"}`))
 		if c := sessionCookie(t, rec); c != nil {
 			t.Fatalf("unexpected cookie on failed auth: %+v", c)
@@ -137,7 +134,7 @@ func TestNoSessionCookieWhenPlayerAuthDisabled(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/deovr/", strings.NewReader("login=player&password="+playerTestPassword))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := dispatchWithFilter(t, "/deovr", restfulAuthFilter, req)
+	rec := dispatchWithFilter(t, "/deovr", deoAuthFilter, req)
 	if c := sessionCookie(t, rec); c != nil {
 		t.Fatalf("unexpected cookie while player auth disabled: %+v", c)
 	}

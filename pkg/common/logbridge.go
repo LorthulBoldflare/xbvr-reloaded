@@ -11,8 +11,7 @@ import (
 )
 
 // StdLogBridge adapts classic stdlib-style loggers — anything with
-// Print/Printf/Println — to slog. It satisfies, among others, the
-// emicklei/go-restful log.StdLogger interface. The slog default logger is
+// Print/Printf/Println — to slog. The slog default logger is
 // resolved at call time, so a bridge is safe to construct at any point
 // during startup and always lands in the slog pipeline once pkg/otel has
 // installed it. Classic loggers carry no severity or context, so every
@@ -21,7 +20,7 @@ import (
 // Print/Printf/Println interfaces.
 type StdLogBridge struct {
 	// Source is emitted as the "source" attribute, identifying the bridged
-	// library (e.g. "restful", "stdlog").
+	// library (e.g. "stdlog", "wamp-router").
 	Source string
 	// Level is the level all bridged records are emitted at.
 	Level slog.Level

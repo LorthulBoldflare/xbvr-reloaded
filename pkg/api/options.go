@@ -14,8 +14,7 @@ import (
 	"strings"
 	"time"
 
-	restfulspec "github.com/emicklei/go-restful-openapi/v2"
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"github.com/go-resty/resty/v2"
 	"github.com/mcuadros/go-version"
 	"github.com/pkg/errors"
@@ -257,132 +256,64 @@ type RequestSaveCollectorConfig struct {
 
 type ConfigResource struct{}
 
-func (i ConfigResource) WebService() *restful.WebService {
-	tags := []string{"Options"}
-
-	ws := new(restful.WebService)
-
-	ws.Path("/api/options").
-		Consumes(restful.MIME_JSON).
-		Produces(restful.MIME_JSON)
-
-	ws.Route(ws.GET("/version-check").To(i.versionCheck).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/mcp-token").To(i.getMCPToken).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/state").To(i.getState).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/state/activity").To(i.getActivity).
-		Metadata(restfulspec.KeyOpenAPITags, tags).
-		Writes(ActivityResponse{}))
-
-	ws.Route(ws.GET("/state/search").To(i.getSearchState).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.GET("/version-check", i.versionCheck)
+	r.GET("/mcp-token", i.getMCPToken)
+	r.GET("/state", i.getState)
+	r.GET("/state/activity", i.getActivity)
+	r.GET("/state/search", i.getSearchState)
 
 	// "Sites" section endpoints
-	ws.Route(ws.GET("/sites").To(i.listSites).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/sites/{site}").To(i.toggleSite).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/sites/subscribed/{site}").To(i.toggleSubscribed).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/sites/limit_scraping/{site}").To(i.toggleLimitScraping).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/sites/toggle_field").To(i.bulkToggleSiteField).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/sites/scrape_stash/{site}").To(i.toggleScrapeStash).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/scraper/force-site-update").To(i.forceSiteUpdate).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.POST("/scraper/delete-scenes").To(i.deleteScenes).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.GET("/site/match_params/{site}").To(i.siteMatchParams).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-	ws.Route(ws.POST("/site/save_match_params").To(i.saveSiteMatchParams).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	r.GET("/sites", i.listSites)
+	r.PUT("/sites/subscribed/:site", i.toggleSubscribed)
+	r.PUT("/sites/limit_scraping/:site", i.toggleLimitScraping)
+	r.PUT("/sites/scrape_stash/:site", i.toggleScrapeStash)
+	r.PUT("/sites/toggle_field", i.bulkToggleSiteField)
+	r.PUT("/sites/:site", i.toggleSite)
+	r.POST("/scraper/force-site-update", i.forceSiteUpdate)
+	r.POST("/scraper/delete-scenes", i.deleteScenes)
+	r.GET("/site/match_params/:site", i.siteMatchParams)
+	r.POST("/site/save_match_params", i.saveSiteMatchParams)
 
 	// "Storage" section endpoints
-	ws.Route(ws.GET("/storage").To(i.listStorage).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	r.GET("/storage", i.listStorage)
+	r.POST("/storage", i.addStorage)
+	r.PUT("/storage", i.saveOptionsStorage)
+	r.DELETE("/storage/:storage-id", i.removeStorage)
 
-	ws.Route(ws.POST("/storage").To(i.addStorage).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.DELETE("/storage/{storage-id}").To(i.removeStorage).
-		Param(ws.PathParameter("storage-id", "Storage ID").DataType("int")).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	ws.Route(ws.PUT("/storage").To(i.saveOptionsStorage).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "DLNA" section endpoints
-	ws.Route(ws.PUT("/interface/dlna").To(i.saveOptionsDLNA).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Web UI" section endpoints
-	ws.Route(ws.PUT("/interface/deovr").To(i.saveOptionsDeoVR).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Web UI" section endpoints
-	ws.Route(ws.PUT("/interface/web").To(i.saveOptionsWeb).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Web Advanced UI options" section endpoints
-	ws.Route(ws.PUT("/interface/advanced").To(i.saveOptionsAdvanced).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Web Advanced UI options" section endpoints
-	ws.Route(ws.PUT("/funscripts").To(i.saveOptionsFunscripts).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	// Interface options
+	r.PUT("/interface/dlna", i.saveOptionsDLNA)
+	r.PUT("/interface/deovr", i.saveOptionsDeoVR)
+	r.PUT("/interface/web", i.saveOptionsWeb)
+	r.PUT("/interface/advanced", i.saveOptionsAdvanced)
+	r.PUT("/funscripts", i.saveOptionsFunscripts)
+	r.GET("/funscripts/count", i.getFunscriptsCount)
 
 	// "Cache" section endpoints
-	ws.Route(ws.DELETE("/cache/reset/{cache}").To(i.resetCache).
-		Param(ws.PathParameter("cache", "Cache to reset - possible choices are `images`, `previews`, and `searchIndex`").DataType("string")).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	r.DELETE("/cache/reset/:cache", i.resetCache)
 
 	// "Previews" section endpoints
-	ws.Route(ws.PUT("/previews").To(i.saveOptionsPreviews).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	r.PUT("/previews", i.saveOptionsPreviews)
+	r.POST("/previews/test", i.generateTestPreview)
 
-	ws.Route(ws.POST("/previews/test").To(i.generateTestPreview).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	// Task schedule
+	r.POST("/task-schedule", i.saveOptionsTaskSchedule)
 
-	// "Funscripts" section endpoints
-	ws.Route(ws.GET("/funscripts/count").To(i.getFunscriptsCount).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	// Cuepoints
+	r.GET("/cuepoints", i.getDefaultCuepoints)
 
-	ws.Route(ws.POST("/task-schedule").To(i.saveOptionsTaskSchedule).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
+	// Custom sites
+	r.PUT("/custom-sites/create", i.createCustomSite)
 
-	// "Cuepoints section endpoints"
-	ws.Route(ws.GET("/cuepoints").To(i.getDefaultCuepoints).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Cuepoints section endpoints"
-	ws.Route(ws.PUT("/custom-sites/create").To(i.createCustomSite).
-		Metadata(restfulspec.KeyOpenAPITags, tags))
-
-	// "Collector Config endpoints"
-	ws.Route(ws.GET("/collector-config-list").To(i.getCollectorConfigs))
-	ws.Route(ws.POST("/save-collector-config").To(i.saveCollectorConfigs))
-	ws.Route(ws.DELETE("/delete-collector-config").To(i.deleteCollectorConfig))
-
-	return ws
+	// Collector config endpoints
+	r.GET("/collector-config-list", i.getCollectorConfigs)
+	r.POST("/save-collector-config", i.saveCollectorConfigs)
+	r.DELETE("/delete-collector-config", i.deleteCollectorConfig)
 }
 
-func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) versionCheck(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.versionCheck")
 	defer span.End()
 	out := VersionCheckResponse{LatestVersion: common.CurrentVersion, CurrentVersion: common.CurrentVersion, UpdateNotify: false}
@@ -393,7 +324,7 @@ func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Respons
 			SetHeader("Accept", "application/vnd.github.v3+json").
 			Get("https://api.github.com/repos/LorthulBoldflare/xbvr-reloaded/releases/latest")
 		if err != nil || r.StatusCode() != 200 {
-			resp.WriteHeaderAndEntity(http.StatusOK, out)
+			c.JSON(http.StatusOK, out)
 			return
 		}
 
@@ -405,7 +336,7 @@ func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Respons
 		}
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
 // getMCPToken returns the derived MCP bearer token so the web UI can display
@@ -414,51 +345,51 @@ func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Respons
 // password. Only reachable when UI auth is enabled: /mcp is not served
 // otherwise, and this route is protected by apiAuthFilter like the rest of
 // /api/*.
-func (i ConfigResource) getMCPToken(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getMCPToken(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getMCPToken")
 	defer span.End()
 	if !common.IsUIAuthEnabled(ctx) {
-		APIError(ctx, req, resp, http.StatusNotFound, fmt.Errorf("MCP endpoint is disabled (UI authentication is not enabled)"))
+		APIError(c, http.StatusNotFound, fmt.Errorf("MCP endpoint is disabled (UI authentication is not enabled)"))
 		return
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"token": common.MCPToken(ctx)})
+	c.JSON(http.StatusOK, map[string]string{"token": common.MCPToken(ctx)})
 }
 
-func (i ConfigResource) listSites(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) listSites(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listSites")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
-	i.listSitesWithDB(ctx, req, resp, db)
+	i.listSitesWithDB(ctx, c, db)
 }
 
-func (i ConfigResource) toggleSite(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) toggleSite(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSite")
 	defer span.End()
-	i.toggleSiteField(ctx, req, resp, "IsEnabled")
+	i.toggleSiteField(ctx, c, "IsEnabled")
 }
 
-func (i ConfigResource) toggleSubscribed(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) toggleSubscribed(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSubscribed")
 	defer span.End()
-	i.toggleSiteField(ctx, req, resp, "Subscribed")
+	i.toggleSiteField(ctx, c, "Subscribed")
 }
 
-func (i ConfigResource) toggleLimitScraping(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) toggleLimitScraping(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleLimitScraping")
 	defer span.End()
-	i.toggleSiteField(ctx, req, resp, "LimitScraping")
+	i.toggleSiteField(ctx, c, "LimitScraping")
 }
 
-func (i ConfigResource) toggleScrapeStash(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) toggleScrapeStash(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleScrapeStash")
 	defer span.End()
-	i.toggleSiteField(ctx, req, resp, "ScrapeStash")
+	i.toggleSiteField(ctx, c, "ScrapeStash")
 }
 
 // RequestBulkToggleSiteField toggles a boolean field on many sites in one
@@ -468,12 +399,12 @@ type RequestBulkToggleSiteField struct {
 	IDs   []string `json:"ids"`
 }
 
-func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) bulkToggleSiteField(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.bulkToggleSiteField")
 	defer span.End()
 	var r RequestBulkToggleSiteField
-	if err := req.ReadEntity(&r); err != nil {
+	if err := c.ShouldBindJSON(&r); err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
@@ -494,21 +425,21 @@ func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.
 			site.LimitScraping = !site.LimitScraping
 			gorm.G[models.Scene](db).Where("scraper_id = ?", site.ID).Update(ctx, "limit_scraping", site.LimitScraping)
 		default:
-			resp.WriteErrorString(http.StatusBadRequest, "unsupported field")
+			c.String(http.StatusBadRequest, "unsupported field")
 			return
 		}
 		site.Save(ctx)
 	}
 
-	i.listSitesWithDB(ctx, req, resp, db)
+	i.listSitesWithDB(ctx, c, db)
 }
 
-func (i ConfigResource) toggleSiteField(ctx context.Context, req *restful.Request, resp *restful.Response, field string) {
+func (i ConfigResource) toggleSiteField(ctx context.Context, c *gin.Context, field string) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSiteField")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
 
-	id := req.PathParameter("site")
+	id := c.Param("site")
 	if id == "" {
 		return
 	}
@@ -535,10 +466,10 @@ func (i ConfigResource) toggleSiteField(ctx context.Context, req *restful.Reques
 	}
 	site.Save(ctx)
 
-	i.listSitesWithDB(ctx, req, resp, db)
+	i.listSitesWithDB(ctx, c, db)
 }
 
-func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Request, resp *restful.Response, db *gorm.DB) {
+func (i ConfigResource) listSitesWithDB(ctx context.Context, c *gin.Context, db *gorm.DB) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listSitesWithDB")
 	defer span.End()
 	var sites []models.Site
@@ -574,14 +505,14 @@ func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Reques
 		sites[idx].HasScraper = scraperSet[site.ID]
 		sites[idx].SceneCount = countMap[site.ID]
 	}
-	resp.WriteHeaderAndEntity(http.StatusOK, sites)
+	c.JSON(http.StatusOK, sites)
 }
 
-func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) siteMatchParams(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.siteMatchParams")
 	defer span.End()
-	id := req.PathParameter("site")
+	id := c.Param("site")
 	if id == "" {
 		return
 	}
@@ -595,15 +526,15 @@ func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Resp
 
 	var matchParams models.AltSrcMatchParams
 	matchParams.UnmarshalParams(site.MatchingParams)
-	resp.WriteHeaderAndEntity(http.StatusOK, matchParams)
+	c.JSON(http.StatusOK, matchParams)
 }
-func (i ConfigResource) saveSiteMatchParams(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveSiteMatchParams(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveSiteMatchParams")
 	defer span.End()
 	var r RequestSaveSiteMatchParams
-	if err := req.ReadEntity(&r); err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -618,15 +549,15 @@ func (i ConfigResource) saveSiteMatchParams(req *restful.Request, resp *restful.
 	site.MatchingParams = string(json)
 	site.Save(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, nil)
+	c.JSON(http.StatusOK, nil)
 }
 
-func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsWeb(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsWeb")
 	defer span.End()
 	var r RequestSaveOptionsWeb
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -655,15 +586,15 @@ func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Respo
 	config.Config.Web.ActorCardScaleToFit = r.ActorCardScaleToFit
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsAdvanced(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsAdvanced")
 	defer span.End()
 	var r RequestSaveOptionsAdvanced
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -688,14 +619,14 @@ func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.
 	}
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
-func (i ConfigResource) saveOptionsFunscripts(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsFunscripts(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsFunscripts")
 	defer span.End()
 	var r RequestSaveOptionsFunscripts
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -704,15 +635,15 @@ func (i ConfigResource) saveOptionsFunscripts(req *restful.Request, resp *restfu
 	config.Config.Funscripts.ScrapeFunscripts = r.ScrapeFunscripts
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsDeoVR(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsDeoVR")
 	defer span.End()
 	var r RequestSaveOptionsDeoVR
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -743,11 +674,11 @@ func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Res
 	}
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) listStorage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listStorage")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
@@ -772,19 +703,19 @@ func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response
 	out.ForbiddenVideoExt = config.ForbiddenVideoExtensions
 	out.DefaultVideoExt = config.DefaultVideoExtensions
 	out.Webhooks = config.Config.Webhooks
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
-func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) addStorage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.addStorage")
 	defer span.End()
 	tlog := slog.With("task", "rescan")
 
 	var r NewVolumeRequest
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -794,7 +725,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 	case "local":
 		if fi, err := os.Stat(r.Path); os.IsNotExist(err) || !fi.IsDir() {
 			tlog.ErrorContext(ctx, "Path does not exist or is not a directory")
-			APIError(ctx, req, resp, 400, errors.New("Path does not exist or is not a directory"))
+			APIError(c, 400, errors.New("Path does not exist or is not a directory"))
 			return
 		}
 
@@ -805,7 +736,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 
 		if len(vol) > 0 {
 			tlog.ErrorContext(ctx, "Folder already exists")
-			APIError(ctx, req, resp, 400, errors.New("Folder already exists"))
+			APIError(c, 400, errors.New("Folder already exists"))
 			return
 		}
 
@@ -822,7 +753,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		acct, err := client.Account.Info(ctx)
 		if err != nil {
 			tlog.ErrorContext(ctx, "Can't verify token")
-			APIError(ctx, req, resp, 400, errors.New("Can't verify token"))
+			APIError(c, 400, errors.New("Can't verify token"))
 			return
 		}
 
@@ -831,7 +762,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 
 		if len(vol) > 0 {
 			tlog.ErrorContext(ctx, "Cloud storage already exists")
-			APIError(ctx, req, resp, 400, errors.New("Cloud storage already exists"))
+			APIError(c, 400, errors.New("Cloud storage already exists"))
 			return
 		}
 
@@ -841,16 +772,16 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		tlog.InfoContext(ctx, "Added new cloud storage", "path", nv.Path)
 	}
 
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }
 
-func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) removeStorage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.removeStorage")
 	defer span.End()
-	id, err := strconv.Atoi(req.PathParameter("storage-id"))
+	id, err := strconv.Atoi(c.Param("storage-id"))
 	if err != nil {
-		resp.WriteHeader(http.StatusBadRequest)
+		c.Status(http.StatusBadRequest)
 		return
 	}
 
@@ -860,14 +791,14 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 	vol, err = gorm.G[models.Volume](db).Where("id = ?", id).First(ctx)
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		resp.WriteHeader(http.StatusNotFound)
+		c.Status(http.StatusNotFound)
 		return
 	}
 
 	var volumeCount int64
 	volumeCount, _ = gorm.G[models.Volume](db).Count(ctx, "*")
 	if volumeCount <= 1 {
-		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))
+		APIError(c, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))
 		return
 	}
 
@@ -879,19 +810,19 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 
 	slog.InfoContext(ctx, "Removed storage", "task", "rescan", "path", vol.Path)
 
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }
 
-func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) forceSiteUpdate(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.forceSiteUpdate")
 	defer span.End()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
 
-	if err := req.ReadEntity(&r); err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -908,16 +839,16 @@ func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Resp
 	}
 }
 
-func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) deleteScenes(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.deleteScenes")
 	defer span.End()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
 
-	if err := req.ReadEntity(&r); err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
 
@@ -944,8 +875,8 @@ func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Respons
 	}
 }
 
-func (i ConfigResource) getState(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getState(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getState")
 	defer span.End()
 	var out GetStateResponse
@@ -960,7 +891,7 @@ func (i ConfigResource) getState(req *restful.Request, resp *restful.Response) {
 	out.CurrentState = config.State
 	out.Scrapers = models.GetScrapers(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
 // ActivityResponse is the polled scrape/rescan activity state that replaced
@@ -973,12 +904,12 @@ type ActivityResponse struct {
 	LockRescan        bool     `json:"lock_rescan"`
 }
 
-func (i ConfigResource) getActivity(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getActivity(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getActivity")
 	defer span.End()
 	running, lastScrape, lastRescan := common.SnapshotActivity()
-	resp.WriteHeaderAndEntity(http.StatusOK, ActivityResponse{
+	c.JSON(http.StatusOK, ActivityResponse{
 		RunningScrapers:   running,
 		LastScrapeMessage: lastScrape,
 		LastRescanMessage: lastRescan,
@@ -987,8 +918,8 @@ func (i ConfigResource) getActivity(req *restful.Request, resp *restful.Response
 	})
 }
 
-func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getSearchState(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getSearchState")
 	defer span.End()
 	var out GetSearchStateResponse
@@ -1002,14 +933,14 @@ func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Respo
 		}
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, out)
+	c.JSON(http.StatusOK, out)
 }
 
-func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) resetCache(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.resetCache")
 	defer span.End()
-	cache := req.PathParameter("cache")
+	cache := c.Param("cache")
 
 	if cache == "images" {
 		os.RemoveAll(common.ImgDir)
@@ -1037,15 +968,15 @@ func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response)
 
 	config.SaveState(ctx)
 
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }
 
-func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsDLNA(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsDLNA")
 	defer span.End()
 	var r RequestSaveOptionsDLNA
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1066,15 +997,15 @@ func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Resp
 		tasks.StartDMS(ctx)
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsPreviews(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsPreviews")
 	defer span.End()
 	var r RequestSaveOptionsPreviews
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1087,15 +1018,15 @@ func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.
 	config.Config.Library.Preview.ExtraSnippet = r.ExtraSnippet
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) generateTestPreview(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.generateTestPreview")
 	defer span.End()
 	var r RequestSaveOptionsPreviews
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1113,7 +1044,7 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 	}
 	if len(files) == 0 {
 		slog.ErrorContext(ctx, "Scene has no files, cannot generate test preview", "scene", scene.SceneID)
-		resp.WriteErrorString(http.StatusBadRequest, "scene has no files")
+		c.String(http.StatusBadRequest, "scene has no files")
 		return
 	}
 
@@ -1147,15 +1078,15 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 			)
 		}()
 
-		resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"previewFn": previewFn})
+		c.JSON(http.StatusOK, map[string]string{"previewFn": previewFn})
 		return
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"previewFn": previewFn})
+	c.JSON(http.StatusOK, map[string]string{"previewFn": previewFn})
 }
 
-func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getFunscriptsCount(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getFunscriptsCount")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
@@ -1185,15 +1116,15 @@ func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.R
 		}
 	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsTaskSchedule(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsTaskSchedule")
 	defer span.End()
 	var r RequestSaveOptionsTaskSchedule
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1259,11 +1190,11 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
-func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getDefaultCuepoints(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getDefaultCuepoints")
 	defer span.End()
 	db, _ := models.GetDB(ctx)
@@ -1275,15 +1206,15 @@ func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.
 
 	var cp RequestCuepointsResponse
 	json.Unmarshal([]byte(kv.Value), &cp)
-	resp.WriteHeaderAndEntity(http.StatusOK, &cp)
+	c.JSON(http.StatusOK, &cp)
 }
 
-func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) createCustomSite(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.createCustomSite")
 	defer span.End()
 	var r RequestSCustomSiteCreate
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1359,14 +1290,14 @@ func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Res
 	list, _ := json.MarshalIndent(scraperConfig, "", "  ")
 	os.WriteFile(fName, list, 0644)
 
-	resp.WriteHeader(http.StatusOK)
+	c.Status(http.StatusOK)
 }
-func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveOptionsStorage(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsStorage")
 	defer span.End()
 	var r RequestSaveOptionsStorage
-	err := req.ReadEntity(&r)
+	err := c.ShouldBindJSON(&r)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
@@ -1414,7 +1345,7 @@ func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.R
 	config.Config.Webhooks.RefreshExternalImport = normalizeWebhook(ctx, r.Webhooks.RefreshExternalImport)
 	config.SaveConfig(ctx)
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	c.JSON(http.StatusOK, r)
 }
 
 // normalizeWebhook trims the URL and restricts the method to GET/POST/PUT,
@@ -1432,28 +1363,28 @@ func normalizeWebhook(ctx context.Context, w config.WebhookConfig) config.Webhoo
 	return w
 }
 
-func (i ConfigResource) getCollectorConfigs(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) getCollectorConfigs(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getCollectorConfigs")
 	defer span.End()
 	list := scrape.GetAllScrapeHttpConfigs(ctx)
-	resp.WriteHeaderAndEntity(http.StatusOK, &list)
+	c.JSON(http.StatusOK, &list)
 }
 
-func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) saveCollectorConfigs(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveCollectorConfigs")
 	defer span.End()
 	var r RequestSaveCollectorConfig
 
-	if err := req.ReadEntity(&r); err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	if r.DomainKey == "" {
-		APIError(ctx, req, resp, http.StatusInternalServerError, nil)
+		APIError(c, http.StatusInternalServerError, nil)
 		slog.ErrorContext(ctx, "Could not save collector config - name for config not found")
 		return
 	}
@@ -1464,20 +1395,20 @@ func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful
 	config.Other = r.Other
 	scrape.SaveScrapeHttpConfig(ctx, r.DomainKey, config)
 }
-func (i ConfigResource) deleteCollectorConfig(req *restful.Request, resp *restful.Response) {
-	ctx := req.Request.Context()
+func (i ConfigResource) deleteCollectorConfig(c *gin.Context) {
+	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.deleteCollectorConfig")
 	defer span.End()
 	var r RequestSaveCollectorConfig
 
-	if err := req.ReadEntity(&r); err != nil {
-		APIError(ctx, req, resp, http.StatusInternalServerError, err)
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
 
 	if r.DomainKey == "" {
-		APIError(ctx, req, resp, http.StatusInternalServerError, nil)
+		APIError(c, http.StatusInternalServerError, nil)
 		slog.ErrorContext(ctx, "Could not delete collector config - name for config not found")
 		return
 	}

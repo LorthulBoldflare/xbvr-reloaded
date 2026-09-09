@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emicklei/go-restful/v3"
+	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -81,11 +81,11 @@ func setupDeeplinkConfig(t *testing.T, enabled bool, publicURL string) {
 func dispatchDeeplinkResource(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 
-	container := restful.NewContainer()
-	container.Add(DeoVRDeeplinkResource{}.WebService())
+	r := gin.New()
+	DeoVRDeeplinkResource{}.RegisterRoutes(r.Group("/api/deovr"))
 
 	rec := httptest.NewRecorder()
-	container.Dispatch(rec, req)
+	r.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -179,10 +179,10 @@ func TestSceneDetailIncludesDeeplinkToken(t *testing.T) {
 
 	dispatch := func(t *testing.T, path string) *httptest.ResponseRecorder {
 		t.Helper()
-		container := restful.NewContainer()
-		container.Add(SceneResource{}.WebService())
+		r := gin.New()
+		SceneResource{}.RegisterRoutes(r.Group("/api/scene"))
 		rec := httptest.NewRecorder()
-		container.Dispatch(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec
 	}
 
