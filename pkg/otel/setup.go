@@ -207,3 +207,22 @@ func newLoggerProvider() (*sdklog.LoggerProvider, error) {
 	)
 	return loggerProvider, nil
 }
+
+// FatalExit flushes the telemetry pipeline and exits with the given code. Use
+// it instead of os.Exit on fatal paths: the OTel SDK processors batch records,
+// and a bare os.Exit skips their flush — the very log line explaining a fatal
+// error would be dropped (observed: a startup bind failure exited silently).
+//
+// The flush is bounded at 2s so a wedged exporter cannot hold the process
+// open. Safe to call when setup failed (no-op flush).
+func FatalExit(ctx context.Context, code int) {
+	if shutdownTelemetry != nil {
+		flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if err := shutdownTelemetry(flushCtx); err != nil {
+			// stderr, not slog: the log leg may be the thing that failed.
+			fmt.Fprintf(os.Stderr, "OTel shutdown on fatal exit: %v\n", err)
+		}
+		cancel()
+	}
+	os.Exit(code)
+}

@@ -3,11 +3,12 @@ package models
 import (
 	"context"
 	"encoding/json"
-	. "github.com/xbapps/xbvr/pkg/otel"
-	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"sync/atomic"
 	"time"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 var scrapers []Scraper

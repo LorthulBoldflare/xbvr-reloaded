@@ -3,12 +3,13 @@ package server
 import (
 	"context"
 	"fmt"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // serveFileFromDir streams the file at r.URL.Path from within baseDir.

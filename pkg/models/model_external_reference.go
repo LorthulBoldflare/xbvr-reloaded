@@ -3,7 +3,6 @@ package models
 import (
 	"context"
 	"encoding/json"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 
 	"github.com/avast/retry-go/v4"
 	"github.com/markphelps/optional"
@@ -195,7 +196,7 @@ func (o *ExternalReference) Save(ctx context.Context) {
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 
@@ -238,7 +239,7 @@ func (o *ExternalReference) AddUpdateWithUrl(ctx context.Context) {
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 
@@ -267,7 +268,7 @@ func (o *ExternalReference) AddUpdateWithId(ctx context.Context) {
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 
@@ -283,7 +284,7 @@ func (o *ExternalReferenceLink) Save(ctx context.Context) {
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 

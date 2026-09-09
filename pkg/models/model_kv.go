@@ -3,7 +3,6 @@ package models
 import (
 	"context"
 	"log/slog"
-	"os"
 
 	"github.com/avast/retry-go/v4"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -44,7 +43,7 @@ func (o *KV) Save(ctx context.Context) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 

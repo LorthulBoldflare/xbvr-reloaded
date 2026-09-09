@@ -34,7 +34,10 @@ func init() {
 
 	err := envconfig.Process("", &EnvConfig)
 	if err != nil {
-		// pre-main: no operation context exists yet
+		// pre-main: no operation context exists yet. This stays os.Exit rather
+		// than otel.FatalExit: pkg/common cannot import pkg/otel (import cycle),
+		// and this init runs before the OTel pipeline exists, so there is
+		// nothing buffered to flush anyway.
 		slog.Error(err.Error())
 		os.Exit(1)
 	}

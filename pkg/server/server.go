@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -53,7 +52,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	// way to recover the pre-migration state.
 	if _, err := backup.Create(ctx); err != nil {
 		slog.ErrorContext(ctx, "Could not create pre-migration database backup; refusing to start", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 	slog.InfoContext(ctx, "Pre-migration database backup created")
 
@@ -116,12 +115,12 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	if common.EnvConfig.DebugRequests {
 		if err := http.ListenAndServe(httpAddr, requestLogMiddleware(metricsHandler)); err != nil {
 			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
-			os.Exit(1)
+			FatalExit(ctx, 1)
 		}
 	} else {
 		if err := http.ListenAndServe(httpAddr, metricsHandler); err != nil {
 			slog.ErrorContext(ctx, "HTTP server failed", "error", err)
-			os.Exit(1)
+			FatalExit(ctx, 1)
 		}
 	}
 }

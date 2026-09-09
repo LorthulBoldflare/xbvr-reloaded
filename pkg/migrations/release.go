@@ -3,9 +3,10 @@ package migrations
 import (
 	"context"
 	"embed"
+	"path"
+
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"go.opentelemetry.io/otel/codes"
-	"path"
 )
 
 // releaseMigrations bundles the release migration data files (scene ID

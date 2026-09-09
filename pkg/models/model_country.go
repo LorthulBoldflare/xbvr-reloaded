@@ -4,9 +4,10 @@ package models
 import (
 	"context"
 	"encoding/json"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"net/http"
 	"sort"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 type CountryDetails struct {

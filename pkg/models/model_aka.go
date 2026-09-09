@@ -2,12 +2,12 @@ package models
 
 import (
 	"context"
-	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
-	"os"
 	"sort"
 	"strings"
 	"time"
+
+	. "github.com/xbapps/xbvr/pkg/otel"
 
 	"github.com/avast/retry-go/v4"
 	"go.opentelemetry.io/otel/codes"
@@ -44,7 +44,7 @@ func (i *Aka) Save(ctx context.Context) (retErr error) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 
 	return nil

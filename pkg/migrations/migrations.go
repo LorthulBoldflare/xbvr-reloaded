@@ -23,6 +23,8 @@ import (
 	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 
+	"log/slog"
+
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -30,7 +32,6 @@ import (
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
 	"go.opentelemetry.io/otel/codes"
-	"log/slog"
 )
 
 type RequestSceneList struct {
@@ -2493,7 +2494,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 
 	if err := migrateLedger(ctx, db, migrateTo, migrations); err != nil {
 		tlog.ErrorContext(ctx, "Could not migrate", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 	if len(retryMigration) > 0 {
 		for _, migration := range retryMigration {
@@ -2501,7 +2502,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 			err := db.Exec("DELETE FROM migrations WHERE id = ?", migration).Error
 			if err != nil {
 				tlog.ErrorContext(ctx, "Failed to remove from the miigration table - will not be retried", "error", err)
-				os.Exit(1)
+				FatalExit(ctx, 1)
 			}
 		}
 	}

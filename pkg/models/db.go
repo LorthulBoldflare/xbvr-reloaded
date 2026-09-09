@@ -3,7 +3,6 @@ package models
 import (
 	"context"
 	"log/slog"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -38,11 +37,11 @@ func parseDBConnString(ctx context.Context) {
 	dbConn, err = dburl.Parse(common.DATABASE_URL)
 	if err != nil {
 		slog.ErrorContext(ctx, "Error parsing database connection", "url", common.DATABASE_URL, "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 	if !funk.Contains(supportedDB, dbConn.Driver) {
 		slog.ErrorContext(ctx, "Unsupported database", "database", dbConn.Short())
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 
@@ -73,7 +72,7 @@ func newDialector(ctx context.Context, driver, dsn string) gorm.Dialector {
 		return sqlite.Open(dsn)
 	default:
 		slog.ErrorContext(ctx, "Unsupported database", "database", driver)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 		return nil
 	}
 }
@@ -131,7 +130,7 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) (retErr erro
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 
 	return nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
@@ -64,7 +63,7 @@ func (i *Site) Save(ctx context.Context) (retErr error) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 
 	return nil

@@ -3,7 +3,6 @@ package models
 import (
 	"context"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -54,7 +53,7 @@ func (o *History) Save(ctx context.Context) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 }
 

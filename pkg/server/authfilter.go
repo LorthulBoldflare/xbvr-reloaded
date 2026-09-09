@@ -11,9 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"log/slog"
+
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
-	"log/slog"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/common"

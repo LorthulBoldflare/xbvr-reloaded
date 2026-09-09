@@ -57,7 +57,7 @@ func (o *SceneCuepoint) Save(ctx context.Context) (retErr error) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 
 	return nil
@@ -174,7 +174,7 @@ func (i *Scene) Save(ctx context.Context) (retErr error) {
 
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to save", "error", err)
-		os.Exit(1)
+		FatalExit(ctx, 1)
 	}
 
 	return nil
