@@ -206,3 +206,61 @@ func TestSceneCreateUpdateFromExternalImportsCuepointsOnRescrape(t *testing.T) {
 		}
 	})
 }
+
+// The per-option availability badge counts are computed under the remaining
+// (non-availability) filters. When an availability filter is active — the
+// default "Available right now" view — the badge totals must still reflect the
+// full library, not the filtered set. This guards against gorm v2's in-place
+// chain mutation leaking the availability WHERE clauses from the final query
+// into the pre-count query (queryScenes must Session-fork the two).
+func TestQueryScenesAvailabilityCounts(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+
+	if err := db.AutoMigrate(&Scene{}, &KV{}); err != nil {
+		t.Fatal(err)
+	}
+
+	scenes := []Scene{
+		{ID: 1, SceneID: "scene-1", IsAvailable: true, IsAccessible: true},
+		{ID: 2, SceneID: "scene-2", IsAvailable: true, IsAccessible: false},
+		{ID: 3, SceneID: "scene-3", IsAvailable: false, IsAccessible: false},
+		{ID: 4, SceneID: "scene-4", IsAvailable: true, IsAccessible: true, IsHidden: true},
+		{ID: 5, SceneID: "scene-5", IsAvailable: true, IsAccessible: true},
+	}
+	for i := range scenes {
+		if err := db.Create(&scenes[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Default UI request: "Available right now" (dlState available).
+	r := RequestSceneList{
+		DlState:      optional.NewString("available"),
+		IsAvailable:  optional.NewBool(true),
+		IsAccessible: optional.NewBool(true),
+	}
+
+	preCountTx, _ := queryScenes(context.Background(), db, r)
+
+	var out ResponseSceneList
+	preCountTx.Session(&gorm.Session{}).Where("is_hidden = ?", false).Count(&out.CountAny)
+	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", true).Where("is_accessible = ?", true).Where("is_hidden = ?", false).Count(&out.CountAvailable)
+	preCountTx.Session(&gorm.Session{}).Where("is_available = ?", false).Where("is_hidden = ?", false).Count(&out.CountNotDownloaded)
+
+	// CountAny excludes hidden (scene-4) but must NOT be reduced to the
+	// availability-filtered set, so it stays 4 rather than 3.
+	if out.CountAny != 4 {
+		t.Errorf("CountAny = %d, want 4", out.CountAny)
+	}
+	if out.CountAvailable != 2 {
+		t.Errorf("CountAvailable = %d, want 2 (scene-4 hidden is excluded)", out.CountAvailable)
+	}
+	if out.CountNotDownloaded != 1 {
+		t.Errorf("CountNotDownloaded = %d, want 1", out.CountNotDownloaded)
+	}
+}

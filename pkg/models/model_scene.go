@@ -1443,7 +1443,13 @@ func queryScenes(ctx context.Context, db *gorm.DB, r RequestSceneList) (*gorm.DB
 	// Add second order to keep things stable in case of ties
 	tx = tx.Order("scenes.id asc")
 
-	preCountTx := tx.Group("scenes.scene_id")
+	// Fork the pre-count and final query so the availability/pagination clauses
+	// applied to `tx` below do not leak into preCountTx (gorm v2 chains mutate
+	// in place when the receiver isn't flagged for cloning, so the group here
+	// alone would share state between the two).
+	preCountTx := tx.Session(&gorm.Session{})
+	tx = tx.Session(&gorm.Session{})
+	preCountTx = preCountTx.Group("scenes.scene_id")
 	tx = tx.Group("scenes.scene_id")
 
 	// Apply avail/accessible after counting

@@ -29,9 +29,9 @@ import (
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
-	"gorm.io/gorm"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"gorm.io/gorm"
 )
 
 type HeresphereLibrary struct {
@@ -886,8 +886,6 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 	if requestData.Tags != nil && config.Config.Interfaces.Heresphere.AllowCuepointUpdates {
 		// need to reread the cuepoints, to handle muti threading issues and the scene record may have changed
 		// just preload the cuepoint, preload all associations and the scene, does not reread the cuepoint?, so just get them and update the scene
-		var existingScene models.Scene
-		_ = existingScene
 		_, _ = gorm.G[models.Scene](db).Preload("Cuepoints", func(db gorm.PreloadBuilder) error { db.Where("track is not null"); return nil }).Where("id = ?", scene.ID).First(ctx)
 
 		var replacementCuepoints []models.SceneCuepoint
