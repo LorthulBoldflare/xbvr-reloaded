@@ -1081,15 +1081,17 @@ func ProcessTagChanges(ctx context.Context, scene *models.Scene, tags *[]string,
 
 	newTags := make([]models.Tag, 0)
 	for _, v := range *tags {
-		nt := models.Tag{Name: models.ConvertTag(ctx, v)}
-		if tagClean := models.ConvertTag(ctx, v); tagClean != "" {
-			if got, err := gorm.G[models.Tag](db).Where("name = ?", tagClean).First(ctx); err == nil {
-				nt = got
-			} else if errors.Is(err, gorm.ErrRecordNotFound) {
-				_ = gorm.G[models.Tag](db).Create(ctx, &nt)
-			}
-			newTags = append(newTags, nt)
+		tagClean := models.ConvertTag(ctx, v)
+		if tagClean == "" {
+			continue
 		}
+		nt := models.Tag{Name: tagClean}
+		if got, err := gorm.G[models.Tag](db).Where("name = ?", tagClean).First(ctx); err == nil {
+			nt = got
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[models.Tag](db).Create(ctx, &nt)
+		}
+		newTags = append(newTags, nt)
 	}
 
 	diffs = deep.Equal(scene.Tags, newTags)

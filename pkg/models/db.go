@@ -17,6 +17,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 )
 
@@ -105,7 +106,12 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 				return updated.Error
 			}
 			if updated.RowsAffected == 0 {
-				return db.Create(i).Error
+				// The row is either absent (update matched nothing) or present but
+				// unchanged. On MySQL the driver does not enable clientFoundRows,
+				// so an unchanged UPDATE also reports RowsAffected == 0. Use an
+				// upsert so "absent -> insert" works and "present but unchanged"
+				// does not error on a duplicate primary key.
+				return db.Clauses(clause.OnConflict{UpdateAll: true}).Create(i).Error
 			}
 			return nil
 		},
@@ -136,7 +142,9 @@ func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) error {
 		return updated.Error
 	}
 	if updated.RowsAffected == 0 {
-		return gorm.G[T](db).Create(ctx, o)
+		// Row absent, or present-but-unchanged (MySQL counts a no-op update as
+		// 0 rows without clientFoundRows). Upsert so both cases succeed.
+		return gorm.G[T](db, clause.OnConflict{UpdateAll: true}).Create(ctx, o)
 	}
 	return nil
 }

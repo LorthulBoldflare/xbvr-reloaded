@@ -6,8 +6,9 @@ import (
 	"os"
 
 	"github.com/avast/retry-go/v4"
-	"gorm.io/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type KV struct {
@@ -32,7 +33,10 @@ func (o *KV) Save(ctx context.Context) {
 				return err
 			}
 			if rows == 0 {
-				return gorm.G[KV](db).Create(ctx, o)
+				// Row absent, or present-but-unchanged (MySQL reports 0 rows for
+				// a no-op update without clientFoundRows). Upsert so both cases
+				// succeed without a duplicate-key error.
+				return gorm.G[KV](db, clause.OnConflict{UpdateAll: true}).Create(ctx, o)
 			}
 			return nil
 		},

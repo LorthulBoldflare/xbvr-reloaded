@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
-	"gorm.io/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Site struct {
@@ -45,7 +46,10 @@ func (i *Site) Save(ctx context.Context) error {
 				return err
 			}
 			if rows == 0 {
-				return gorm.G[Site](db).Create(ctx, i)
+				// Row absent, or present-but-unchanged (MySQL reports 0 rows for
+				// a no-op update without clientFoundRows). Upsert so both cases
+				// succeed without a duplicate-key error.
+				return gorm.G[Site](db, clause.OnConflict{UpdateAll: true}).Create(ctx, i)
 			}
 			return nil
 		},
