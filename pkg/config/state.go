@@ -7,6 +7,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type ObjectState struct {
@@ -71,7 +72,7 @@ func LoadState(ctx context.Context) {
 	db, _ := models.GetDB(ctx)
 
 	var obj models.KV
-	err := db.Where(&models.KV{Key: "state"}).First(&obj).Error
+	obj, err := gorm.G[models.KV](db).Where("`key` = ?", "state").First(ctx)
 	if err == nil {
 		if err := json.Unmarshal([]byte(obj.Value), &State); err != nil {
 			slog.ErrorContext(ctx, "Failed to load state from database", "error", err)

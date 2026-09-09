@@ -22,6 +22,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	nethtml "golang.org/x/net/html"
+	"gorm.io/gorm"
 )
 
 type outputList struct {
@@ -160,7 +161,8 @@ func GenericSingleActorScraper(ctx context.Context, actorId uint, actorPage stri
 
 	var actor models.Actor
 	actor.ID = actorId
-	commonDb.Find(&actor)
+	got, _ := gorm.G[models.Actor](commonDb).Where("id = ?", actorId).First(ctx)
+	actor = got
 	scraperConfig := models.BuildActorScraperRules(ctx)
 
 	var extRefLink models.ExternalReferenceLink
@@ -206,7 +208,7 @@ func GenericActorScrapersBySite(ctx context.Context, site string) {
 
 		// find the url for the actor for this site
 		var extreflink models.ExternalReferenceLink
-		commonDb.Where(`internal_table = 'actors' and internal_db_id = ? and external_source = ?`, actor.ID, scrapeId).First(&extreflink)
+		extreflink, _ = gorm.G[models.ExternalReferenceLink](commonDb).Where(`internal_table = 'actors' and internal_db_id = ? and external_source = ?`, actor.ID, scrapeId).First(ctx)
 		for source, rule := range scraperConfig.GenericActorScrapingConfig {
 			if source == scrapeId {
 				applyRules(ctx, extreflink.ExternalId, scrapeId, rule, &actor, true)

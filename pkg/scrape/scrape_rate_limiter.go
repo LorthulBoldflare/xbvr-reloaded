@@ -9,6 +9,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 // Colly provides Rate Limiting on collectors and this works in most scrapers.
@@ -91,7 +92,8 @@ func LoadScraperRateLimits(ctx context.Context) {
 	var limiters []*ScraperRateLimiter
 	commonDb, _ := models.GetCommonDB(ctx)
 	var kv models.KV
-	commonDb.Where(models.KV{Key: "scraper_rate_limits"}).Find(&kv)
+	kvGot, _ := gorm.G[models.KV](commonDb).Where("`key` = ?", "scraper_rate_limits").First(ctx)
+	kv = kvGot
 	if kv.Key == "scraper_rate_limits" {
 		sites := gjson.Get(kv.Value, "sites")
 		for _, site := range sites.Array() {

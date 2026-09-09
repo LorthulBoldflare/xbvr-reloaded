@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	"errors"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"strings"
 
@@ -94,10 +95,12 @@ func processScrapedScene(ctx context.Context, stashScene models.StashScene, mast
 		}
 		sc.Cast = append(sc.Cast, modelName)
 
-		tmpActor := models.Actor{}
-		commonDb.Where(&models.Actor{Name: strings.Replace(modelName, ".", "", -1)}).First(&tmpActor)
-		if tmpActor.ID == 0 {
-			commonDb.Where(&models.Actor{Name: strings.Replace(modelName, ".", "", -1)}).FirstOrCreate(&tmpActor)
+		actorName := strings.Replace(modelName, ".", "", -1)
+		tmpActor := models.Actor{Name: actorName}
+		if got, err := gorm.G[models.Actor](commonDb).Where("name = ?", actorName).First(ctx); err == nil {
+			tmpActor = got
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[models.Actor](commonDb).Create(ctx, &tmpActor)
 			stashPerformer := GetStashPerformer(ctx, model.Performer.ID)
 			externalreference.UpdateXbvrActor(ctx, stashPerformer.Data.Performer, tmpActor.ID)
 		}

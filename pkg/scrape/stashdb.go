@@ -15,6 +15,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type Site struct {
@@ -168,7 +169,7 @@ func StashDb(ctx context.Context) {
 	db, _ := models.GetDB(ctx)
 
 	Config = models.BuildActorScraperRules(ctx)
-	db.Where(&models.Site{ScrapeStash: true}).Order("id").Find(&sites)
+	sites, _ = gorm.G[models.Site](db).Where("scrape_stash = ?", true).Order("id").Find(ctx)
 
 	for _, site := range sites {
 		tlog.InfoContext(ctx, "Scraping stash studio", "site", site.Name)
@@ -330,7 +331,7 @@ func getScenes(ctx context.Context, studioId string, parentId string, tagId stri
 	// find the most recent scene from the database
 	db, _ := models.GetDB(ctx)
 	var lastUpdate models.ExternalReference
-	db.Where("external_source = ? and external_data like ?", "stashdb scene", "%"+studioId+"%").Order("external_date DESC").First(&lastUpdate)
+	lastUpdate, _ = gorm.G[models.ExternalReference](db).Where("external_source = ? and external_data like ?", "stashdb scene", "%"+studioId+"%").Order("external_date DESC").First(ctx)
 	const count = 25
 
 	page := 1

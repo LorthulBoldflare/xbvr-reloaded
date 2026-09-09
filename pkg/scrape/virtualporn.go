@@ -14,6 +14,7 @@ import (
 	"github.com/thoas/go-funk"
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func Project1ServiceAPI(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, siteData *siteMetaData, limitScraping bool) error {
@@ -265,7 +266,8 @@ func UpdateVirtualPornIds(ctx context.Context) {
 				// get the next record, this one already matches the new id
 				return true
 			}
-			db.Where("scraper_id = ? and release_date_text = ?", "bvr", releasedDate).Find(&scene)
+			sceneGot, _ := gorm.G[models.Scene](db).Where("scraper_id = ? and release_date_text = ?", "bvr", releasedDate).First(ctx)
+			scene = sceneGot
 			if scene.ID > 0 {
 				oldSceneId := scene.SceneID
 				slog.InfoContext(ctx, "Updating SceneId", "oldSceneId", oldSceneId, "newSceneId", "bvr-"+id)

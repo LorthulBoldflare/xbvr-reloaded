@@ -12,6 +12,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type WebhookConfig struct {
@@ -220,7 +221,7 @@ func LoadConfig(ctx context.Context) {
 	db, _ := models.GetDB(ctx)
 
 	var obj models.KV
-	err := db.Where(&models.KV{Key: "config"}).First(&obj).Error
+	obj, err := gorm.G[models.KV](db).Where("`key` = ?", "config").First(ctx)
 	if err == nil {
 		if err := json.Unmarshal([]byte(obj.Value), &Config); err != nil {
 			slog.ErrorContext(ctx, "Failed to load config from database", "error", err)

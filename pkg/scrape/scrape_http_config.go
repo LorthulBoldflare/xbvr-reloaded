@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/gocolly/colly/v2"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type ScrapeHttpKeyValue struct {
@@ -102,7 +103,8 @@ func GetScrapeHttpConfig(ctx context.Context, kvKey string) ScrapeHttpConfig {
 	c := ScrapeHttpConfig{}
 	var kv models.KV
 	kv.Key = kvKey
-	db.Find(&kv)
+	kvGot, _ := gorm.G[models.KV](db).Where("`key` = ?", kvKey).First(ctx)
+	kv = kvGot
 	json.Unmarshal([]byte(kv.Value), &c)
 	return c
 }
@@ -124,7 +126,7 @@ func GetAllScrapeHttpConfigs(ctx context.Context) []ScrapeHttpKeyAndConfig {
 
 	configList := []ScrapeHttpKeyAndConfig{}
 	var kvs []models.KV
-	db.Where("(`value` like '%headers%' and `value` like '%cookies%') or (`key` like '%-scraper' and `key` like '%-trailers')").Find(&kvs)
+	kvs, _ = gorm.G[models.KV](db).Where("(`value` like '%headers%' and `value` like '%cookies%') or (`key` like '%-scraper' and `key` like '%-trailers')").Find(ctx)
 	for _, kv := range kvs {
 		c := ScrapeHttpConfig{}
 		json.Unmarshal([]byte(kv.Value), &c)

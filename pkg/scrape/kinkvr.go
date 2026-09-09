@@ -13,6 +13,7 @@ import (
 	"github.com/mozillazg/go-slugify"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func KinkVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
@@ -152,7 +153,7 @@ func KinkVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScen
 		if siteIDStr == "" && sc.Title != "" {
 			if db, err := models.GetCommonDB(ctx); err == nil {
 				var existing models.Scene
-				db.Where("scraper_id = ? AND title = ?", scraperID, sc.Title).First(&existing)
+				existing, _ = gorm.G[models.Scene](db).Where("scraper_id = ? AND title = ?", scraperID, sc.Title).First(ctx)
 				if existing.ID != 0 {
 					siteIDStr = strings.TrimPrefix(existing.SceneID, scraperID+"-")
 				}

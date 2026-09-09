@@ -15,6 +15,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 var (
@@ -88,7 +89,7 @@ func TrackSessionFromRemote(ctx context.Context, packet DeoPacket) {
 
 		f := models.File{}
 		db, _ := models.GetDB(ctx)
-		_ = db.First(&f, currentFileID).Error
+		f, _ = gorm.G[models.File](db).Where("id = ?", currentFileID).First(ctx)
 
 		// Create new session
 		if lastSessionSceneID != f.SceneID {

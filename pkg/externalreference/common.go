@@ -6,6 +6,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 // check if the field was modified by the user, if so don't change it
@@ -23,7 +24,7 @@ func CheckAndSetStringActorField(ctx context.Context, actor_field *string, field
 	// check if the field was modified by the user, if so don't change it
 	db, _ := models.GetDB(ctx)
 	var action models.ActionActor
-	db.Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(&action)
+	action, _ = gorm.G[models.ActionActor](db).Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(ctx)
 	if action.NewValue != "" && action.NewValue != "0" {
 		return false
 	}
@@ -47,7 +48,7 @@ func CheckAndSetIntActorField(ctx context.Context, actor_field *int, fieldName s
 	// check if the field was modified by the user, if so don't change it
 	db, _ := models.GetDB(ctx)
 	var action models.ActionActor
-	db.Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(&action)
+	action, _ = gorm.G[models.ActionActor](db).Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(ctx)
 	if action.NewValue != "" && action.NewValue != "0" {
 		return false
 	}
@@ -75,7 +76,7 @@ func CheckAndSetDateActorField(ctx context.Context, actor_field *time.Time, fiel
 	// check if the field was modified by the user, if so don't change it
 	db, _ := models.GetDB(ctx)
 	var action models.ActionActor
-	db.Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(&action)
+	action, _ = gorm.G[models.ActionActor](db).Where("source = 'edit_actor' and actor_id = ? and changed_column = ?", actor_id, fieldName).Order("ID desc").First(ctx)
 	if action.NewValue != "" && action.NewValue != "0001-01-01T00:00:00Z" {
 		return false
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func absolutegallery(ctx context.Context, match string) string {
@@ -611,7 +612,7 @@ func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 					var existingScene models.Scene
 
 					if masterSiteId == "" {
-						commonDb.Where(&models.Scene{SceneURL: sceneURL}).First(&existingScene)
+						existingScene, _ = gorm.G[models.Scene](commonDb).Where("scene_url = ?", sceneURL).First(ctx)
 					} else {
 						// get the scene from the external_reference table
 						var extref models.ExternalReference

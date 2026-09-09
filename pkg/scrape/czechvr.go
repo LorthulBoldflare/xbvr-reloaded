@@ -14,6 +14,7 @@ import (
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func CzechVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, nwID string, singeScrapeAdditionalInfo string, limitScraping bool) error {
@@ -172,7 +173,7 @@ func CzechVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownSce
 		if config.Config.Funscripts.ScrapeFunscripts {
 			e.ForEach(`div.iconinteractive`, func(id int, e *colly.HTMLElement) {
 				var existingScene models.Scene
-				commonDb.Where(&models.Scene{SceneURL: sceneURL}).First(&existingScene)
+				existingScene, _ = gorm.G[models.Scene](commonDb).Where("scene_url = ?", sceneURL).First(ctx)
 				if existingScene.ID != 0 && existingScene.ScriptPublished.IsZero() {
 					var sc models.ScrapedScene
 					sc.InternalSceneId = existingScene.ID

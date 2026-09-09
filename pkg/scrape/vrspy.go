@@ -19,6 +19,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 const (
@@ -413,7 +414,7 @@ func VRSpy(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScene
 		db, _ := models.GetDB(ctx)
 
 		var site models.Site
-		err := db.Where(&models.Site{ID: scraperID}).First(&site).Error
+		site, err := gorm.G[models.Site](db).Where("id = ?", scraperID).First(ctx)
 		if err == nil && !site.LimitScraping {
 			site.LimitScraping = true
 			site.Save(ctx)

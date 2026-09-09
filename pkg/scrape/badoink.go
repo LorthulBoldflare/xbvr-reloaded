@@ -21,6 +21,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func BadoinkSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, URL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string, ogSite bool) error {
@@ -244,7 +245,7 @@ func BadoinkSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 
 			e.ForEach(`a[href^="/category/funscript"]`, func(id int, e *colly.HTMLElement) {
 				var existingScene models.Scene
-				commonDb.Where(&models.Scene{SceneURL: sceneURL}).First(&existingScene)
+				existingScene, _ = gorm.G[models.Scene](commonDb).Where("scene_url = ?", sceneURL).First(ctx)
 				if existingScene.ID != 0 && existingScene.ScriptPublished.IsZero() {
 					var sc models.ScrapedScene
 					sc.InternalSceneId = existingScene.ID

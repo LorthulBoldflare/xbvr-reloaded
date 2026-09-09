@@ -12,6 +12,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 //go:embed scrapers.json
@@ -111,8 +112,8 @@ func RemoveCustomListNowOffical(ctx context.Context, customSiteList []ScraperCon
 			newList = append(newList, customSite)
 		} else {
 			db, _ := models.GetDB(ctx)
-			db.Model(&models.Scene{}).Where("scraper_id = ?", customSite.ID).Update("needs_update", true)
-			db.Delete(&models.Site{ID: customSite.ID})
+			gorm.G[models.Scene](db).Where("scraper_id = ?", customSite.ID).Update(ctx, "needs_update", true)
+			gorm.G[models.Site](db).Where("id = ?", customSite.ID).Delete(ctx)
 			slog.InfoContext(ctx, "Studio is now an offical Studio and has been shifted from your custom list.  Enable the offical scraper and run it to update existing scenes", "studio", customSite.Name)
 		}
 	}
@@ -177,13 +178,13 @@ func MigrateFromOfficalToCustom(ctx context.Context, id string, url string, name
 	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
-	db.Where("scraper_id = ?", id).Find(&scenes)
+	scenes, _ = gorm.G[models.Scene](db).Where("scraper_id = ?", id).Find(ctx)
 
 	if len(scenes) != 0 {
 		slog.InfoContext(ctx, name+" Scenes found migration needed")
 
 		// Update scene data to reflect change
-		db.Model(&models.Scene{}).Where("scraper_id = ?", id).Update("needs_update", true)
+		gorm.G[models.Scene](db).Where("scraper_id = ?", id).Update(ctx, "needs_update", true)
 
 		// Determine the new id from the URL using the same template as the scraper list code
 		tmp := strings.TrimRight(url, "/")
@@ -242,5 +243,6 @@ func MigrateFromOfficalToCustom(ctx context.Context, id string, url string, name
 
 	}
 
-	return db.Delete(&models.Site{ID: id}).Error
+	_, err := gorm.G[models.Site](db).Where("id = ?", id).Delete(ctx)
+	return err
 }

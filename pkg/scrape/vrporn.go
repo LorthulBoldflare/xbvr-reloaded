@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func VRPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, masterSiteId string) error {
@@ -52,7 +53,7 @@ func VRPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScen
 				// see if we can find the site record, there may not be
 				commonDb, _ := models.GetCommonDB(ctx)
 				var site models.Site
-				commonDb.Where(&models.Site{ID: sc.SiteID}).First(&site)
+				site, _ = gorm.G[models.Site](commonDb).Where("id = ?", sc.SiteID).First(ctx)
 
 				site.GetIfExist(ctx, studioId)
 				if site.Name != "" {

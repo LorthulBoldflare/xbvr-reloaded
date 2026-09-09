@@ -11,6 +11,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 func UpdateAllPerformerData(ctx context.Context) {
@@ -35,7 +36,7 @@ func UpdateAllPerformerData(ctx context.Context) {
 		if len(data.Images) > 0 {
 			for _, actorLink := range performer.XbvrLinks {
 				var actor models.Actor
-				db.Where(models.Actor{ID: actorLink.InternalDbId}).Find(&actor)
+				actor, _ = gorm.G[models.Actor](db).Where("id = ?", actorLink.InternalDbId).First(ctx)
 				if actor.ImageUrl == "" || actor.ImageArr == "" {
 					UpdateXbvrActor(ctx, data, actor.ID)
 
@@ -192,7 +193,7 @@ func matchSceneOnRules(ctx context.Context, sitename string, config models.Stash
 	}
 
 	var xbrScenes []models.Scene
-	db.Preload("Cast").Where("scraper_id = ?", sitename).Find(&xbrScenes)
+	xbrScenes, _ = gorm.G[models.Scene](db).Preload("Cast", nil).Where("scraper_id = ?", sitename).Find(ctx)
 
 	db.Joins("Left JOIN external_reference_links erl on erl.external_reference_id = external_references.id").
 		Where("external_references.external_source = ? and erl.internal_db_id is null and external_data like ?", "stashdb scene", "%"+stashId+"%").
@@ -212,7 +213,7 @@ func matchSceneOnRules(ctx context.Context, sitename string, config models.Stash
 						match := re.FindStringSubmatch(url.URL)
 						if match != nil {
 							var extrefSite models.ExternalReference
-							db.Where("external_source = ? and external_id = ?", "stashdb studio", data.Studio.ID).Find(&extrefSite)
+							extrefSite, _ = gorm.G[models.ExternalReference](db).Where("external_source = ? AND external_id = ?", "stashdb studio", data.Studio.ID).First(ctx)
 							if extrefSite.ID != 0 {
 								switch rule.XbvrField {
 								case "scene_id":
@@ -338,12 +339,12 @@ func checkMatchedScenes(ctx context.Context) {
 		var xbvrScene models.Scene
 
 		for _, link := range extref.XbvrLinks {
-			db.Where("id = ?", link.InternalDbId).Preload("Cast").Find(&xbvrScene)
+			xbvrScene, _ = gorm.G[models.Scene](db).Preload("Cast", nil).Where("id = ?", link.InternalDbId).First(ctx)
 			if xbvrScene.ID != 0 {
 
 				for _, performer := range scene.Performers {
 					var ref models.ExternalReference
-					db.Preload("XbvrLinks").Where(&models.ExternalReference{ExternalSource: "stashdb performer", ExternalId: performer.Performer.ID}).Find(&ref)
+					ref, _ = gorm.G[models.ExternalReference](db).Preload("XbvrLinks", nil).Where("external_source = ? AND external_id = ?", "stashdb performer", performer.Performer.ID).First(ctx)
 					if ref.ID == 0 {
 						continue
 					}
@@ -387,7 +388,7 @@ func UpdateXbvrActor(ctx context.Context, performer models.StashPerformer, xbvrA
 
 	changed := false
 	actor := models.Actor{ID: xbvrActorID}
-	err := db.Where(&actor).First(&actor).Error
+	actor, err := gorm.G[models.Actor](db).Where("id = ?", xbvrActorID).First(ctx)
 	if err != nil {
 		return
 	}
@@ -473,7 +474,7 @@ func matchPerformerName(ctx context.Context, scene models.StashScene, xbvrScene 
 
 	for _, performer := range scene.Performers {
 		var ref models.ExternalReference
-		db.Preload("XbvrLinks").Where(&models.ExternalReference{ExternalSource: "stashdb performer", ExternalId: performer.Performer.ID}).Find(&ref)
+		ref, _ = gorm.G[models.ExternalReference](db).Preload("XbvrLinks", nil).Where("external_source = ? AND external_id = ?", "stashdb performer", performer.Performer.ID).First(ctx)
 
 		if ref.ID != 0 && len(ref.XbvrLinks) == 0 {
 			for _, xbvrActor := range xbvrScene.Cast {
@@ -487,7 +488,7 @@ func matchPerformerName(ctx context.Context, scene models.StashScene, xbvrScene 
 					UpdateXbvrActor(ctx, data, xbvrActor.ID)
 
 					actor := models.Actor{ID: xbvrActor.ID}
-					db.Where(&actor).First(&actor)
+					actor, _ = gorm.G[models.Actor](db).Where("id = ?", xbvrActor.ID).First(ctx)
 					if actor.ImageUrl == "" {
 						var data models.StashPerformer
 						json.Unmarshal([]byte(ref.ExternalData), &data)
@@ -558,7 +559,7 @@ func MatchAkaPerformers(ctx context.Context) {
 	for _, aka := range akaList {
 		var scene models.Scene
 
-		db.Preload("Cast").Where(&models.Scene{ID: uint(aka.SceneInternalDbId)}).First(&scene)
+		scene, _ = gorm.G[models.Scene](db).Preload("Cast", nil).Where("id = ?", uint(aka.SceneInternalDbId)).First(ctx)
 
 		for _, actor := range scene.Cast {
 			var extref models.ExternalReference
@@ -682,7 +683,7 @@ func LinkOnXbvrAkaGroups(ctx context.Context) {
 
 	// Link Aka group actors
 	var unlinkedAkaActors []models.Actor
-	db.Where("name like 'aka:%' and IFNULL(image_url, '') = ''").Find(&unlinkedAkaActors)
+	unlinkedAkaActors, _ = gorm.G[models.Actor](db).Where("name like 'aka:%' and IFNULL(image_url, '') = ''").Find(ctx)
 	for _, akaActor := range unlinkedAkaActors {
 		var akaGroup models.Aka
 		db.Preload("Akas").
