@@ -31,7 +31,7 @@ func TestAddPerformanceIndexes(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TABLE histories (id integer primary key, scene_id integer)",
 		"CREATE TABLE scenes (id integer primary key, scene_id text, is_available boolean, is_accessible boolean, is_hidden boolean, release_date datetime)",
-		"CREATE TABLE files (id integer primary key, volume_id integer, type text)",
+		"CREATE TABLE files (id integer primary key, volume_id integer, type text, scene_id integer)",
 		"CREATE TABLE external_references (id integer primary key, external_source text)",
 		"CREATE TABLE actions (id integer primary key, scene_id text)",
 		"CREATE TABLE action_actors (id integer primary key, actor_id integer)",
@@ -75,7 +75,7 @@ func TestAddPerformanceIndexesDropsDuplicateSceneIDIndex(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TABLE scenes (id integer primary key, scene_id text, is_available boolean, is_accessible boolean, is_hidden boolean, release_date datetime)",
 		"CREATE TABLE histories (id integer primary key, scene_id integer)",
-		"CREATE TABLE files (id integer primary key, volume_id integer, type text)",
+		"CREATE TABLE files (id integer primary key, volume_id integer, type text, scene_id integer)",
 		"CREATE TABLE external_references (id integer primary key, external_source text)",
 		"CREATE TABLE actions (id integer primary key, scene_id text)",
 		"CREATE TABLE action_actors (id integer primary key, actor_id integer)",
