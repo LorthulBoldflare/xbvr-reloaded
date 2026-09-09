@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
+	otelSlog "gorm.io/plugin/opentelemetry/logging/slog"
 )
 
 var dbConn *dburl.URL
@@ -183,7 +184,7 @@ func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
 		func() error {
 			dialector := newDialector(ctx, dbConn.Driver, dbConn.DSN)
 			conn, err := gorm.Open(dialector, &gorm.Config{
-				Logger: gormSlogLogger{},
+				Logger: buildGormLogger(),
 			})
 			if err != nil {
 				return err
@@ -269,37 +270,25 @@ func RemoveAllLocks(ctx context.Context) {
 	}
 }
 
-// gormSlogLogger routes gorm's internal logging through slog instead of
-// gorm's default stdout logger. SQL traces (produced when DebugSQL enables
-// the log) are emitted at Info so DEBUG_SQL works independently of the DEBUG
-// flag — the same convention as the HTTP request log middleware; gorm's
-// error entries map to Error.
-type gormSlogLogger struct{}
-
-func (gormSlogLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return gormSlogLogger{} }
-
-func (gormSlogLogger) Info(ctx context.Context, msg string, data ...interface{}) {
-	slog.InfoContext(ctx, "gorm "+msg, data...)
-}
-
-func (gormSlogLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
-	slog.WarnContext(ctx, "gorm "+msg, data...)
-}
-
-func (gormSlogLogger) Error(ctx context.Context, msg string, data ...interface{}) {
-	slog.ErrorContext(ctx, "gorm "+msg, data...)
-}
-
-func (gormSlogLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
-	if err != nil {
-		sql, _ := fc()
-		slog.ErrorContext(ctx, "gorm error", "elapsed", time.Since(begin).String(), "sql", sql, "source", "gorm")
-		return
-	}
+// buildGormLogger wires gorm's logging through the maintained
+// gorm.io/plugin/opentelemetry slog adapter. record-not-found is ignored so
+// library lock/cache lookups that legitimately return nothing don't log as
+// errors. SQL traces (produced when DebugSQL enables the log) sit at Info so
+// DEBUG_SQL works independently of the DEBUG flag — the same convention as the
+// HTTP request log middleware.
+func buildGormLogger() gormlogger.Interface {
+	level := gormlogger.Warn
 	if common.EnvConfig.DebugSQL {
-		sql, rows := fc()
-		slog.InfoContext(ctx, "gorm sql", "elapsed", time.Since(begin).String(), "rows", rows, "sql", sql, "source", "gorm")
+		level = gormlogger.Info
 	}
+	return gormlogger.New(
+		otelSlog.NewWriter(),
+		gormlogger.Config{
+			LogLevel:                  level,
+			Colorful:                  false,
+			IgnoreRecordNotFoundError: true,
+		},
+	)
 }
 
 func init() {

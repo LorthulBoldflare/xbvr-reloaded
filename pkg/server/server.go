@@ -88,7 +88,6 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	common.CurrentVersion = version
 
 	config.LoadConfig(ctx)
-	common.CopyXbvrData(ctx)
 
 	// Remove old locks
 	models.RemoveAllLocks(ctx)

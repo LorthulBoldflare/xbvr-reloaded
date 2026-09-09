@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -19,6 +21,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/trace"
+	"golang.org/x/sys/unix"
 
 	"github.com/xbapps/xbvr/pkg/common"
 )
@@ -104,7 +107,7 @@ func newPropagator() propagation.TextMapPropagator {
 }
 
 func newTracerProvider() (*trace.TracerProvider, error) {
-	f, err := os.Open("traces.ndjson")
+	f, err := newNDJSONFile("/tmp/xbvr-traces.ndjson")
 	if err != nil {
 		return nil, err
 	}
@@ -115,14 +118,13 @@ func newTracerProvider() (*trace.TracerProvider, error) {
 
 	tracerProvider := trace.NewTracerProvider(
 		trace.WithBatcher(traceExporter,
-			// Default is 5s. Set to 1s for demonstrative purposes.
 			trace.WithBatchTimeout(5*time.Second)),
 	)
 	return tracerProvider, nil
 }
 
 func newMeterProvider() (*metric.MeterProvider, error) {
-	f, err := os.Open("metrics.ndjson")
+	f, err := newNDJSONFile("/tmp/xbvr-metrics.ndjson")
 	if err != nil {
 		return nil, err
 	}
@@ -133,14 +135,69 @@ func newMeterProvider() (*metric.MeterProvider, error) {
 
 	meterProvider := metric.NewMeterProvider(
 		metric.WithReader(metric.NewPeriodicReader(metricExporter,
-			// Default is 1m. Set to 3s for demonstrative purposes.
 			metric.WithInterval(15*time.Second))),
 	)
 	return meterProvider, nil
 }
 
+// ndjsonFile is a finalizer-free sink backed by a raw file descriptor. The
+// exporters hand it to sdk background goroutines (the trace batcher and the
+// periodic metric reader) that keep writing for the lifetime of the process.
+// Go's *os.File installs a runtime finalizer that closes its descriptor when
+// the internal file struct is collected; on the current Go toolchain that
+// finalizer can fire on a file that is still in use, turning every later write
+// into "write ... bad file descriptor". Writing straight through a raw fd
+// avoids that lifecycle entirely (verified: raw fds survive GCs that kill
+// equivalent *os.File handles).
+type ndjsonFile struct {
+	mu   sync.Mutex
+	name string
+	fd   int
+}
+
+func newNDJSONFile(name string) (*ndjsonFile, error) {
+	fd, err := unix.Open(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	return &ndjsonFile{name: name, fd: fd}, nil
+}
+
+func (f *ndjsonFile) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fd < 0 {
+		return 0, os.ErrClosed
+	}
+	n, err := unix.Write(f.fd, p)
+	if err != nil {
+		return n, &os.PathError{Op: "write", Path: f.name, Err: err}
+	}
+	return n, nil
+}
+
+func (f *ndjsonFile) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fd < 0 {
+		return os.ErrClosed
+	}
+	err := unix.Close(f.fd)
+	f.fd = -1
+	if err != nil {
+		return &os.PathError{Op: "close", Path: f.name, Err: err}
+	}
+	return nil
+}
+
+var _ io.Writer = (*ndjsonFile)(nil)
+
 func newLoggerProvider() (*sdklog.LoggerProvider, error) {
-	logExporter, err := stdoutlog.New()
+	f, err := newNDJSONFile("/tmp/xbvr-log.ndjson")
+	if err != nil {
+		return nil, err
+	}
+	logExporter, err := stdoutlog.New(stdoutlog.WithWriter(f))
 	if err != nil {
 		return nil, err
 	}
