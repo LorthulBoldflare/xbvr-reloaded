@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
-import type { GetStateResponse, GetStorageResponse, WebOptions } from '../api/types'
+import type { ActivityResponse, GetStateResponse, GetStorageResponse, WebOptions } from '../api/types'
 
 // Global server state (config + runtime state). Used by options pages,
 // card-appearance settings, feature gates, etc.
@@ -32,5 +32,15 @@ export function useVersionCheck() {
       { toastOnError: false }
     ),
     staleTime: 6 * 60 * 60_000
+  })
+}
+
+// Polled scrape/rescan activity (replaces the websocket service.log push):
+// running scrapers, last status messages, and the scrape/rescan locks.
+export function useActivity() {
+  return useQuery({
+    queryKey: ['activity'],
+    queryFn: () => api.get<ActivityResponse>('/options/state/activity'),
+    refetchInterval: 2000
   })
 }

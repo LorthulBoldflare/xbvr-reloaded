@@ -64,7 +64,6 @@ func StopPreviewGeneration(ctx context.Context) {
 		previewQueue.status.Stopping = true
 	}
 	previewQueue.Unlock()
-	publishPreviewQueueStatus(ctx)
 }
 
 func previewStopRequested(ctx context.Context) bool {
@@ -73,23 +72,6 @@ func previewStopRequested(ctx context.Context) bool {
 	previewQueue.Lock()
 	defer previewQueue.Unlock()
 	return previewQueue.stop
-}
-
-func publishPreviewQueueStatus(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "tasks.publishPreviewQueueStatus")
-	defer span.End()
-	previewQueue.Lock()
-	status := previewQueue.status
-	previewQueue.Unlock()
-
-	common.PublishWS(ctx, "options.previews.queue", map[string]interface{}{
-		"running":      status.Running,
-		"stopping":     status.Stopping,
-		"total":        status.Total,
-		"completed":    status.Completed,
-		"remaining":    status.Remaining,
-		"currentScene": status.CurrentScene,
-	})
 }
 
 func GeneratePreviews(ctx context.Context, endTime *time.Time) {
@@ -123,7 +105,6 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 		Remaining: len(scenes),
 	}
 	previewQueue.Unlock()
-	publishPreviewQueueStatus(ctx)
 
 	defer func() {
 		previewQueue.Lock()
@@ -131,7 +112,6 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 		previewQueue.status.Stopping = false
 		previewQueue.status.CurrentScene = ""
 		previewQueue.Unlock()
-		publishPreviewQueueStatus(ctx)
 	}()
 
 	for _, scene := range scenes {
@@ -150,7 +130,6 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 			previewQueue.Lock()
 			previewQueue.status.CurrentScene = scene.SceneID
 			previewQueue.Unlock()
-			publishPreviewQueueStatus(ctx)
 
 			i := 0
 			for i < len(files) && files[i].Exists(ctx) {
@@ -189,7 +168,6 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 		previewQueue.status.Completed++
 		previewQueue.status.Remaining--
 		previewQueue.Unlock()
-		publishPreviewQueueStatus(ctx)
 		span.End()
 	}
 	slog.InfoContext(ctx, "Previews generated")

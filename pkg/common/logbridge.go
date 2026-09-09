@@ -12,24 +12,19 @@ import (
 
 // StdLogBridge adapts classic stdlib-style loggers — anything with
 // Print/Printf/Println — to slog. It satisfies, among others, the
-// gammazero/nexus stdlog.StdLog interface (WAMP router and client) and the
 // emicklei/go-restful log.StdLogger interface. The slog default logger is
 // resolved at call time, so a bridge is safe to construct at any point
-// during startup and always lands in the fanout handler once InitLogging
-// has installed it. Classic loggers carry no severity or context, so every
+// during startup and always lands in the slog pipeline once pkg/otel has
+// installed it. Classic loggers carry no severity or context, so every
 // bridged record is emitted at a fixed Level with context.Background() —
 // there is no invocation context to carry through these third-party
 // Print/Printf/Println interfaces.
 type StdLogBridge struct {
 	// Source is emitted as the "source" attribute, identifying the bridged
-	// library (e.g. "wamp-router", "restful", "stdlog").
+	// library (e.g. "restful", "stdlog").
 	Source string
 	// Level is the level all bridged records are emitted at.
 	Level slog.Level
-	// SkipWamp keeps bridged records off the WAMP "service.log" topic
-	// (SkipWampAttr). Set it for the WAMP client library itself and other
-	// feedback-prone or high-volume sources.
-	SkipWamp bool
 }
 
 func (b StdLogBridge) Print(v ...interface{}) {
@@ -45,11 +40,7 @@ func (b StdLogBridge) Printf(format string, v ...interface{}) {
 }
 
 func (b StdLogBridge) emit(msg string) {
-	args := []interface{}{"source", b.Source}
-	if b.SkipWamp {
-		args = append(args, SkipWampAttr, true)
-	}
-	slog.Log(context.Background(), b.Level, msg, args...)
+	slog.Log(context.Background(), b.Level, msg, "source", b.Source)
 }
 
 // Writer returns an io.Writer that emits each newline-terminated write as

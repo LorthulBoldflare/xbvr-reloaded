@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../../api/client'
 import type { PreviewQueueStatus } from '../../../api/types'
 import { useOptionsState } from '../../../api/hooks'
-import { usePreviewsStore } from '../../../store/previews'
 import { useToastStore } from '../../../store/toasts'
 import { Toggle } from '../../../components/Toggle'
 import { SectionCard, Field, SaveButton, btnCls } from '../common'
@@ -12,9 +11,33 @@ import { SectionCard, Field, SaveButton, btnCls } from '../common'
 export function PreviewsSection() {
   const { data: state } = useOptionsState()
   const toast = useToastStore.getState()
-  const queue = usePreviewsStore((s) => s.queue)
-  const previewFn = usePreviewsStore((s) => s.previewFn)
-  const clearPreview = usePreviewsStore((s) => s.clearPreview)
+
+  // The test-preview filename is returned by the POST (no longer pushed over
+  // the websocket). The render may still be in flight, so the preview file is
+  // polled with HEAD until it exists before it is shown.
+  const [previewFn, setPreviewFn] = useState<string | null>(null)
+
+  const { data: status } = useQuery({
+    queryKey: ['previewStatus'],
+    queryFn: () => api.get<PreviewQueueStatus>('/task/preview/status'),
+    refetchInterval: (query) => ((query.state.data as PreviewQueueStatus | undefined)?.running ?? false) ? 2000 : false
+  })
+  const q = status
+  const previewURL = useMemo(
+    () => (previewFn ? `/api/dms/preview/${previewFn}?ts=${Date.now()}` : ''),
+    [previewFn]
+  )
+
+  const { data: previewReady } = useQuery({
+    queryKey: ['previewReady', previewFn],
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/dms/preview/${previewFn}`, { method: 'HEAD', signal })
+      return res.status === 200
+    },
+    enabled: !!previewFn,
+    retry: true,
+    retryDelay: 1500
+  })
 
   const [form, setForm] = useState({ startTime: 10, snippetLength: 0.4, snippetAmount: 20, resolution: 400, extraSnippet: false })
 
@@ -22,25 +45,18 @@ export function PreviewsSection() {
     if (state?.config?.library?.preview) setForm(state.config.library.preview)
   }, [state?.config?.library?.preview])
 
-  const { data: status } = useQuery({
-    queryKey: ['previewStatus'],
-    queryFn: () => api.get<PreviewQueueStatus>('/task/preview/status'),
-    refetchInterval: queue?.running ? 2000 : false
-  })
-  const q = queue ?? status
-  const previewURL = useMemo(
-    () => (previewFn ? `/api/dms/preview/${previewFn}?ts=${Date.now()}` : ''),
-    [previewFn]
-  )
-
   const save = useMutation({
     mutationFn: () => api.put('/options/previews', { ...form, enabled: state?.config?.library?.preview?.enabled ?? true }),
     onSuccess: () => toast.success('Preview settings saved')
   })
 
   const test = useMutation({
-    mutationFn: (regenerate: boolean) => api.post('/options/previews/test', { ...form, enabled: true, regenerate }),
-    onSuccess: () => toast.info('Test preview rendering…')
+    mutationFn: (regenerate: boolean) =>
+      api.post<{ previewFn: string }>('/options/previews/test', { ...form, enabled: true, regenerate }),
+    onSuccess: (body) => {
+      setPreviewFn(body?.previewFn ?? null)
+      toast.info('Test preview rendering…')
+    }
   })
 
   const slider = (label: string, key: keyof typeof form, min: number, max: number, step: number, fmt: (v: number) => string) => (
@@ -80,10 +96,10 @@ export function PreviewsSection() {
             Regenerate test video
           </button>
         </div>
-        {previewFn && (
+        {previewReady && previewFn && (
           <div className="mt-3">
             <video key={previewFn} src={previewURL} controls autoPlay muted loop className="max-w-md rounded-xl bg-black" />
-            <button onClick={clearPreview} className="mt-1 text-xs text-muted hover:text-fg">
+            <button onClick={() => setPreviewFn(null)} className="mt-1 text-xs text-muted hover:text-fg">
               Dismiss
             </button>
           </div>

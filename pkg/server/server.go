@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,12 +14,9 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	restfullog "github.com/emicklei/go-restful/v3/log"
-	"github.com/gammazero/nexus/v3/router"
-	"github.com/gammazero/nexus/v3/wamp"
 	"github.com/go-openapi/spec"
 	"github.com/gorilla/mux"
 	"github.com/gregjones/httpcache/diskcache"
-	"github.com/koding/websocketproxy"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/peterbourgon/diskv"
 	"github.com/rs/cors"
@@ -39,10 +35,6 @@ import (
 	"github.com/xbapps/xbvr/ui"
 	"github.com/xbapps/xbvr/web"
 	"go.opentelemetry.io/otel/metric"
-)
-
-var (
-	wsAddr = common.WsAddr
 )
 
 var (
@@ -229,109 +221,6 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	// CORS
 	handler := cors.Default().Handler(r)
 
-	// WAMP router
-	routerConfig := &router.Config{
-		Debug: false,
-		RealmConfigs: []*router.RealmConfig{
-			{
-				URI:           wamp.URI("default"),
-				AnonymousAuth: true,
-				AllowDisclose: false,
-			},
-		},
-	}
-
-	// The nexus WAMP router logs through any stdlib-shaped logger; bridge it
-	// into slog instead of the stdlib default (stderr).
-	wampRouter, err := router.NewRouter(routerConfig, common.StdLogBridge{Source: "wamp-router", Level: slog.LevelInfo})
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to create WAMP router", "error", err)
-		os.Exit(1)
-	}
-	defer wampRouter.Close()
-
-	// Run websocket server. Bound to loopback (see common.WsAddr); the
-	// default origin check applies (Origin host must match the Host header).
-	wss := router.NewWebsocketServer(wampRouter)
-	wsCloser, err := wss.ListenAndServe(wsAddr)
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to start websocket server", "error", err)
-		os.Exit(1)
-	}
-	defer wsCloser.Close()
-
-	// Proxy websocket
-	wsURL, err := url.Parse("ws://" + wsAddr)
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to parse websocket URL", "error", err)
-		os.Exit(1)
-	}
-
-	http.HandleFunc("/ws/", func(w http.ResponseWriter, req *http.Request) {
-		// When UI auth is enabled, require the same credentials on the
-		// websocket proxy. Browsers send cached basic-auth credentials on the
-		// same-origin WS handshake, so the UI works unchanged, while a
-		// cross-origin (e.g. DNS-rebinding) page cannot authenticate. A valid
-		// player-session cookie (attached by the browser to the same-origin
-		// handshake) is accepted as an alternative credential.
-		e := authlog.Start(req.Context(), "ws", req, nil)
-		reqCtx := req.Context()
-		markPresented(reqCtx, e, req)
-		if common.IsUIAuthEnabled(reqCtx) {
-			if hasValidPlayerSession(reqCtx, req) {
-				e.AuthMethod = "cookie"
-				e.AuthResult = "accepted"
-			} else {
-				user, password, ok := req.BasicAuth()
-				uiOK := ok && user == common.EnvConfig.UIUsername && checkUIPassword(reqCtx, password)
-				playerOK := !uiOK && checkPlayerBasicAuth(reqCtx, user, password)
-				if !uiOK && !playerOK {
-					if ok {
-						e.AuthMethod = "basic"
-						e.AuthUser = user
-						e.AuthResult = "failed"
-					} else {
-						e.AuthMethod = "none"
-						e.AuthResult = "denied"
-					}
-					e.Done()
-					w.Header().Set("WWW-Authenticate", `Basic realm="default"`)
-					http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
-					return
-				}
-				if playerOK {
-					e.AuthMethod = "basic-player"
-				} else {
-					e.AuthMethod = "basic-ui"
-				}
-				e.AuthUser = user
-				e.AuthResult = "success"
-			}
-		} else {
-			e.Note("auth disabled, allowing handshake")
-		}
-		// CSWSH note: a websocket initiated by a standard web page (Origin
-		// header present) should originate from the XBVR UI itself, i.e. the
-		// Origin host equals the request Host. Players are non-standard
-		// browsers whose Origin headers cannot be relied upon, so a mismatch
-		// is logged but the request is allowed. Non-browser clients without
-		// an Origin header are unaffected.
-		if !wsOriginAllowed(reqCtx, req) {
-			slog.WarnContext(req.Context(), "websocket request with non-matching Origin — allowing (non-standard browser)",
-				"origin", req.Header.Get("Origin"), "host", req.Host)
-			e.Note("origin mismatch on handshake (allowed): Origin %q vs Host %q",
-				req.Header.Get("Origin"), req.Host)
-		}
-		e.Note("handshake accepted, proxying (stream payload not captured)")
-		e.Done()
-		// The origin has been validated above; remove it so the WAMP server's
-		// own same-host check (which sees the loopback backend address, not
-		// the UI host) does not reject the forwarded request.
-		req.Header.Del("Origin")
-		handler := websocketproxy.ProxyHandler(wsURL)
-		handler.ServeHTTP(w, req)
-	})
-
 	// MCP endpoint (Streamable HTTP). Only served when UI auth is enabled —
 	// without UI credentials there would be no bearer token to protect it,
 	// so the route is not registered at all (requests fall through to 404).
@@ -341,9 +230,6 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 		http.Handle("/mcp", mcpAuthMiddleware(ctx, mcp.NewStreamableHTTPHandler(
 			func(r *http.Request) *mcp.Server { return mcpServer }, nil)))
 	}
-
-	// WAMP publishing of log lines is handled by the slog fanout handler
-	// installed in common.InitLogging (replaces the former logrus WampHook).
 
 	slog.InfoContext(ctx, "XBVR starting", "version", version, "build_date", date)
 

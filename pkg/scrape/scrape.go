@@ -157,12 +157,16 @@ func logScrapeStart(ctx context.Context, id string, name string) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.logScrapeStart")
 	defer span.End()
 	slog.InfoContext(ctx, "Starting "+name+" scraper", "task", "scraperProgress", "scraperID", id, "progress", 0, "started", true, "completed", false)
+	common.MarkScraperRunning(id)
+	common.RecordScrapeMessage("Scraping " + name)
 }
 
 func logScrapeFinished(ctx context.Context, id string, name string) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.logScrapeFinished")
 	defer span.End()
 	slog.InfoContext(ctx, "Finished "+name+" scraper", "task", "scraperProgress", "scraperID", id, "progress", 0, "started", false, "completed", true)
+	common.MarkScraperDone(id)
+	common.RecordScrapeMessage("Finished " + name)
 }
 
 func unCache(ctx context.Context, URL string, cacheDir string) {

@@ -4,7 +4,6 @@ import { Sidebar, UpdateSnackbar } from './components/Sidebar'
 import { MigrationOverlay } from './components/MigrationOverlay'
 import { ToastHost } from './components/ToastHost'
 import { ConfirmHost } from './components/ConfirmHost'
-import { startSocket } from './ws/socket'
 import { useUIStore } from './store/ui'
 
 const QuickFind = lazy(() => import('./components/QuickFind').then((m) => ({ default: m.QuickFind })))
@@ -28,9 +27,6 @@ export default function App() {
   const overlayOpen =
     quickFindOpen || confirmOpen || actorDetailsOpen || editActorOpen || stashdbSceneOpen || stashdbActorOpen
 
-  useEffect(() => {
-    startSocket()
-  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

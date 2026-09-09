@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"gorm.io/gorm"
 )
@@ -58,16 +57,6 @@ type ObjectState struct {
 
 var State ObjectState
 
-const migrationStateTopic = "state.change.migration"
-
-var dispatchMigrationWS = func(ctx context.Context, topic string, message map[string]interface{}) {
-	go func() {
-		if err := common.PublishWS(ctx, topic, message); err != nil {
-			slog.DebugContext(ctx, "Could not publish migration state", "error", err)
-		}
-	}()
-}
-
 func LoadState(ctx context.Context) {
 	db, _ := models.GetDB(ctx)
 
@@ -95,7 +84,6 @@ func UpdateMigrationStatus(ctx context.Context, current string, progress int, to
 	State.Migration.Total = total
 	State.Migration.Message = message
 	State.Migration.IsRunning = true
-	publishMigrationState(ctx)
 }
 
 func CompleteMigration(ctx context.Context) {
@@ -104,15 +92,4 @@ func CompleteMigration(ctx context.Context) {
 	State.Migration.Progress = 0
 	State.Migration.Total = 0
 	State.Migration.Message = ""
-	publishMigrationState(ctx)
-}
-
-func publishMigrationState(ctx context.Context) {
-	dispatchMigrationWS(ctx, migrationStateTopic, map[string]interface{}{
-		"is_running": State.Migration.IsRunning,
-		"current":    State.Migration.Current,
-		"total":      State.Migration.Total,
-		"progress":   State.Migration.Progress,
-		"message":    State.Migration.Message,
-	})
 }

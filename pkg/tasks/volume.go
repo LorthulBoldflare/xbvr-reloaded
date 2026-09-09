@@ -20,9 +20,9 @@ import (
 	"github.com/djherbis/times"
 	"github.com/markphelps/optional"
 	"github.com/thoas/go-funk"
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"go.opentelemetry.io/otel/metric"
@@ -90,6 +90,7 @@ func RescanVolumes(ctx context.Context, id int) {
 
 		tlog := slog.With("task", "rescan")
 		tlog.InfoContext(ctx, "Start scanning volumes")
+		common.RecordRescanMessage("Start scanning volumes")
 
 		models.CheckVolumes(ctx)
 
@@ -309,9 +310,7 @@ func RescanVolumes(ctx context.Context, id int) {
 		GenerateHeatmaps(ctx)
 
 		tlog.InfoContext(ctx, "Scanning complete")
-
-		// Inform UI about state change
-		common.PublishWS(ctx, "state.change.optionsStorage", nil)
+		common.RecordRescanMessage("Scanning complete")
 
 		// Refresh DB-derived library gauges (also run at startup)
 		RefreshLibraryMetrics(ctx)

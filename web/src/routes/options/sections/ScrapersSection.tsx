@@ -5,8 +5,7 @@ import type { Scene, Site } from '../../../api/types'
 import { formatDate } from '../../../lib/format'
 import { useToastStore } from '../../../store/toasts'
 import { useUIStore } from '../../../store/ui'
-import { useMessagesStore } from '../../../store/messages'
-import { useOptionsState } from '../../../api/hooks'
+import { useActivity, useOptionsState } from '../../../api/hooks'
 import { getImageURL, iconSlug } from '../../../lib/image'
 import { Toggle } from '../../../components/Toggle'
 import { Modal } from '../../../components/Modal'
@@ -20,7 +19,8 @@ export function ScrapersSection() {
   const queryClient = useQueryClient()
   const toast = useToastStore.getState()
   const askConfirm = useUIStore((s) => s.askConfirm)
-  const runningScrapers = useMessagesStore((s) => s.runningScrapers)
+  const { data: activity } = useActivity()
+  const runningScrapers = activity?.running_scrapers ?? []
   const { data: state } = useOptionsState()
 
   const [enabledOnly, setEnabledOnly] = useState(true)

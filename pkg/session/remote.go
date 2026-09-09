@@ -11,7 +11,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 )
 
@@ -39,10 +38,6 @@ func DeoRemote(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "session.DeoRemote")
 	defer span.End()
 	for {
-		go common.PublishWS(ctx, "remote.state", map[string]interface{}{
-			"connected": false,
-		})
-
 		deoLoop(ctx)
 
 		time.Sleep(1 * time.Second)
@@ -104,17 +99,6 @@ func deoLoop(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-
-		go common.PublishWS(ctx, "remote.state", map[string]interface{}{
-			"connected":       true,
-			"deovrHost":       DeoPlayerHost,
-			"isPlaying":       isPlaying,
-			"currentPosition": currentPosition,
-			"sessionStart":    lastSessionStart,
-			"sessionEnd":      lastSessionEnd,
-			"currentFileID":   currentFileID,
-			"currentSceneID":  currentSceneID,
-		})
 	}
 }
 

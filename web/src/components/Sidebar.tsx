@@ -3,10 +3,9 @@ import { Link, NavLink } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { getTheme, toggleTheme } from '../theme'
-import { useMessagesStore } from '../store/messages'
 import { useUIStore } from '../store/ui'
 import { useToastStore } from '../store/toasts'
-import { useOptionsStorage, useVersionCheck } from '../api/hooks'
+import { useActivity, useOptionsStorage, useVersionCheck } from '../api/hooks'
 import { Popover } from '../components/Popover'
 import { ChevronsLeftIcon, ChevronsRightIcon, FilmIcon, MoonIcon, SearchIcon, SlidersIcon, SunIcon, UsersIcon } from '../components/icons'
 
@@ -88,10 +87,11 @@ export function Sidebar() {
   const [theme, setThemeState] = useState(getTheme())
   const [collapsed, toggleCollapsed] = useSidebarCollapsed()
   const { data: version } = useVersionCheck()
-  const lockScrape = useMessagesStore((s) => s.lockScrape)
-  const lockRescan = useMessagesStore((s) => s.lockRescan)
-  const lastScrapeMessage = useMessagesStore((s) => s.lastScrapeMessage)
-  const lastRescanMessage = useMessagesStore((s) => s.lastRescanMessage)
+  const { data: activity } = useActivity()
+  const lockScrape = activity?.lock_scrape ?? false
+  const lockRescan = activity?.lock_rescan ?? false
+  const lastScrapeMessage = activity?.last_scrape_message ?? ''
+  const lastRescanMessage = activity?.last_rescan_message ?? ''
   const openQuickFind = useUIStore((s) => s.openQuickFind)
 
   const navItems = [

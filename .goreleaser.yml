@@ -6,7 +6,6 @@ before:
 builds:
 - id: xbvr-mac-intel
   binary: xbvr
-#  main: pkg/tray/main.go
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
   env:
@@ -22,7 +21,6 @@ builds:
 
 - id: xbvr-mac-m1
   binary: xbvr
-#  main: pkg/tray/main.go
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
   env:
@@ -38,7 +36,7 @@ builds:
 
 - id: xbvr-windows
   binary: xbvr
-  main: pkg/tray/main.go
+  main: main.go
   ldflags:
     - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}} -H windowsgui
   env:

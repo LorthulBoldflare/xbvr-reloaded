@@ -275,6 +275,10 @@ func (i ConfigResource) WebService() *restful.WebService {
 	ws.Route(ws.GET("/state").To(i.getState).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.GET("/state/activity").To(i.getActivity).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(ActivityResponse{}))
+
 	ws.Route(ws.GET("/state/search").To(i.getSearchState).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
@@ -800,9 +804,6 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		tlog.InfoContext(ctx, "Added new cloud storage", "path", nv.Path)
 	}
 
-	// Inform UI about state change
-	common.PublishWS(ctx, "state.change.optionsStorage", nil)
-
 	resp.WriteHeader(http.StatusOK)
 }
 
@@ -833,9 +834,6 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 
 	gorm.G[models.File](db).Where("volume_id = ?", id).Delete(ctx)
 	gorm.G[models.Volume](db).Where("id = ?", vol.ID).Delete(ctx)
-
-	// Inform UI about state change
-	common.PublishWS(ctx, "state.change.optionsStorage", nil)
 
 	tasks.RescanVolumes(ctx, -1)
 	tasks.RefreshSceneStatuses(ctx)
@@ -918,6 +916,28 @@ func (i ConfigResource) getState(req *restful.Request, resp *restful.Response) {
 	out.Scrapers = models.GetScrapers(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, out)
+}
+
+// ActivityResponse is the polled scrape/rescan activity state that replaced
+// the websocket "service.log" push.
+type ActivityResponse struct {
+	RunningScrapers   []string `json:"running_scrapers"`
+	LastScrapeMessage string   `json:"last_scrape_message"`
+	LastRescanMessage string   `json:"last_rescan_message"`
+	LockScrape        bool     `json:"lock_scrape"`
+	LockRescan        bool     `json:"lock_rescan"`
+}
+
+func (i ConfigResource) getActivity(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	running, lastScrape, lastRescan := common.SnapshotActivity()
+	resp.WriteHeaderAndEntity(http.StatusOK, ActivityResponse{
+		RunningScrapers:   running,
+		LastScrapeMessage: lastScrape,
+		LastRescanMessage: lastRescan,
+		LockScrape:        models.CheckLock(ctx, "scrape"),
+		LockRescan:        models.CheckLock(ctx, "rescan"),
+	})
 }
 
 func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Response) {
@@ -1068,16 +1088,13 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 				r.Resolution,
 				r.ExtraSnippet,
 			)
-
-			common.PublishWS(ctx, "options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
 		}()
 
-		resp.WriteHeader(http.StatusOK)
+		resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"previewFn": previewFn})
 		return
 	}
 
-	common.PublishWS(ctx, "options.previews.previewReady", map[string]interface{}{"previewFn": previewFn})
-	resp.WriteHeader(http.StatusOK)
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]string{"previewFn": previewFn})
 }
 
 func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.Response) {

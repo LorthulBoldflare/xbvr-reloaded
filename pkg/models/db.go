@@ -230,8 +230,6 @@ func CreateLock(ctx context.Context, lock string) {
 	defer span.End()
 	obj := KV{Key: "lock-" + lock, Value: "1"}
 	obj.Save(ctx)
-
-	common.PublishWS(ctx, "lock.change", map[string]interface{}{"name": lock, "locked": true})
 }
 
 func CheckLock(ctx context.Context, lock string) bool {
@@ -252,8 +250,6 @@ func RemoveLock(ctx context.Context, lock string) {
 
 	var obj KV
 	db.Where(&KV{Key: "lock-" + lock}).Delete(&obj)
-
-	common.PublishWS(ctx, "lock.change", map[string]interface{}{"name": lock, "locked": false})
 }
 
 func RemoveAllLocks(ctx context.Context) {
@@ -277,8 +273,7 @@ func RemoveAllLocks(ctx context.Context) {
 // gorm's default stdout logger. SQL traces (produced when DebugSQL enables
 // the log) are emitted at Info so DEBUG_SQL works independently of the DEBUG
 // flag — the same convention as the HTTP request log middleware; gorm's
-// error entries map to Error. SQL traces are high-volume, so they carry
-// common.SkipWampAttr to stay off the WAMP service.log topic.
+// error entries map to Error.
 type gormSlogLogger struct{}
 
 func (gormSlogLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return gormSlogLogger{} }
@@ -303,13 +298,12 @@ func (gormSlogLogger) Trace(ctx context.Context, begin time.Time, fc func() (str
 	}
 	if common.EnvConfig.DebugSQL {
 		sql, rows := fc()
-		slog.InfoContext(ctx, "gorm sql", "elapsed", time.Since(begin).String(), "rows", rows, "sql", sql, "source", "gorm", common.SkipWampAttr, true)
+		slog.InfoContext(ctx, "gorm sql", "elapsed", time.Since(begin).String(), "rows", rows, "sql", sql, "source", "gorm")
 	}
 }
 
 func init() {
 	common.InitPaths()
-	common.InitLogging(context.Background())
 	parseDBConnString(context.Background())
 	GetCommonDB(context.Background())
 }

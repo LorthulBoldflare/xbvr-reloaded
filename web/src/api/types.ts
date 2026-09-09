@@ -547,3 +547,11 @@ export interface DbBackup {
   created_at: string
   driver: string
 }
+
+export interface ActivityResponse {
+  running_scrapers: string[]
+  last_scrape_message: string
+  last_rescan_message: string
+  lock_scrape: boolean
+  lock_rescan: boolean
+}

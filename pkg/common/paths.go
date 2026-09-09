@@ -56,7 +56,6 @@ func InitPaths() {
 	myfiles_dir := flag.String("myfiles_dir", "", "Optional: path to the myfiles directory for serving users own content (eg images")
 	databaseurl := flag.String("database_url", "", "Optional: override default database path")
 	web_port := flag.Int("web_port", 0, "Optional: override default Web Page port 9999")
-	ws_addr := flag.String("ws_addr", "", "Optional: override default Websocket address from the default 0.0.0.0:9998")
 	db_connection_pool_size := flag.Int("db_connection_pool_size", 0, "Optional: sets a limit to the number of db connections while scraping")
 	concurrentSscrapers := flag.Int("concurrent_scrapers", 0, "Optional: sets a limit to the number of concurrent scrapers")
 
@@ -124,13 +123,6 @@ func InitPaths() {
 		WebPort = *web_port
 	} else {
 		WebPort = EnvConfig.WebPort
-	}
-	if *ws_addr != "" {
-		WsAddr = *ws_addr
-	} else {
-		if EnvConfig.WsAddr != "" {
-			WsAddr = EnvConfig.WsAddr
-		}
 	}
 	if *db_connection_pool_size != 0 {
 		DBConnectionPoolSize = *db_connection_pool_size

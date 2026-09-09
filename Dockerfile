@@ -10,7 +10,7 @@ COPY xbvr_data/ /usr/bin/xbvr_data/
 COPY docker_start.sh /
 RUN chmod 777 /docker_start.sh
 
-EXPOSE 9998-9999
+EXPOSE 9999
 VOLUME /root/.config/
 
 CMD ["/usr/bin/xbvr"]

@@ -176,6 +176,10 @@ func sitesWithPendingUpdates(ctx context.Context, db *gorm.DB) map[string]bool {
 func runScrapers(ctx context.Context, knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) error {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.runScrapers")
 	defer span.End()
+	// Always clear the running-scraper set when scraping ends, on every return
+	// path (success, error or short-circuit) and across every caller, so the UI
+	// never reports sites as running indefinitely.
+	defer common.ClearRunningScrapers()
 	defer scrape.DeleteScrapeCache(ctx)
 
 	scrapers := models.GetScrapers(ctx)
@@ -443,6 +447,7 @@ func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeSc
 		// Start scraping
 		if e := runScrapers(ctx, knownScenes, toScrape, true, collectedScenes, singleSceneURL, singeScrapeAdditionalInfo); e != nil {
 			tlog.ErrorContext(ctx, "Scraping failed", "error", e)
+			common.RecordScrapeMessage("Scraping failed")
 		} else {
 			// Notify DB Writer threads that there are no more scenes
 			close(collectedScenes)
@@ -452,6 +457,7 @@ func Scrape(ctx context.Context, toScrape string, singleSceneURL string, singeSc
 
 			// Send a signal to clean up the progress bars just in case
 			slog.InfoContext(ctx, "DONE", "task", "scraperProgress")
+			common.RecordScrapeMessage("Scrape complete")
 
 			var dummyAka models.Aka
 			dummyAka.UpdateAkaSceneCastRecords(ctx)

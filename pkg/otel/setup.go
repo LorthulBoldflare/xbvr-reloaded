@@ -3,7 +3,10 @@ package otel
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"log/slog"
+	"os"
 	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -13,9 +16,11 @@ import (
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
 	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/sdk/log"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/trace"
+
+	"github.com/xbapps/xbvr/pkg/common"
 )
 
 // setupOTelSDK bootstraps the OpenTelemetry pipeline.
@@ -71,7 +76,22 @@ func setupOTelSDK(ctx context.Context) (func(context.Context) error, error) {
 	}
 	shutdownFuncs = append(shutdownFuncs, loggerProvider.Shutdown)
 	global.SetLoggerProvider(loggerProvider)
+
+	// slog -> OTel -> stdoutlog exporter -> stdout is the single slog pipeline.
 	slog.SetDefault(otelslog.NewLogger("XBVR"))
+
+	// Route the stdlib log package itself through slog. This catches every
+	// library that logs through the stdlib default logger without offering an
+	// injectable logger (net/http server errors, ...).
+	log.SetFlags(0)
+	log.SetOutput(common.StdLogBridge{Source: "stdlog", Level: slog.LevelInfo}.Writer())
+
+	// OTel SDK self-diagnostics (e.g. exporter failures) go straight to stderr,
+	// NOT back through slog/OTel — feeding them into the log exporter would
+	// recurse when the exporter itself is the thing failing.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		_, _ = fmt.Fprintf(os.Stderr, "OpenTelemetry SDK error: %v\n", err)
+	}))
 
 	return shutdown, err
 }
@@ -111,14 +131,14 @@ func newMeterProvider() (*metric.MeterProvider, error) {
 	return meterProvider, nil
 }
 
-func newLoggerProvider() (*log.LoggerProvider, error) {
+func newLoggerProvider() (*sdklog.LoggerProvider, error) {
 	logExporter, err := stdoutlog.New(stdoutlog.WithPrettyPrint())
 	if err != nil {
 		return nil, err
 	}
 
-	loggerProvider := log.NewLoggerProvider(
-		log.WithProcessor(log.NewBatchProcessor(logExporter)),
+	loggerProvider := sdklog.NewLoggerProvider(
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
 	)
 	return loggerProvider, nil
 }
