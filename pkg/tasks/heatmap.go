@@ -19,6 +19,7 @@ import (
 	"github.com/lucasb-eyer/go-colorful"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 // Script is the Funscript container type holding Launch data.
@@ -68,7 +69,7 @@ func GenerateHeatmaps(ctx context.Context) {
 		db, _ := models.GetDB(ctx)
 
 		var scriptfiles []models.File
-		db.Model(&models.File{}).Preload("Volume").Where("type = ?", "script").Where("has_heatmap = ?", false).Find(&scriptfiles)
+		scriptfiles, _ = gorm.G[models.File](db).Preload("Volume", nil).Where("type = ?", "script").Where("has_heatmap = ?", false).Find(ctx)
 
 		for i, file := range scriptfiles {
 			ctx, span := XBVRTrace.Start(ctx, "tasks.renderHeatmapFile")

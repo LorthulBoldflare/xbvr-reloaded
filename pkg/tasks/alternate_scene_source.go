@@ -292,14 +292,14 @@ func UpdateLinks(ctx context.Context, db *gorm.DB, externalreference_id uint, ne
 	// newLink.InternalDbId is kept (so "Released on Alternate Sites" sort is
 	// not disturbed), all other (stale) links are deleted
 	var links []models.ExternalReferenceLink
-	db.Where("external_reference_id = ?", externalreference_id).Find(&links)
+	links, _ = gorm.G[models.ExternalReferenceLink](db).Where("external_reference_id = ?", externalreference_id).Find(ctx)
 
 	exists := false
 	for _, link := range links {
 		if link.InternalTable == newLink.InternalTable && link.InternalDbId == newLink.InternalDbId {
 			exists = true
 		} else {
-			db.Delete(&link)
+			gorm.G[models.ExternalReferenceLink](db).Where("id = ?", link.ID).Delete(ctx)
 		}
 	}
 	if !exists {

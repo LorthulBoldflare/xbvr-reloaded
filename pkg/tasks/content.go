@@ -340,7 +340,12 @@ func ReapplyEdits(ctx context.Context) {
 				tagClean := models.ConvertTag(ctx, name)
 				if tagClean != "" {
 					var tag models.Tag
-					db.Where(&models.Tag{Name: tagClean}).FirstOrCreate(&tag)
+					tag = models.Tag{Name: tagClean}
+					if got, err := gorm.G[models.Tag](db).Where("name = ?", tagClean).First(ctx); err == nil {
+						tag = got
+					} else if errors.Is(err, gorm.ErrRecordNotFound) {
+						_ = gorm.G[models.Tag](db).Create(ctx, &tag)
+					}
 					if prefix == "-" {
 						db.Model(&scene).Association("Tags").Delete(&tag)
 					} else {
@@ -361,7 +366,7 @@ func ReapplyEdits(ctx context.Context) {
 			// Reapply IsMultipart edits
 			if a.ChangedColumn == "is_multipart" {
 				val, _ := strconv.ParseBool(a.NewValue)
-				db.Model(&scene).Update(a.ChangedColumn, val)
+				gorm.G[models.Scene](db).Where("id = ?", scene.ID).Update(ctx, a.ChangedColumn, val)
 			}
 			continue
 		}
@@ -369,12 +374,12 @@ func ReapplyEdits(ctx context.Context) {
 		switch a.ChangedColumn {
 		case "duration":
 			i, _ := strconv.Atoi(a.NewValue)
-			db.Model(&scene).Update(a.ChangedColumn, i)
+			gorm.G[models.Scene](db).Where("id = ?", scene.ID).Update(ctx, a.ChangedColumn, i)
 		case "release_date_text":
 			dt, _ := time.Parse("2006-01-02", a.NewValue)
-			db.Model(&scene).Update("release_date", dt)
+			gorm.G[models.Scene](db).Where("id = ?", scene.ID).Update(ctx, "release_date", dt)
 		default:
-			db.Model(&scene).Update(a.ChangedColumn, a.NewValue)
+			gorm.G[models.Scene](db).Where("id = ?", scene.ID).Update(ctx, a.ChangedColumn, a.NewValue)
 		}
 	}
 	db.Model(&models.Scene{}).UpdateColumn("edits_applied", true)
@@ -730,7 +735,7 @@ func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSite
 			if playlistId != "0" {
 				// the user selected a Saved Search, filter scenes on that
 				playlist := models.Playlist{}
-				db.First(&playlist, playlistId)
+				playlist, _ = gorm.G[models.Playlist](db).Where("id = ?", playlistId).First(ctx)
 				var r models.RequestSceneList
 				json.Unmarshal([]byte(playlist.SearchParams), &r)
 				r.Limit = optional.NewInt(100000)
@@ -802,16 +807,16 @@ func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSite
 
 		var volumes []models.Volume
 		if inclVolumes {
-			db.Find(&volumes)
+			volumes, _ = gorm.G[models.Volume](db).Find(ctx)
 		}
 		var playlists []models.Playlist
 		if inclPlaylists {
-			db.Find(&playlists)
+			playlists, _ = gorm.G[models.Playlist](db).Find(ctx)
 		}
 
 		var sites []models.Site
 		if inclSites {
-			db.Find(&sites)
+			sites, _ = gorm.G[models.Site](db).Find(ctx)
 		}
 
 		var akas []models.Aka
@@ -868,7 +873,7 @@ func BackupBundle(ctx context.Context, inclAllSites bool, onlyIncludeOfficalSite
 
 		var actors []models.Actor
 		if inclActors {
-			db.Find(&actors)
+			actors, _ = gorm.G[models.Actor](db).Find(ctx)
 		}
 
 		var actionActors []models.ActionActor
@@ -1087,16 +1092,26 @@ func RestoreScenes(ctx context.Context, scenes []models.Scene, inclAllSites bool
 			}
 		}
 		var found models.Scene
-		db.Where(&models.Scene{SceneID: scene.SceneID}).First(&found)
+		found, _ = gorm.G[models.Scene](db).Where("scene_id = ?", scene.SceneID).First(ctx)
 
 		for i := 0; i <= len(scene.Cast)-1; i++ {
 			var tmpActor models.Actor
-			db.Where(&models.Actor{Name: scene.Cast[i].Name}).FirstOrCreate(&tmpActor)
+			tmpActor = models.Actor{Name: scene.Cast[i].Name}
+			if got, err := gorm.G[models.Actor](db).Where("name = ?", scene.Cast[i].Name).First(ctx); err == nil {
+				tmpActor = got
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				_ = gorm.G[models.Actor](db).Create(ctx, &tmpActor)
+			}
 			scene.Cast[i] = tmpActor
 		}
 		for i := 0; i <= len(scene.Tags)-1; i++ {
 			var tmpTag models.Tag
-			db.Where(&models.Tag{Name: scene.Tags[i].Name}).FirstOrCreate(&tmpTag)
+			tmpTag = models.Tag{Name: scene.Tags[i].Name}
+			if got, err := gorm.G[models.Tag](db).Where("name = ?", scene.Tags[i].Name).First(ctx); err == nil {
+				tmpTag = got
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				_ = gorm.G[models.Tag](db).Create(ctx, &tmpTag)
+			}
 			scene.Tags[i] = tmpTag
 		}
 		var site models.Site
@@ -1139,7 +1154,7 @@ func RestoreCuepoints(ctx context.Context, sceneCuepointList []BackupSceneCuepoi
 			}
 		}
 		var found models.Scene
-		db.Preload("Cuepoints").Where(&models.Scene{SceneID: cuepoints.SceneID}).First(&found)
+		found, _ = gorm.G[models.Scene](db).Preload("Cuepoints", nil).Where("scene_id = ?", cuepoints.SceneID).First(ctx)
 		if found.ID == 0 || len(cuepoints.Cuepoints)+len(found.Cuepoints) == 0 {
 			continue
 		} else {
@@ -1151,7 +1166,7 @@ func RestoreCuepoints(ctx context.Context, sceneCuepointList []BackupSceneCuepoi
 			if overwrite || len(found.Cuepoints) == 0 {
 				if len(cuepoints.Cuepoints)+len(found.Cuepoints) > 0 {
 					if len(found.Cuepoints) > 0 {
-						err := db.Delete(&models.SceneCuepoint{}, "scene_id = ?", found.ID).Error
+						_, err := gorm.G[models.SceneCuepoint](db).Where("scene_id = ?", found.ID).Delete(ctx)
 						//models.SaveWithRetry(ctx, db, &del)
 						if err != nil {
 							tlog.InfoContext(ctx, "Eror deleteing cuepoints")
@@ -1191,7 +1206,7 @@ func RestoreSceneFileLinks(ctx context.Context, backupFileList []BackupFileLink,
 		}
 		addedCnt++
 		if overwrite {
-			db.Delete(&models.File{}, "scene_id = ?", backupSceneFiles.SceneID)
+			gorm.G[models.File](db).Where("scene_id = ?", backupSceneFiles.SceneID).Delete(ctx)
 		}
 
 		for _, scenefile := range backupSceneFiles.Files {
@@ -1242,7 +1257,7 @@ func RestoreHistory(ctx context.Context, sceneHistoryList []BackupSceneHistory, 
 			}
 		}
 		var found models.Scene
-		db.Preload("History").Where(&models.Scene{SceneID: histories.SceneID}).First(&found)
+		found, _ = gorm.G[models.Scene](db).Preload("History", nil).Where("scene_id = ?", histories.SceneID).First(ctx)
 		if found.ID == 0 || len(histories.History)+len(found.History) == 0 {
 			continue
 		} else {
@@ -1255,7 +1270,7 @@ func RestoreHistory(ctx context.Context, sceneHistoryList []BackupSceneHistory, 
 			if overwrite || len(found.History) == 0 {
 				if len(histories.History)+len(found.History) > 0 {
 					if len(found.History) > 0 {
-						err := db.Delete(&models.History{}, "scene_id = ?", found.ID).Error
+						_, err := gorm.G[models.History](db).Where("scene_id = ?", found.ID).Delete(ctx)
 						//models.SaveWithRetry(ctx, db, &del)
 						if err != nil {
 							tlog.InfoContext(ctx, "Eror deleteing history")
@@ -1303,14 +1318,14 @@ func RestoreActions(ctx context.Context, sceneActionList []BackupSceneAction, in
 
 		if overwrite {
 			if len(actions.Actions) > 0 {
-				err := db.Delete(&models.Action{}, "scene_id = ?", actions.SceneID).Error
+				_, err := gorm.G[models.Action](db).Where("scene_id = ?", actions.SceneID).Delete(ctx)
 				if err != nil {
 					tlog.InfoContext(ctx, "Error deleting old actions", "error", err)
 				}
 			}
 		} else {
 			var existingAction models.Action
-			db.Where(&models.Action{SceneID: actions.SceneID}).First(&existingAction)
+			existingAction, _ = gorm.G[models.Action](db).Where("scene_id = ?", actions.SceneID).First(ctx)
 			if existingAction.ID > 0 {
 				tlog.InfoContext(ctx, "Actions already exist for scene, cannot add new actions, use Overwrite+New", "scene_id", actions.SceneID)
 				continue
@@ -1335,7 +1350,7 @@ func RestoreMediaPaths(ctx context.Context, mediaPaths []models.Volume, overwrit
 	addedCnt := 0
 	for _, mediaPath := range mediaPaths {
 		var found models.Volume
-		db.Where(&models.Volume{Path: mediaPath.Path}).First(&found)
+		found, _ = gorm.G[models.Volume](db).Where("path = ?", mediaPath.Path).First(ctx)
 
 		if found.ID == 0 { // id = 0 is a new record
 			mediaPath.ID = 0 // dont use the id from json
@@ -1361,7 +1376,7 @@ func RestorePlaylist(ctx context.Context, playlists []models.Playlist, overwrite
 	addedCnt := 0
 	for _, playlist := range playlists {
 		var found models.Playlist
-		db.Where(&models.Playlist{Name: playlist.Name, PlaylistType: playlist.PlaylistType}).First(&found)
+		found, _ = gorm.G[models.Playlist](db).Where("name = ? AND playlist_type = ?", playlist.Name, playlist.PlaylistType).First(ctx)
 
 		if found.ID == 0 { // id = 0 is a new record
 			playlist.ID = 0 // dont use the id from json
@@ -1387,7 +1402,7 @@ func RestoreSites(ctx context.Context, sites []models.Site, overwrite bool, db *
 	addedCnt := 0
 	for _, site := range sites {
 		var found models.Site
-		db.Where(&models.Site{Name: site.Name}).First(&found)
+		found, _ = gorm.G[models.Site](db).Where("name = ?", site.Name).First(ctx)
 
 		if found.ID != "" { // id = "" is a new record
 			// restore fields that should not be overwritten from the eisting record
@@ -1413,7 +1428,7 @@ func RestoreAkas(ctx context.Context, akas []models.Aka, overwrite bool, db *gor
 	for _, aka := range akas {
 		var found models.Aka
 		name := aka.AkaNameSortedAlphabetcally(ctx)
-		db.Where(&models.Aka{Name: name}).Preload("AkaActor").First(&found)
+		found, _ = gorm.G[models.Aka](db).Preload("AkaActor", nil).Where("name = ?", name).First(ctx)
 
 		if found.ID == 0 { // id = 0 is a new record
 			CheckActors(ctx, &aka, 0, db)
@@ -1447,7 +1462,7 @@ func CheckActors(ctx context.Context, aka *models.Aka, aka_actor_id uint, db *go
 	for idx, actor := range aka.Akas {
 		var found models.Actor
 
-		db.Where(&models.Actor{Name: actor.Name}).First(&found)
+		found, _ = gorm.G[models.Actor](db).Where("name = ?", actor.Name).First(ctx)
 		if found.ID != 0 {
 			//models.SaveWithRetry(ctx, db, &found)
 			aka.Akas[idx].ID = found.ID
@@ -1465,7 +1480,7 @@ func RestoreTagGroups(ctx context.Context, tagGroups []models.TagGroup, overwrit
 	addedCnt := 0
 	for _, tagGroup := range tagGroups {
 		var found models.TagGroup
-		db.Where(&models.TagGroup{Name: tagGroup.Name}).Preload("TagGrou").First(&found)
+		found, _ = gorm.G[models.TagGroup](db).Preload("TagGrou", nil).Where("name = ?", tagGroup.Name).First(ctx)
 
 		if found.ID == 0 { // id = 0 is a new record
 			CheckTagGroup(ctx, &tagGroup, 0, db)
@@ -1498,7 +1513,7 @@ func CheckTagGroup(ctx context.Context, tagGroup *models.TagGroup, tag_group_tag
 	for idx, tag := range tagGroup.Tags {
 		var found models.Tag
 
-		db.Where(&models.Tag{Name: tag.Name}).First(&found)
+		found, _ = gorm.G[models.Tag](db).Where("name = ?", tag.Name).First(ctx)
 		if found.ID != 0 {
 			tagGroup.Tags[idx].ID = found.ID
 		}
@@ -1519,9 +1534,13 @@ func RenameTags(ctx context.Context) {
 
 		newTags := make([]models.Tag, 0)
 		for j := range currentTags {
-			nt := models.Tag{}
-			if models.ConvertTag(ctx, currentTags[j].Name) != "" {
-				db.Where(&models.Tag{Name: models.ConvertTag(ctx, currentTags[j].Name)}).FirstOrCreate(&nt)
+			nt := models.Tag{Name: models.ConvertTag(ctx, currentTags[j].Name)}
+			if nt.Name != "" {
+				if got, err := gorm.G[models.Tag](db).Where("name = ?", nt.Name).First(ctx); err == nil {
+					nt = got
+				} else if errors.Is(err, gorm.ErrRecordNotFound) {
+					_ = gorm.G[models.Tag](db).Create(ctx, &nt)
+				}
 				newTags = append(newTags, nt)
 			}
 		}
@@ -1584,7 +1603,7 @@ func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference
 			}
 		}
 		var found models.ExternalReference
-		db.Preload("XbvrLinks").Where(&models.ExternalReference{ExternalSource: extRef.ExternalSource, ExternalId: extRef.ExternalId}).First(&found)
+		found, _ = gorm.G[models.ExternalReference](db).Preload("XbvrLinks", nil).Where("external_source = ? AND external_id = ?", extRef.ExternalSource, extRef.ExternalId).First(ctx)
 
 		if found.ID == 0 || overwrite {
 			extRef.ID = found.ID // use the Id from the existing db record or 0
@@ -1613,7 +1632,7 @@ func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference
 					}
 				case "actors":
 					var actor models.Actor
-					db.Where("name = ?", link.InternalNameId).First(&actor)
+					actor, _ = gorm.G[models.Actor](db).Where("name = ?", link.InternalNameId).First(ctx)
 					if actor.ID == 0 {
 						continue
 					}
@@ -1659,7 +1678,7 @@ func RestoreExternalRefs(ctx context.Context, extRefs []models.ExternalReference
 							newLink.InternalDbId = scene.ID
 						case "actors":
 							var actor models.Actor
-							db.Where("name = ?", newLink.InternalNameId).First(&actor)
+							actor, _ = gorm.G[models.Actor](db).Where("name = ?", newLink.InternalNameId).First(ctx)
 							if actor.ID == 0 {
 								continue
 							}
@@ -1797,7 +1816,7 @@ func RestoreActionActors(ctx context.Context, actionActorsList []BackupActionAct
 
 		if overwrite {
 			if len(actions.ActionActors) > 0 {
-				err := db.Delete(&models.ActionActor{}, "actor_name = ?", actions.ActorName).Error
+				_, err := gorm.G[models.ActionActor](db).Where("actor_name = ?", actions.ActorName).Delete(ctx)
 				if err != nil {
 					tlog.InfoContext(ctx, "Eror deleteing actor edits")
 				}
@@ -1806,7 +1825,7 @@ func RestoreActionActors(ctx context.Context, actionActorsList []BackupActionAct
 			var existingAction models.ActionActor
 			var actor models.Actor
 			actor.GetIfExist(ctx, actions.ActorName)
-			db.Where(&models.ActionActor{ActorID: actor.ID}).First(&existingAction)
+			existingAction, _ = gorm.G[models.ActionActor](db).Where("actor_id = ?", actor.ID).First(ctx)
 			if existingAction.ID > 0 {
 				tlog.InfoContext(ctx, "Actions already exist, cannot add new actions, use Overwrite+New", "actor", actions.ActorName)
 				continue
@@ -1898,7 +1917,7 @@ func GetScraperId(ctx context.Context, sceneId string, db *gorm.DB) string {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.GetScraperId")
 	defer span.End()
 	var scene models.Scene
-	db.Where(models.Scene{SceneID: sceneId}).First(&scene)
+	scene, _ = gorm.G[models.Scene](db).Where("scene_id = ?", sceneId).First(ctx)
 	return scene.ScraperId
 }
 
@@ -1960,9 +1979,8 @@ func UpdateSceneStatus(ctx context.Context, db *gorm.DB) {
 	db.Model(&models.Scene{}).Pluck("id", &ids)
 
 	for i, id := range ids {
-		var scene models.Scene
-		if err := db.First(&scene, id).Error; err == nil {
-			scene.UpdateStatus(ctx)
+		if got, err := gorm.G[models.Scene](db).Where("id = ?", id).First(ctx); err == nil {
+			got.UpdateStatus(ctx)
 		}
 		if (i % 70) == 0 {
 			tlog.InfoContext(ctx, "Update status of Scenes", "current", i+1, "total", len(ids))

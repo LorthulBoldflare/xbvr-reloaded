@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bool) {
@@ -31,7 +32,7 @@ func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bo
 	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
-	db.Model(&models.Scene{}).Where("is_scripted = ?", true).Order("scene_id").Find(&scenes)
+	scenes, _ = gorm.G[models.Scene](db).Where("is_scripted = ?", true).Order("scene_id").Find(ctx)
 
 	for _, scene := range scenes {
 		scriptFiles, err := scene.GetScriptFiles(ctx)

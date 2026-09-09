@@ -17,6 +17,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
 	"go.opentelemetry.io/otel/metric"
+	"gorm.io/gorm"
 )
 
 var (
@@ -112,7 +113,7 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
-	db.Model(&models.Scene{}).Where("is_available = ?", true).Where("has_video_preview = ?", false).Order("release_date desc").Find(&scenes)
+	scenes, _ = gorm.G[models.Scene](db).Where("is_available = ?", true).Where("has_video_preview = ?", false).Order("release_date desc").Find(ctx)
 
 	previewQueue.Lock()
 	previewQueue.stop = false

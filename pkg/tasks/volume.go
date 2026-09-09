@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -96,9 +97,9 @@ func RescanVolumes(ctx context.Context, id int) {
 
 		var vol []models.Volume
 		if id > 0 {
-			db.Where("id=?", id).Find(&vol)
+			vol, _ = gorm.G[models.Volume](db).Where("id=?", id).Find(ctx)
 		} else {
-			db.Find(&vol)
+			vol, _ = gorm.G[models.Volume](db).Find(ctx)
 		}
 
 		var scannedLocalVolumeIDs []uint
@@ -135,7 +136,7 @@ func RescanVolumes(ctx context.Context, id int) {
 		var files []models.File
 
 		tlog.InfoContext(ctx, "Matching Scenes to known filenames")
-		db.Model(&models.File{}).Where("files.scene_id = 0").Find(&files)
+		files, _ = gorm.G[models.File](db).Where("files.scene_id = 0").Find(ctx)
 
 		escape := func(s string) string {
 			var buffer bytes.Buffer
@@ -185,7 +186,7 @@ func RescanVolumes(ctx context.Context, id int) {
 		var extrefs []models.ExternalReference
 		var extrefDataLower []string
 		if config.Config.Advanced.UseAltSrcInFileMatching {
-			db.Preload("XbvrLinks").Where("external_source like 'alternate scene %'").Find(&extrefs)
+			extrefs, _ = gorm.G[models.ExternalReference](db).Preload("XbvrLinks", nil).Where("external_source like 'alternate scene %'").Find(ctx)
 			// lowercase once: the previous LIKE-based matching was
 			// case-insensitive for ASCII
 			extrefDataLower = make([]string, len(extrefs))
@@ -269,7 +270,7 @@ func RescanVolumes(ctx context.Context, id int) {
 					for _, match := range stashMatches.Data.QueryScenes.Scenes {
 						if match.ID != "" {
 							var externalRefLink models.ExternalReferenceLink
-							db.Where(&models.ExternalReferenceLink{ExternalSource: "stashdb scene", ExternalId: match.ID}).First(&externalRefLink)
+							externalRefLink, _ = gorm.G[models.ExternalReferenceLink](db).Where("external_source = ? AND external_id = ?", "stashdb scene", match.ID).First(ctx)
 							if externalRefLink.ID != 0 {
 								var scene models.Scene
 								if err := scene.GetIfExistByPK(ctx, externalRefLink.InternalDbId); err != nil {
@@ -369,9 +370,9 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 				// Make sure the filename should be considered
 				if !strings.HasPrefix(filepath.Base(path), ".") && funk.Contains(allowedVideoExt, strings.ToLower(filepath.Ext(path))) {
 					var fl models.File
-					err = db.Where(&models.File{Path: filepath.Dir(path), Filename: filepath.Base(path)}).First(&fl).Error
+					fl, err = gorm.G[models.File](db).Where("path = ? AND filename = ?", filepath.Dir(path), filepath.Base(path)).First(ctx)
 
-					if err == gorm.ErrRecordNotFound || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) {
+					if errors.Is(err, gorm.ErrRecordNotFound) || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) {
 						videoProcList = append(videoProcList, path)
 					}
 				}
@@ -407,11 +408,12 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 			}
 
 			var fl models.File
-			db.Where(&models.File{
-				Path:     filepath.Dir(path),
-				Filename: filepath.Base(path),
-				Type:     "video",
-			}).FirstOrCreate(&fl)
+			fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "video"}
+			if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
+				fl = got
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				_ = gorm.G[models.File](db).Create(ctx, &fl)
+			}
 
 			fl.Size = fStat.Size()
 			fl.CreatedTime = creationTime(ctx, fTimes)
@@ -494,11 +496,12 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 
 		for _, path := range scriptProcList {
 			var fl models.File
-			db.Where(&models.File{
-				Path:     filepath.Dir(path),
-				Filename: filepath.Base(path),
-				Type:     "script",
-			}).FirstOrCreate(&fl)
+			fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "script"}
+			if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
+				fl = got
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				_ = gorm.G[models.File](db).Create(ctx, &fl)
+			}
 
 			fStat, err := os.Stat(path)
 			if err != nil {
@@ -547,7 +550,7 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 		for i := range allFiles {
 			if !allFiles[i].Exists(ctx) {
 				slog.InfoContext(ctx, "file", "path", allFiles[i].GetPath(ctx))
-				db.Delete(&allFiles[i])
+				gorm.G[models.File](db).Where("id = ?", allFiles[i].ID).Delete(ctx)
 				if allFiles[i].SceneID != 0 {
 					scene.GetIfExistByPK(ctx, allFiles[i].SceneID)
 					scene.UpdateStatus(ctx)
@@ -580,14 +583,11 @@ func scanPutIO(ctx context.Context, vol models.Volume, db *gorm.DB) {
 	for i := range files {
 		if !files[i].IsDir() && funk.Contains(allowedVideoExt, strings.ToLower(filepath.Ext(files[i].Name))) {
 			var fl models.File
-			err = db.Where(&models.File{Path: strconv.FormatInt(files[i].ID, 10), Filename: files[i].Name}).First(&fl).Error
+			fl, err = gorm.G[models.File](db).Where("path = ? AND filename = ?", strconv.FormatInt(files[i].ID, 10), files[i].Name).First(ctx)
 
-			if err == gorm.ErrRecordNotFound {
-				var fl models.File
-				db.Where(&models.File{
-					Path:     strconv.FormatInt(files[i].ID, 10),
-					Filename: files[i].Name,
-				}).FirstOrCreate(&fl)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				fl = models.File{Path: strconv.FormatInt(files[i].ID, 10), Filename: files[i].Name}
+				_ = gorm.G[models.File](db).Create(ctx, &fl)
 				fl.VideoProjection = "180_sbs"
 				fl.Size = files[i].Size
 				fl.Type = "video"
@@ -608,7 +608,7 @@ func scanPutIO(ctx context.Context, vol models.Volume, db *gorm.DB) {
 	for i := range allFiles {
 		if !funk.ContainsString(currentFileID, allFiles[i].Path) {
 			slog.InfoContext(ctx, "file", "path", allFiles[i].GetPath(ctx))
-			db.Delete(&allFiles[i])
+			gorm.G[models.File](db).Where("id = ?", allFiles[i].ID).Delete(ctx)
 			if allFiles[i].SceneID != 0 {
 				scene.GetIfExistByPK(ctx, allFiles[i].SceneID)
 				scene.UpdateStatus(ctx)
@@ -636,9 +636,8 @@ func RefreshSceneStatuses(ctx context.Context) {
 	db.Model(&models.Scene{}).Pluck("id", &ids)
 
 	for i, id := range ids {
-		var scene models.Scene
-		if err := db.First(&scene, id).Error; err == nil {
-			scene.UpdateStatus(ctx)
+		if got, err := gorm.G[models.Scene](db).Where("id = ?", id).First(ctx); err == nil {
+			got.UpdateStatus(ctx)
 		}
 		if (i % 70) == 0 {
 			tlog.InfoContext(ctx, "Update status of Scenes", "index", i+1, "total", len(ids))
@@ -653,11 +652,12 @@ func ScanLocalHspFile(ctx context.Context, path string, volID uint, sceneId uint
 	db, _ := models.GetDB(ctx)
 
 	var fl models.File
-	db.Where(&models.File{
-		Path:     filepath.Dir(path),
-		Filename: filepath.Base(path),
-		Type:     "hsp",
-	}).FirstOrCreate(&fl)
+	fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "hsp"}
+	if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
+		fl = got
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		_ = gorm.G[models.File](db).Create(ctx, &fl)
+	}
 
 	fStat, err := os.Stat(path)
 	if err != nil {
@@ -687,11 +687,12 @@ func ScanLocalSubtitlesFile(ctx context.Context, path string, volID uint, sceneI
 	db, _ := models.GetDB(ctx)
 
 	var fl models.File
-	db.Where(&models.File{
-		Path:     filepath.Dir(path),
-		Filename: filepath.Base(path),
-		Type:     "subtitles",
-	}).FirstOrCreate(&fl)
+	fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "subtitles"}
+	if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
+		fl = got
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		_ = gorm.G[models.File](db).Create(ctx, &fl)
+	}
 
 	fStat, err := os.Stat(path)
 	if err != nil {
