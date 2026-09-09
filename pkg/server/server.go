@@ -102,23 +102,23 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	models.RemoveAllLocks(ctx)
 
 	// Snapshot the database before any migration touches it, so a failing
-	// migration can be recovered from. Best-effort: a backup failure must never
-	// block startup.
+	// migration can be recovered from. A failed backup is fatal: the migration
+	// that follows may be destructive, and without a backup there would be no
+	// way to recover the pre-migration state.
 	if _, err := backup.Create(ctx); err != nil {
-		slog.WarnContext(ctx, "Could not create pre-migration database backup", "error", err)
-	} else {
-		slog.InfoContext(ctx, "Pre-migration database backup created")
+		slog.ErrorContext(ctx, "Could not create pre-migration database backup; refusing to start", "error", err)
+		os.Exit(1)
 	}
+	slog.InfoContext(ctx, "Pre-migration database backup created")
 
+	// Apply every migration before serving anything. The API and webserver must
+	// never accept traffic until the schema is fully migrated, so this runs
+	// synchronously rather than in the background.
+	config.UpdateMigrationStatus(ctx, "", 0, 0, "Starting database migrations...")
 	migrations.Migrate(ctx, "0024-drop-actions-old")
-
-	// Run migrations in background
-	go func() {
-		config.UpdateMigrationStatus(ctx, "", 0, 0, "Starting database migrations...")
-		migrations.ProcessCustomSceneRemappingFiles(ctx)
-		migrations.Migrate(ctx, "")
-		config.CompleteMigration(ctx)
-	}()
+	migrations.ProcessCustomSceneRemappingFiles(ctx)
+	migrations.Migrate(ctx, "")
+	config.CompleteMigration(ctx)
 
 	go tasks.CheckDependencies(ctx)
 	models.CheckVolumes(ctx)
