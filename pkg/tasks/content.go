@@ -355,8 +355,14 @@ func ReapplyEdits(ctx context.Context) {
 			}
 			// Reapply Cast edits
 			if a.ChangedColumn == "cast" {
+				actorName := strings.Replace(name, ".", "", -1)
 				var actor models.Actor
-				db.Where(&models.Actor{Name: strings.Replace(name, ".", "", -1)}).FirstOrCreate(&actor)
+				actor = models.Actor{Name: actorName}
+				if got, err := gorm.G[models.Actor](db).Where("name = ?", actorName).First(ctx); err == nil {
+					actor = got
+				} else if errors.Is(err, gorm.ErrRecordNotFound) {
+					_ = gorm.G[models.Actor](db).Create(ctx, &actor)
+				}
 				if prefix == "-" {
 					db.Model(&scene).Association("Cast").Delete(&actor)
 				} else {
