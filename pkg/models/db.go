@@ -18,8 +18,9 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	gormlogger "gorm.io/gorm/logger"
-	otelSlog "gorm.io/plugin/opentelemetry/logging/slog"
+	"gorm.io/gorm/logger"
+
+	"github.com/uptrace/opentelemetry-go-extra/otelgorm"
 )
 
 var dbConn *dburl.URL
@@ -210,11 +211,18 @@ func GetCommonDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 
 	err := retry.Do(
 		func() error {
+			gormLogger := logger.NewSlogLogger(slog.Default(), logger.Config{
+				IgnoreRecordNotFoundError: true,
+				LogLevel:                  logger.Error,
+			})
 			dialector := newDialector(ctx, dbConn.Driver, dbConn.DSN)
 			conn, err := gorm.Open(dialector, &gorm.Config{
-				Logger: buildGormLogger(),
+				Logger: gormLogger,
 			})
 			if err != nil {
+				return err
+			}
+			if err = conn.Use(otelgorm.NewPlugin()); err != nil {
 				return err
 			}
 			sqlDB, err := conn.DB()
@@ -296,31 +304,4 @@ func RemoveAllLocks(ctx context.Context) {
 		lockName := strings.Replace(lock.Key, "lock-", "", 1)
 		RemoveLock(ctx, lockName)
 	}
-}
-
-// buildGormLogger wires gorm's logging through the maintained
-// gorm.io/plugin/opentelemetry slog adapter. record-not-found is ignored so
-// library lock/cache lookups that legitimately return nothing don't log as
-// errors. SQL traces (produced when DebugSQL enables the log) sit at Info so
-// DEBUG_SQL works independently of the DEBUG flag — the same convention as the
-// HTTP request log middleware.
-func buildGormLogger() gormlogger.Interface {
-	level := gormlogger.Warn
-	if common.EnvConfig.DebugSQL {
-		level = gormlogger.Info
-	}
-	return gormlogger.New(
-		otelSlog.NewWriter(),
-		gormlogger.Config{
-			LogLevel:                  level,
-			Colorful:                  false,
-			IgnoreRecordNotFoundError: true,
-		},
-	)
-}
-
-func init() {
-	common.InitPaths()
-	parseDBConnString(context.Background())
-	GetCommonDB(context.Background())
 }

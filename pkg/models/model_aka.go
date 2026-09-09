@@ -105,9 +105,9 @@ func (o *Aka) UpdateAkaSceneCastRecords(ctx context.Context) {
 		delete from scene_cast
 		where EXISTS (
 		Select 1 from DeleteRows
-		WHERE DeleteRows.scene_id=scene_cast.scene_id  
+		WHERE DeleteRows.scene_id=scene_cast.scene_id
 			AND DeleteRows.aka_actor_id=scene_cast.actor_id
-			`)
+			)`)
 
 	var actor Actor
 	actor.CountActorTags(ctx)

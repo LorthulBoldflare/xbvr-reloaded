@@ -405,7 +405,10 @@ func ReapplyEdits(ctx context.Context) {
 			gorm.G[models.Scene](db).Where("id = ?", scene.ID).Update(ctx, a.ChangedColumn, a.NewValue)
 		}
 	}
-	db.Model(&models.Scene{}).UpdateColumn("edits_applied", true)
+	// Global update: mark every (non-deleted) scene's edits as applied.
+	// gorm v2 rejects updates whose only WHERE is the automatic soft-delete
+	// scope as global updates, so opt in explicitly (v1.9 had no such guard).
+	db.Model(&models.Scene{}).Session(&gorm.Session{AllowGlobalUpdate: true}).UpdateColumn("edits_applied", true)
 }
 
 func ScrapeSingleScene(ctx context.Context, toScrape string, singleSceneURL string, singeScrapeAdditionalInfo string) models.Scene {
