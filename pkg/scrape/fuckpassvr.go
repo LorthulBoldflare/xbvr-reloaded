@@ -17,13 +17,20 @@ import (
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
 var fpvrSiteIDRegex = regexp.MustCompile(`FPVR(\d+)`)
 
-func FuckPassVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func FuckPassVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.FuckPassVR")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	defer wg.Done()
 	scraperID := "fuckpassvr-native"
 	siteID := "FuckPassVR"

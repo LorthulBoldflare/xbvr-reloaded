@@ -29,6 +29,7 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 )
 
@@ -72,9 +73,15 @@ type migrationEntry struct {
 // The runner is deliberately non-transactional: migration bodies call
 // models.Save/GetFiles which write through the shared connection, matching the
 // legacy gormigrate UseTransaction:false behaviour.
-func migrateLedger(ctx context.Context, db *gorm.DB, migrateTo string, migrations []migrationEntry) error {
+func migrateLedger(ctx context.Context, db *gorm.DB, migrateTo string, migrations []migrationEntry) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.migrateLedger")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	tlog := slog.With("task", "migration")
 
@@ -2539,9 +2546,15 @@ func ProcessCustomSceneRemappingFiles(ctx context.Context) {
 		}
 	}
 }
-func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migration string, filename string, scenes []models.Scene, needs_update bool, customConverter func(*models.Scene), sceneLookup func(string) models.Scene) error {
+func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migration string, filename string, scenes []models.Scene, needs_update bool, customConverter func(*models.Scene), sceneLookup func(string) models.Scene) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.RenameSceneIdsFromFile")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	tlog := slog.With("task", "migration")
 	fName := filepath.Join(common.AppDir, "xbvr_data", "migrations", "custom", filename)
 
@@ -2664,9 +2677,15 @@ func RenameSceneIdsFromFile(ctx context.Context, tx *gorm.DB, version int, migra
 	return nil
 }
 
-func MigrationRenameSceneId(ctx context.Context, tx *gorm.DB, scene models.Scene, newSceneID string, newSceneUrl string, version int, needs_update bool, customConverter func(*models.Scene)) error {
+func MigrationRenameSceneId(ctx context.Context, tx *gorm.DB, scene models.Scene, newSceneID string, newSceneUrl string, version int, needs_update bool, customConverter func(*models.Scene)) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "migrations.MigrationRenameSceneId")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Common function to rename a scene id, if database changes require this function to do additional processing, use a new version
 	// to maintain backwards compatibility
 

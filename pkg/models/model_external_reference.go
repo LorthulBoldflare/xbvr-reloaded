@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type ExternalReference struct {
@@ -98,9 +99,15 @@ type SceneMatchRule struct {
 	StashMatchResultPosition int
 }
 
-func (o *ExternalReference) GetIfExist(ctx context.Context, id uint) error {
+func (o *ExternalReference) GetIfExist(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.GetIfExist")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("id = ?", id).First(ctx)
@@ -110,9 +117,15 @@ func (o *ExternalReference) GetIfExist(ctx context.Context, id uint) error {
 	return err
 }
 
-func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource string, externalUrl string) error {
+func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource string, externalUrl string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.FindExternalUrl")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("external_source = ? AND external_url = ?", externalSource, externalUrl).First(ctx)
@@ -122,9 +135,15 @@ func (o *ExternalReference) FindExternalUrl(ctx context.Context, externalSource 
 	return err
 }
 
-func (o *ExternalReference) FindExternalId(ctx context.Context, externalSource string, externalId string) error {
+func (o *ExternalReference) FindExternalId(ctx context.Context, externalSource string, externalId string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReference.FindExternalId")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("external_source = ? AND external_id = ?", externalSource, externalId).First(ctx)
@@ -268,9 +287,15 @@ func (o *ExternalReferenceLink) Save(ctx context.Context) {
 	}
 }
 
-func (o *ExternalReferenceLink) Find(ctx context.Context, externalSource string, internalName string) error {
+func (o *ExternalReferenceLink) Find(ctx context.Context, externalSource string, internalName string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ExternalReferenceLink.Find")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[ExternalReferenceLink](commonDb).Where("external_source = ? AND internal_name_id = ?", externalSource, internalName).First(ctx)

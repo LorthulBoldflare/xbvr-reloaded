@@ -22,6 +22,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 const prefix = "xbvr-backup-"
@@ -44,9 +45,15 @@ func fileOf(name string) string { return filepath.Join(common.BackupDir, name) }
 // directory and returns its metadata. It is best-effort: a failure to produce
 // a backup should never prevent startup, so callers treat the error as a
 // warning.
-func Create(ctx context.Context) (BackupInfo, error) {
+func Create(ctx context.Context) (ret1 BackupInfo, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "backup.Create")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	conn := models.GetDBConn(ctx)
 
@@ -122,9 +129,15 @@ func mysqlDump(ctx context.Context, conn *dburl.URL, dst string) error {
 }
 
 // List enumerates the stored backups, newest first.
-func List(ctx context.Context) ([]BackupInfo, error) {
+func List(ctx context.Context) (ret1 []BackupInfo, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "backup.List")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	if err := os.MkdirAll(common.BackupDir, os.ModePerm); err != nil {
 		return nil, err
@@ -156,9 +169,15 @@ func List(ctx context.Context) ([]BackupInfo, error) {
 
 // Delete removes a backup by name. Names are strictly validated to match this
 // package's own files, preventing path traversal or removal of unrelated files.
-func Delete(ctx context.Context, name string) error {
+func Delete(ctx context.Context, name string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "backup.Delete")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	if !nameRe.MatchString(name) || strings.ContainsAny(name, `/\`) {
 		return errors.New("invalid backup name")

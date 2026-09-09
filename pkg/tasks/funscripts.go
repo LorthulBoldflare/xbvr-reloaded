@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -68,9 +69,15 @@ func ExportFunscripts(ctx context.Context, w http.ResponseWriter, updatedOnly bo
 	}
 }
 
-func AddFileToZip(ctx context.Context, zipWriter *zip.Writer, srcfilename, zipfilename string) error {
+func AddFileToZip(ctx context.Context, zipWriter *zip.Writer, srcfilename, zipfilename string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.AddFileToZip")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	fileToZip, err := os.Open(srcfilename)
 	if err != nil {

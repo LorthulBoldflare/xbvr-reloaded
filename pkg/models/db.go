@@ -14,6 +14,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xo/dburl"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -83,9 +84,15 @@ func newDialector(ctx context.Context, driver, dsn string) gorm.Dialector {
 // zero-valued fields via Select("*")) and falls back to insert if the row does
 // not exist. It accepts any model type by resolving its primary key from the
 // gorm schema.
-func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
+func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.SaveWithRetry")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var err error
 	err = retry.Do(
 		func() error {
@@ -134,9 +141,15 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 // generics API) for a model keyed by the numeric ID column: a zero ID inserts,
 // a set ID does a full-row update (writing zero-valued fields via Select("*"))
 // and falls back to insert if the row does not exist.
-func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) error {
+func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.saveGeneric")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if id == 0 {
 		return gorm.G[T](db).Create(ctx, o)
 	}
@@ -161,15 +174,27 @@ func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) error {
 // must NOT close it. (Previously every call opened a fresh connection and
 // handlers closed it per request, which serialised player-polling workloads
 // on connection setup.)
-func GetDB(ctx context.Context) (*gorm.DB, error) {
+func GetDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetDB")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	return GetCommonDB(ctx)
 }
 
-func GetCommonDB(ctx context.Context) (*gorm.DB, error) {
+func GetCommonDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetCommonDB")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if common.EnvConfig.DebugSQL {
 		slog.DebugContext(ctx, "Getting Common DB handle", "caller", common.GetCallerFunctionName(ctx))
 	}

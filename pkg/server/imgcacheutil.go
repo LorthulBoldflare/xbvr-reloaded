@@ -7,6 +7,7 @@ import (
 	"github.com/fcjr/aia-transport-go"
 	"github.com/xbapps/xbvr/pkg/common"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // Change INCOMING response header's Cache-Control for persistent disk cache
@@ -18,10 +19,16 @@ type ForceCacheTransport struct {
 // on all HTTP 2xx responses, so that httpcache used by imageproxy will continue
 // to handle the cache as fresh, even when no cache header is set by upstream
 // server.
-func (s *ForceCacheTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (s *ForceCacheTransport) RoundTrip(r *http.Request) (ret1 *http.Response, retErr error) {
 	ctx := r.Context()
 	ctx, span := XBVRTrace.Start(ctx, "server.ForceCacheTransport.RoundTrip")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Perform original request
 	resp, err := s.Transport.RoundTrip(r)
 	if err != nil {

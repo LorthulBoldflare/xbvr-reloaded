@@ -15,6 +15,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -192,9 +193,15 @@ func watchSessionFlush(ctx context.Context) {
 	lastSessionSceneID = 0
 }
 
-func dumpHeatmap(ctx context.Context, sceneID uint, data []int) error {
+func dumpHeatmap(ctx context.Context, sceneID uint, data []int) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "session.dumpHeatmap")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	path := path.Join(common.HeatmapDir, fmt.Sprintf("%v.json", sceneID))
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		// Create new heatmap

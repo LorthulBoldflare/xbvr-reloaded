@@ -23,6 +23,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 	"golang.org/x/sync/singleflight"
 	"willnorris.com/go/imageproxy"
 )
@@ -65,9 +66,15 @@ func NewHeatmapThumbnailProxy(imageproxy *imageproxy.Proxy, cache imageproxy.Cac
 	return proxy
 }
 
-func getScriptFiles(ctx context.Context, urlpart string) ([]models.File, error) {
+func getScriptFiles(ctx context.Context, urlpart string) (ret1 []models.File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.getScriptFiles")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	sceneId, err := strconv.Atoi(urlpart)
 	files := make([]models.File, 0)
 	if err != nil {
@@ -90,9 +97,15 @@ func getScriptFiles(ctx context.Context, urlpart string) ([]models.File, error) 
 	return files, nil
 }
 
-func getHeatmapImageForScene(ctx context.Context, fileId uint) (image.Image, error) {
+func getHeatmapImageForScene(ctx context.Context, fileId uint) (ret1 image.Image, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.getHeatmapImageForScene")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	heatmapFilename := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", fileId))
 	heatmapFile, err := os.Open(heatmapFilename)
@@ -109,9 +122,15 @@ func getHeatmapImageForScene(ctx context.Context, fileId uint) (image.Image, err
 	return heatmapImage, nil
 }
 
-func createHeatmapThumbnail(ctx context.Context, out *bytes.Buffer, r io.Reader, heatmapImages []image.Image) error {
+func createHeatmapThumbnail(ctx context.Context, out *bytes.Buffer, r io.Reader, heatmapImages []image.Image) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.createHeatmapThumbnail")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	thumbnailImage, err := jpeg.Decode(r)
 
 	if err != nil {
@@ -221,12 +240,18 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 
 var errNoHeatmaps = fmt.Errorf("no heatmaps available")
 
-func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(ctx context.Context, r *http.Request, cacheKey string, files []models.File, imageURL string, loadFromCache bool) ([]byte, error) {
+func (p *HeatmapThumbnailProxy) renderHeatmapThumbnail(ctx context.Context, r *http.Request, cacheKey string, files []models.File, imageURL string, loadFromCache bool) (ret1 []byte, retErr error) {
 	ctx,
 		// Re-check the cache: another flight may have rendered this key while we
 		// were waiting for the singleflight slot.
 		span := XBVRTrace.Start(ctx, "server.HeatmapThumbnailProxy.renderHeatmapThumbnail")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	if loadFromCache {
 		if cachedContent, ok := p.Cache.Get(cacheKey); ok {

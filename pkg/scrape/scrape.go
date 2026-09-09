@@ -18,6 +18,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"golang.org/x/net/html"
 	"golang.org/x/net/publicsuffix"
 )
@@ -132,9 +133,15 @@ func createCallbacks(ctx context.Context, c *colly.Collector) *colly.Collector {
 	return c
 }
 
-func DeleteScrapeCache(ctx context.Context) error {
+func DeleteScrapeCache(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.DeleteScrapeCache")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	return os.RemoveAll(getScrapeCacheDir(ctx))
 }
 

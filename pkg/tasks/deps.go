@@ -24,6 +24,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
+	"go.opentelemetry.io/otel/codes"
 )
 
 var depsOnce sync.Once
@@ -63,9 +64,15 @@ func checkDependencies(ctx context.Context) {
 
 // resolveBinary ensures dependencies are set up and returns the path to the
 // requested tool, preferring PATH over the application-local binary.
-func resolveBinary(ctx context.Context, tool string) (string, error) {
+func resolveBinary(ctx context.Context, tool string) (ret1 string, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.resolveBinary")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	CheckDependencies(ctx)
 	path := GetBinPath(ctx, tool)
 	if _, err := os.Stat(path); err != nil {
@@ -158,9 +165,15 @@ var ffbinariesSHA256 = map[string]string{
 }
 
 // verifySHA256 checks the file at path against an expected hex SHA-256.
-func verifySHA256(ctx context.Context, path, expectedHex string) error {
+func verifySHA256(ctx context.Context, path, expectedHex string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.verifySHA256")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -180,9 +193,15 @@ func verifySHA256(ctx context.Context, path, expectedHex string) error {
 // extractZipSafe extracts a zip archive into destDir, rejecting entries that
 // would escape the destination (ZipSlip). Replaces mholt/archiver v3, which
 // predates the ZipSlip fix.
-func extractZipSafe(ctx context.Context, zipPath, destDir string) error {
+func extractZipSafe(ctx context.Context, zipPath, destDir string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.extractZipSafe")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -233,9 +252,15 @@ func extractZipSafe(ctx context.Context, zipPath, destDir string) error {
 	return nil
 }
 
-func downloadFfbinaries(ctx context.Context, tool string) error {
+func downloadFfbinaries(ctx context.Context, tool string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadFfbinaries")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var platformId = ""
 	if runtime.GOOS == "windows" {
 		switch runtime.GOARCH {
@@ -299,9 +324,15 @@ func downloadFfbinaries(ctx context.Context, tool string) error {
 	return nil
 }
 
-func downloadFile(ctx context.Context, url, destPath string) error {
+func downloadFile(ctx context.Context, url, destPath string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadFile")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	client := &http.Client{Timeout: 5 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/mozillazg/go-slugify"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type wetVRRelease struct {
@@ -46,9 +47,15 @@ type wetVRReleaseList struct {
 	} `json:"pagination"`
 }
 
-func fetchJSON(ctx context.Context, url string, target interface{}) error {
+func fetchJSON(ctx context.Context, url string, target interface{}) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.fetchJSON")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return err
@@ -75,9 +82,15 @@ func fetchJSON(ctx context.Context, url string, target interface{}) error {
 	return json.Unmarshal(body, target)
 }
 
-func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) error {
+func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string, limitScraping bool) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.WetVR")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	defer wg.Done()
 	scraperID := "wetvr"
 	siteID := "WetVR"

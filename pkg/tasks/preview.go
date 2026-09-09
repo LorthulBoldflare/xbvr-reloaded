@@ -16,6 +16,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
@@ -173,9 +174,15 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 	slog.InfoContext(ctx, "Previews generated")
 }
 
-func RenderPreview(ctx context.Context, inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) error {
+func RenderPreview(ctx context.Context, inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.RenderPreview")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Use a per-render temp directory: a shared one races when previews are
 	// rendered concurrently (e.g. queue worker + test-preview from options).
 	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {

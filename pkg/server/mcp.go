@@ -17,6 +17,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // mcpAuthMiddleware enforces Bearer-token auth on the /mcp endpoint. The
@@ -114,9 +115,15 @@ func newMCPServer(ctx context.Context, version string) *mcp.Server {
 	return server
 }
 
-func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
+func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (ret1 *mcp.CallToolResult, ret2 any, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.mcpRescanStorage")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if models.CheckLock(ctx, "rescan") {
 		return mcpTextResult(ctx, "A storage rescan is already running"), nil, nil
 	}
@@ -125,9 +132,15 @@ func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoA
 	return mcpTextResult(ctx, "Rescan of all storage folders started"), nil, nil
 }
 
-func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (*mcp.CallToolResult, any, error) {
+func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcpNoArgs) (ret1 *mcp.CallToolResult, ret2 any, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.mcpGeneratePreviews")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if models.CheckLock(ctx, "previews") {
 		status, _ := json.Marshal(tasks.GetPreviewQueueStatus(ctx))
 		return mcpTextResult(ctx, "Preview generation is already running: "+string(status)), nil, nil
@@ -268,9 +281,15 @@ func mcpBuildEditRequest(ctx context.Context, scene models.Scene) api.RequestEdi
 	}
 }
 
-func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrapeSceneArgs) (*mcp.CallToolResult, any, error) {
+func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrapeSceneArgs) (ret1 *mcp.CallToolResult, ret2 any, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.mcpScrapeScene")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if args.URL == "" {
 		return nil, nil, fmt.Errorf("url is required")
 	}
@@ -325,9 +344,15 @@ func mcpScrapeScene(ctx context.Context, req *mcp.CallToolRequest, args mcpScrap
 	return mcpTextResult(ctx, scene.SceneID), nil, nil
 }
 
-func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFileArgs) (*mcp.CallToolResult, any, error) {
+func mcpMatchFile(ctx context.Context, req *mcp.CallToolRequest, args mcpMatchFileArgs) (ret1 *mcp.CallToolResult, ret2 any, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "server.mcpMatchFile")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if args.Filename == "" {
 		return nil, nil, fmt.Errorf("filename is required")
 	}

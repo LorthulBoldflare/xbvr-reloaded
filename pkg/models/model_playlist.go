@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // Playlist data model
@@ -25,9 +26,15 @@ type Playlist struct {
 	SearchParams string `json:"search_params" gorm:"type:text" xbvrbackup:"search_params"`
 }
 
-func (o *Playlist) Save(ctx context.Context) error {
+func (o *Playlist) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Playlist.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(

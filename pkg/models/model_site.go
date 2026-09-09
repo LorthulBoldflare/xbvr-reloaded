@@ -10,6 +10,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -30,9 +31,15 @@ type Site struct {
 	SceneCount     int       `gorm:"-" json:"scene_count" xbvrbackup:"-"`
 }
 
-func (i *Site) Save(ctx context.Context) error {
+func (i *Site) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Site.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -63,9 +70,15 @@ func (i *Site) Save(ctx context.Context) error {
 	return nil
 }
 
-func (i *Site) GetIfExist(ctx context.Context, id string) error {
+func (i *Site) GetIfExist(ctx context.Context, id string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Site.GetIfExist")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	got, err := gorm.G[Site](db).Where("id = ?", id).First(ctx)

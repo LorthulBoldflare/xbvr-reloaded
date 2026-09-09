@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -22,9 +23,15 @@ type TagGroup struct {
 	Tags        []Tag `gorm:"many2many:tag_group_tags;" json:"tags"  xbvrbackup:"tags"`
 }
 
-func (i *TagGroup) Save(ctx context.Context) error {
+func (i *TagGroup) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	err := retry.Do(
@@ -41,9 +48,15 @@ func (i *TagGroup) Save(ctx context.Context) error {
 	return nil
 }
 
-func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
+func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.GetIfExistByPK")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	got, err := gorm.G[TagGroup](db).Preload("Tags", nil).Where("id = ?", id).First(ctx)
@@ -53,9 +66,15 @@ func (o *TagGroup) GetIfExistByPK(ctx context.Context, id uint) error {
 	return err
 }
 
-func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) error {
+func (o *TagGroup) GetIfExistByName(ctx context.Context, name string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.TagGroup.GetIfExistByName")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	got, err := gorm.G[TagGroup](db).Preload("Tags", nil).Where("name = ?", name).First(ctx)

@@ -24,6 +24,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/session"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -458,9 +459,15 @@ func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response)
 // player endpoint passes session.DeoRequestHost, the deeplink endpoint the
 // configured public URL (falling back to the request host). The helper
 // deliberately does not touch session globals.
-func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (interface{}, error) {
+func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (ret1 interface{}, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "api.buildDeoScenePayload")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	dnt := ""
 	if config.Config.Interfaces.DeoVR.RemoteEnabled || !config.Config.Interfaces.DeoVR.TrackWatchTime {
 		dnt = "?dnt=true"

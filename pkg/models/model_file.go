@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -55,9 +56,15 @@ func (f *File) GetPath(ctx context.Context) string {
 	return filepath.Join(f.Path, f.Filename)
 }
 
-func (f *File) Save(ctx context.Context) error {
+func (f *File) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.File.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(
@@ -74,9 +81,15 @@ func (f *File) Save(ctx context.Context) error {
 	return nil
 }
 
-func (f *File) GetIfExistByPK(ctx context.Context, id uint) error {
+func (f *File) GetIfExistByPK(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.File.GetIfExistByPK")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	got, err := gorm.G[File](db).Where("id = ?", id).First(ctx)
@@ -103,9 +116,15 @@ func (f *File) Exists(ctx context.Context) bool {
 	}
 }
 
-func (f *File) CalculateFramerate(ctx context.Context) error {
+func (f *File) CalculateFramerate(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.File.CalculateFramerate")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	v1, err := strconv.ParseFloat(strings.Split(f.VideoAvgFrameRate, "/")[0], 64)
 	if err != nil {
 		return err

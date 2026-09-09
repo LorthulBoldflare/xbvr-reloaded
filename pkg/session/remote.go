@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/xbapps/xbvr/pkg/config"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type DeoPacket struct {
@@ -44,9 +45,15 @@ func DeoRemote(ctx context.Context) {
 	}
 }
 
-func deoLoop(ctx context.Context) error {
+func deoLoop(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "session.deoLoop")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if DeoPlayerHost == "" || !config.Config.Interfaces.DeoVR.RemoteEnabled {
 		return nil
 	}

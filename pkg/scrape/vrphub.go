@@ -16,12 +16,19 @@ import (
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // Helper function to get video name from URL
-func getVideoName(ctx context.Context, fileUrl string) (string, error) {
+func getVideoName(ctx context.Context, fileUrl string) (ret1 string, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.getVideoName")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	u, err := url.Parse(fileUrl)
 	if err != nil {
 		return "", err
@@ -33,9 +40,15 @@ func getVideoName(ctx context.Context, fileUrl string) (string, error) {
 	return filename, nil
 }
 
-func VRPHub(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) error {
+func VRPHub(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan<- models.ScrapedScene, singleSceneURL string, scraperID string, siteID string, company string, siteURL string, singeScrapeAdditionalInfo string, limitScraping bool, callback func(ctx context.Context, e *colly.HTMLElement, sc *models.ScrapedScene)) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.VRPHub")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	defer wg.Done()
 	logScrapeStart(ctx, scraperID, siteID)
 

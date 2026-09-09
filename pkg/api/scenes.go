@@ -27,6 +27,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type RequestToggleList struct {
@@ -952,9 +953,15 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 // ApplySceneEdit applies scene detail edits (as sent by the EditScene modal)
 // to an existing scene, records edit actions for changed fields, saves and
 // re-indexes the scene. Returns the updated scene.
-func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails) (models.Scene, error) {
+func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails) (ret1 models.Scene, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ApplySceneEdit")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var scene models.Scene
 	db, _ := models.GetDB(ctx)
 	err := scene.GetIfExistByPK(ctx, sceneID)

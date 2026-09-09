@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // SceneCuepoint data model
@@ -37,9 +38,15 @@ type SceneCuepoint struct {
 	Rating    float64 `json:"rating" xbvrbackup:"rating"`
 }
 
-func (o *SceneCuepoint) Save(ctx context.Context) error {
+func (o *SceneCuepoint) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.SceneCuepoint.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -148,9 +155,15 @@ type Config struct {
 	} `json:"advanced"`
 }
 
-func (i *Scene) Save(ctx context.Context) error {
+func (i *Scene) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -167,21 +180,39 @@ func (i *Scene) Save(ctx context.Context) error {
 	return nil
 }
 
-func (i *Scene) ToJSON(ctx context.Context) ([]byte, error) {
+func (i *Scene) ToJSON(ctx context.Context) (ret1 []byte, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.ToJSON")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	return json.Marshal(i)
 }
 
-func (i *Scene) FromJSON(ctx context.Context, data []byte) error {
+func (i *Scene) FromJSON(ctx context.Context, data []byte) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.FromJSON")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	return json.Unmarshal(data, &i)
 }
 
-func (o *Scene) GetIfExist(ctx context.Context, id string) error {
+func (o *Scene) GetIfExist(ctx context.Context, id string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExist")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Scene](commonDb).
@@ -200,9 +231,15 @@ func (o *Scene) GetIfExist(ctx context.Context, id string) error {
 // GetIfExistBySceneIDs batch-loads scenes by their string scene IDs with full
 // preloads, replacing per-hit GetIfExist calls in search-result loops.
 // Missing IDs are skipped.
-func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
+func GetIfExistBySceneIDs(ctx context.Context, ids []string) (ret1 []Scene, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetIfExistBySceneIDs")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var scenes []Scene
 	if len(ids) == 0 {
 		return scenes, nil
@@ -219,9 +256,15 @@ func GetIfExistBySceneIDs(ctx context.Context, ids []string) ([]Scene, error) {
 	return scenes, err
 }
 
-func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
+func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistByPK")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Scene](commonDb).
@@ -237,9 +280,15 @@ func (o *Scene) GetIfExistByPK(ctx context.Context, id uint) error {
 	return err
 }
 
-func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
+func (o *Scene) GetIfExistURL(ctx context.Context, u string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistURL")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Scene](commonDb).
@@ -260,9 +309,15 @@ func (o *Scene) GetIfExistURL(ctx context.Context, u string) error {
 // exact comparison, so URLs containing LIKE wildcards (% or _) and URLs that
 // are merely a path prefix of a stored scene URL cannot match unrelated
 // scenes.
-func (o *Scene) GetIfExistByURL(ctx context.Context, u string) error {
+func (o *Scene) GetIfExistByURL(ctx context.Context, u string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetIfExistByURL")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	trimmed := strings.TrimSuffix(u, "/")
@@ -301,9 +356,15 @@ func (o *Scene) GetFunscriptTitle(ctx context.Context) string {
 	return fmt.Sprintf("%d - %s", o.ID, title)
 }
 
-func (o *Scene) GetFiles(ctx context.Context) ([]File, error) {
+func (o *Scene) GetFiles(ctx context.Context) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetFiles")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	files, _ := gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ?", o.ID).Find(ctx)
@@ -322,20 +383,32 @@ func (o *Scene) GetTotalWatchTime(ctx context.Context) int {
 	return int(totalResult.Total)
 }
 
-func (o *Scene) GetVideoFiles(ctx context.Context) ([]File, error) {
+func (o *Scene) GetVideoFiles(ctx context.Context) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetVideoFiles")
 	defer span.End(
 
 	// GetVideoFilesForScenes batch-loads video files (with Volume) for many
 	// scenes at once, replacing per-scene GetVideoFiles calls (N+1).
 	)
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	files, err := o.GetVideoFilesSorted(ctx, "")
 	return files, err
 }
 
-func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]File, error) {
+func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (ret1 map[uint][]File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetVideoFilesForScenes")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	filesByScene := map[uint][]File{}
 	if len(sceneIDs) == 0 {
 		return filesByScene, nil
@@ -349,9 +422,15 @@ func GetVideoFilesForScenes(ctx context.Context, sceneIDs []uint) (map[uint][]Fi
 	return filesByScene, err
 }
 
-func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, error) {
+func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetVideoFilesSorted")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -365,16 +444,28 @@ func (o *Scene) GetVideoFilesSorted(ctx context.Context, sort string) ([]File, e
 	return files, nil
 }
 
-func (o *Scene) GetScriptFiles(ctx context.Context) ([]File, error) {
+func (o *Scene) GetScriptFiles(ctx context.Context) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetScriptFiles")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	files, err := o.GetScriptFilesSorted(ctx, "is_selected_script DESC, created_time DESC")
 	return files, err
 }
 
-func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, error) {
+func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetScriptFilesSorted")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -388,9 +479,15 @@ func (o *Scene) GetScriptFilesSorted(ctx context.Context, sort string) ([]File, 
 	return files, nil
 }
 
-func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
+func (o *Scene) GetHSPFiles(ctx context.Context) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetHSPFiles")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	files, _ := gorm.G[File](commonDb).Preload("Volume", nil).Where("scene_id = ? AND type = ?", o.ID, "hsp").Find(ctx)
@@ -398,9 +495,15 @@ func (o *Scene) GetHSPFiles(ctx context.Context) ([]File, error) {
 	return files, nil
 }
 
-func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) ([]File, error) {
+func (o *Scene) GetSubtitlesFilesSorted(ctx context.Context, sort string) (ret1 []File, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Scene.GetSubtitlesFilesSorted")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var files []File
@@ -544,9 +647,15 @@ func (o *Scene) UpdateStatus(ctx context.Context) {
 	}
 }
 
-func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) error {
+func SceneCreateUpdateFromExternal(ctx context.Context, db *gorm.DB, ext ScrapedScene) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.SceneCreateUpdateFromExternal")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if ext.SceneID == "" {
 		return nil
 	}

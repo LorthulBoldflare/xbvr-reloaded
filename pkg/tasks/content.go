@@ -26,6 +26,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
@@ -125,9 +126,15 @@ var bundleJSON = jsoniter.Config{
 // the decode logic in RestoreBundle so callers (e.g. the restore API
 // handler) can reject malformed bundles synchronously instead of starting
 // a partial restore.
-func ValidateBundle(ctx context.Context, uploadData string) error {
+func ValidateBundle(ctx context.Context, uploadData string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.ValidateBundle")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if strings.Contains(uploadData, "\"bundleVersion\":\"1\"") {
 		var bundleData ContentBundle
 		if err := json.Unmarshal([]byte(uploadData), &bundleData); err != nil {
@@ -173,9 +180,15 @@ func sitesWithPendingUpdates(ctx context.Context, db *gorm.DB) map[string]bool {
 	return pending
 }
 
-func runScrapers(ctx context.Context, knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) error {
+func runScrapers(ctx context.Context, knownScenes []string, toScrape string, updateSite bool, collectedScenes chan<- models.ScrapedScene, singleSceneURL string, singeScrapeAdditionalInfo string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.runScrapers")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Always clear the running-scraper set when scraping ends, on every return
 	// path (success, error or short-circuit) and across every caller, so the UI
 	// never reports sites as running indefinitely.
@@ -1882,9 +1895,15 @@ func RestoreKvs(ctx context.Context, kvs []models.KV, bundlePassword string, db 
 // user-supplied bundle password for export. Credential entries are never
 // dropped and never exported in plaintext: a password is mandatory, and an
 // error is returned when credentials are present but no password was given.
-func protectCredentialKVs(ctx context.Context, kvs []models.KV, bundlePassword string) ([]models.KV, error) {
+func protectCredentialKVs(ctx context.Context, kvs []models.KV, bundlePassword string) (ret1 []models.KV, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.protectCredentialKVs")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	out := make([]models.KV, 0, len(kvs))
 	for _, kv := range kvs {
 		if !IsCredentialKVKey(ctx, kv.Key) {
@@ -2000,9 +2019,15 @@ func UpdateSceneStatus(ctx context.Context, db *gorm.DB) {
 	}
 }
 
-func downloadBundle(ctx context.Context, url string) (string, error) {
+func downloadBundle(ctx context.Context, url string) (ret1 string, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.downloadBundle")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Get the response; the SSRF-safe transport re-validates redirect targets
 	client := &http.Client{Timeout: 5 * time.Minute, Transport: common.SSRFSafeTransport{}}
 	resp, err := client.Get(url)

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // GetProbeDataContext is the main command used for probing the given media file using ffprobe.
@@ -16,6 +17,12 @@ import (
 func GetProbeDataContext(ctx context.Context, filePath string) (data *ProbeData, err error) {
 	ctx, span := XBVRTrace.Start(ctx, "ffprobe.GetProbeDataContext")
 	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	cmd := exec.Command(
 		binPath,

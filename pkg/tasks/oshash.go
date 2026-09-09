@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"go.opentelemetry.io/otel/codes"
 	"os"
 )
 
@@ -19,6 +20,12 @@ const (
 func HashFile(ctx context.Context, file *os.File) (hash uint64, err error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.HashFile")
 	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	fi, err := file.Stat()
 	if err != nil {
 		return
@@ -53,9 +60,15 @@ func HashFile(ctx context.Context, file *os.File) (hash uint64, err error) {
 }
 
 // Hash generates an OSDB hash for a file.
-func Hash(ctx context.Context, path string) (uint64, error) {
+func Hash(ctx context.Context, path string) (ret1 uint64, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.Hash")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -68,6 +81,12 @@ func Hash(ctx context.Context, path string) (uint64, error) {
 func readChunk(ctx context.Context, file *os.File, offset int64, buf []byte) (err error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.readChunk")
 	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	n, err := file.ReadAt(buf, offset)
 	if err != nil {
 		return

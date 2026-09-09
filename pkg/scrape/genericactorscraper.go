@@ -21,6 +21,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	nethtml "golang.org/x/net/html"
 	"gorm.io/gorm"
 )
@@ -631,9 +632,15 @@ func getCountryCode(ctx context.Context, countryName string) string {
 	}
 }
 
-func lookupCountryCode(ctx context.Context, countryName string) (string, error) {
+func lookupCountryCode(ctx context.Context, countryName string) (ret1 string, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.lookupCountryCode")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// Construct the API URL with the country name as a query parameter
 	apiURL := fmt.Sprintf("https://restcountries.com/v2/name/%s", url.PathEscape(countryName))
 

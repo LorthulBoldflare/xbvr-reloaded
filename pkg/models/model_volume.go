@@ -10,8 +10,9 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/putdotio/go-putio"
-	"gorm.io/gorm"
+	"go.opentelemetry.io/otel/codes"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 )
 
 type Volume struct {
@@ -30,9 +31,15 @@ type Volume struct {
 	TotalSize      int64     `gorm:"-" json:"total_size" xbvrbackup:"-"`
 }
 
-func IsDirectoryEmpty(ctx context.Context, name string) (bool, error) {
+func IsDirectoryEmpty(ctx context.Context, name string) (ret1 bool, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.IsDirectoryEmpty")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	f, err := os.Open(name)
 	if err != nil {
 		return false, err
@@ -65,9 +72,15 @@ func (o *Volume) IsMounted(ctx context.Context) bool {
 	}
 }
 
-func (o *Volume) Save(ctx context.Context) error {
+func (o *Volume) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Volume.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(

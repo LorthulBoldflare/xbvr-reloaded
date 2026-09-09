@@ -13,6 +13,7 @@ import (
 	"github.com/blevesearch/bleve/v2"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
@@ -275,9 +276,15 @@ func MatchAlternateSources(ctx context.Context) {
 	}
 	tlog.InfoContext(ctx, "Completed Matching scenes from alternate sources")
 }
-func AltSourceSearch(ctx context.Context, searchRequest *bleve.SearchRequest) (*bleve.SearchResult, error) {
+func AltSourceSearch(ctx context.Context, searchRequest *bleve.SearchRequest) (ret1 *bleve.SearchResult, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.AltSourceSearch")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	// shared cached handle; bleve indexes are safe for concurrent use
 	idx, err := GetSharedIndex(ctx, "scenes")
 	if err != nil {

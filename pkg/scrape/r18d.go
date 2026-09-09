@@ -10,11 +10,18 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
-func ScrapeR18D(ctx context.Context, out *[]models.ScrapedScene, queryString string) error {
+func ScrapeR18D(ctx context.Context, out *[]models.ScrapedScene, queryString string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeR18D")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	scenes := strings.Split(queryString, ",")
 
 	for _, v := range scenes {

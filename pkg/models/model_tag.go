@@ -9,6 +9,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/thoas/go-funk"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -20,9 +21,15 @@ type Tag struct {
 	Count  int     `json:"count" xbvrbackup:"-"`
 }
 
-func (t *Tag) Save(ctx context.Context) error {
+func (t *Tag) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Tag.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	var err error = retry.Do(

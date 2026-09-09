@@ -12,6 +12,7 @@ import (
 	"github.com/avast/retry-go/v4"
 	"github.com/markphelps/optional"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -102,9 +103,15 @@ type ActorLink struct {
 	Type string `json:"type"`
 }
 
-func (i *Actor) Save(ctx context.Context) error {
+func (i *Actor) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Actor.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	var err error = retry.Do(
@@ -617,9 +624,15 @@ func queryActors(ctx context.Context, db *gorm.DB, r RequestActorList) (*gorm.DB
 	return preCountTx, tx
 }
 
-func (o *Actor) GetIfExist(ctx context.Context, id string) error {
+func (o *Actor) GetIfExist(ctx context.Context, id string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExist")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Actor](commonDb).Preload("Scenes", func(db gorm.PreloadBuilder) error {
@@ -632,9 +645,15 @@ func (o *Actor) GetIfExist(ctx context.Context, id string) error {
 	return err
 }
 
-func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
+func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExistByPK")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Actor](commonDb).Preload("Scenes", func(db gorm.PreloadBuilder) error {
@@ -647,9 +666,15 @@ func (o *Actor) GetIfExistByPK(ctx context.Context, id uint) error {
 	return err
 }
 
-func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
+func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Actor.GetIfExistByPKWithSceneAvg")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Actor](commonDb).
@@ -669,9 +694,15 @@ func (o *Actor) GetIfExistByPKWithSceneAvg(ctx context.Context, id uint) error {
 // GetActorsWithSceneAvgByPKs batch-loads actors with their scene rating
 // average and visible scenes, replacing per-actor GetIfExistByPKWithSceneAvg
 // calls in loops (N+1 with full scene preloads per actor).
-func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) ([]Actor, error) {
+func GetActorsWithSceneAvgByPKs(ctx context.Context, ids []uint) (ret1 []Actor, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetActorsWithSceneAvgByPKs")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var actors []Actor
 	if len(ids) == 0 {
 		return actors, nil

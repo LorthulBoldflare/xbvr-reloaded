@@ -19,6 +19,7 @@ import (
 	"github.com/lucasb-eyer/go-colorful"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -103,9 +104,15 @@ func GenerateHeatmaps(ctx context.Context) {
 	}
 }
 
-func LoadFunscriptData(ctx context.Context, path string) (Script, error) {
+func LoadFunscriptData(ctx context.Context, path string) (ret1 Script, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.LoadFunscriptData")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Script{}, err
@@ -137,9 +144,15 @@ func LoadFunscriptData(ctx context.Context, path string) (Script, error) {
 	return funscript, nil
 }
 
-func RenderHeatmap(ctx context.Context, inputFile string, destFile string, width, height, numSegments int) error {
+func RenderHeatmap(ctx context.Context, inputFile string, destFile string, width, height, numSegments int) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.RenderHeatmap")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	funscript, err := LoadFunscriptData(ctx, inputFile)
 	if err != nil {
 		return err
@@ -329,9 +342,15 @@ func (funscript Script) getDuration(ctx context.Context) float64 {
 	return duration
 }
 
-func getFunscriptDuration(ctx context.Context, path string) (float64, error) {
+func getFunscriptDuration(ctx context.Context, path string) (ret1 float64, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.getFunscriptDuration")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	if !strings.HasSuffix(path, ".funscript") {
 		return 0.0, fmt.Errorf("not a funscript: %s", path)
 	}

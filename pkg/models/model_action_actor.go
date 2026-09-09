@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -22,9 +23,15 @@ type ActionActor struct {
 	NewValue      string `json:"new_value" gorm:"type:text" xbvrbackup:"new_value"`
 }
 
-func (a *ActionActor) GetIfExist(ctx context.Context, id uint) error {
+func (a *ActionActor) GetIfExist(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ActionActor.GetIfExist")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := GetDB(ctx)
 
 	got, err := gorm.G[ActionActor](db).Where("id = ?", id).First(ctx)

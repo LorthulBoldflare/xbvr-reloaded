@@ -18,6 +18,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type Index struct {
@@ -35,9 +36,15 @@ type SceneIndexed struct {
 	Duration    int       `json:"duration"`
 }
 
-func NewIndex(ctx context.Context, name string) (*Index, error) {
+func NewIndex(ctx context.Context, name string) (ret1 *Index, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.NewIndex")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	i := new(Index)
 
 	path := filepath.Join(common.IndexDirV2, name)
@@ -81,9 +88,15 @@ var (
 // GetSharedIndex opens (once) and caches the bleve index for name. Bleve
 // indexes are safe for concurrent use — callers must not close the handle.
 // Use CloseSharedIndexes before deleting the index directory.
-func GetSharedIndex(ctx context.Context, name string) (*Index, error) {
+func GetSharedIndex(ctx context.Context, name string) (ret1 *Index, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.GetSharedIndex")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	if idx, ok := sharedIndexes[name]; ok {
@@ -112,9 +125,15 @@ func CloseSharedIndexes(ctx context.Context) {
 // ResetSharedIndexes atomically closes all cached handles and deletes the
 // index directory while holding the lock, so no concurrent search can cache
 // a handle whose files are being removed.
-func ResetSharedIndexes(ctx context.Context) error {
+func ResetSharedIndexes(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.ResetSharedIndexes")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	sharedIndexesMu.Lock()
 	defer sharedIndexesMu.Unlock()
 	for name, idx := range sharedIndexes {

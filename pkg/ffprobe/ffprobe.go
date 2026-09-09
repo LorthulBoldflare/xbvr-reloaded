@@ -6,6 +6,7 @@ import (
 	"time"
 
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 )
 
 var (
@@ -32,6 +33,12 @@ func SetFFProbeBinPath(ctx context.Context, newBinPath string) {
 func GetProbeData(ctx context.Context, filePath string, timeout time.Duration) (data *ProbeData, err error) {
 	ctx, span := XBVRTrace.Start(ctx, "ffprobe.GetProbeData")
 	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

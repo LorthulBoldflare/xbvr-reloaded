@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -77,9 +78,15 @@ func (s *ScrapedScene) ToJSON() ([]byte, error) {
 	return json.Marshal(s)
 }
 
-func (s *ScrapedScene) Log(ctx context.Context) error {
+func (s *ScrapedScene) Log(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.ScrapedScene.Log")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	j, err := json.MarshalIndent(s, "", "  ")
 	slog.DebugContext(ctx, "\n"+string(j))
 	return err

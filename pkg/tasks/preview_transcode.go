@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/darwayne/go-timecode/timecode"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // ffmpegCapabilities describes the hardware-relevant features advertised by a
@@ -84,9 +85,15 @@ var (
 
 // detectFFmpegCapabilities inspects the given ffmpeg binary once per path and
 // caches the result.
-func detectFFmpegCapabilities(ctx context.Context, path string) (*ffmpegCapabilities, error) {
+func detectFFmpegCapabilities(ctx context.Context, path string) (ret1 *ffmpegCapabilities, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.detectFFmpegCapabilities")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	capsMu.Lock()
 	defer capsMu.Unlock()
 
@@ -370,9 +377,15 @@ type previewTranscoder struct {
 	current       int
 }
 
-func newPreviewTranscoder(ctx context.Context, ffmpegPath, inputFile, codec, pixFmt string, width, height int, flat bool, crop string, rect cropRect, resolution int, snippetLength float64, startTime int) (*previewTranscoder, error) {
+func newPreviewTranscoder(ctx context.Context, ffmpegPath, inputFile, codec, pixFmt string, width, height int, flat bool, crop string, rect cropRect, resolution int, snippetLength float64, startTime int) (ret1 *previewTranscoder, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.newPreviewTranscoder")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	t := &previewTranscoder{
 		ffmpegPath:    ffmpegPath,
 		inputFile:     inputFile,
@@ -559,9 +572,15 @@ func (t *previewTranscoder) probe(ctx context.Context, c previewCandidate) bool 
 // renderSnippet renders one snippet, retrying with the next validated
 // candidate on failure. The successful candidate is used for the remaining
 // snippets of this scene to keep stream parameters concat-compatible.
-func (t *previewTranscoder) renderSnippet(ctx context.Context, start time.Duration, dest string) error {
+func (t *previewTranscoder) renderSnippet(ctx context.Context, start time.Duration, dest string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.renderSnippet")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var lastErr error
 	for t.current < len(t.candidates) {
 		c := t.candidates[t.current]

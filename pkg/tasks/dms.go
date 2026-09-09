@@ -17,6 +17,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/dms/dlna/dms"
 	"github.com/xbapps/xbvr/ui"
+	"go.opentelemetry.io/otel/codes"
 )
 
 type dmsConfig struct {
@@ -36,9 +37,15 @@ type dmsConfig struct {
 var dmsServer *dms.Server
 var dmsStarted bool
 
-func initDMS(ctx context.Context) error {
+func initDMS(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.initDMS")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	var dmsConfig = &dmsConfig{
 		Path:           "",
 		IfName:         "",
@@ -108,9 +115,15 @@ func initDMS(ctx context.Context) error {
 	return nil
 }
 
-func getIconReader(ctx context.Context, fn string) (io.Reader, error) {
+func getIconReader(ctx context.Context, fn string) (ret1 io.Reader, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.getIconReader")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	b, err := ui.Assets.ReadFile("dist/dlna/" + fn + ".png")
 	return bytes.NewReader(b), err
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -24,9 +25,15 @@ type Aka struct {
 	Akas     []Actor `gorm:"many2many:actor_akas;" json:"actors"  xbvrbackup:"actors"`
 }
 
-func (i *Aka) Save(ctx context.Context) error {
+func (i *Aka) Save(ctx context.Context) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Aka.Save")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	err := retry.Do(
@@ -43,9 +50,15 @@ func (i *Aka) Save(ctx context.Context) error {
 	return nil
 }
 
-func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) error {
+func (o *Aka) GetIfExistByPK(ctx context.Context, id uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.Aka.GetIfExistByPK")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	commonDb, _ := GetCommonDB(ctx)
 
 	got, err := gorm.G[Aka](commonDb).Preload("Actors", nil).Where("id = ?", id).First(ctx)

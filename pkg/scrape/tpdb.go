@@ -11,11 +11,18 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/tidwall/gjson"
 	"github.com/xbapps/xbvr/pkg/models"
+	"go.opentelemetry.io/otel/codes"
 )
 
-func ScrapeTPDB(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, apiToken string, sceneUrl string) error {
+func ScrapeTPDB(ctx context.Context, knownScenes []string, out *[]models.ScrapedScene, apiToken string, sceneUrl string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "scrape.ScrapeTPDB")
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	sc := models.ScrapedScene{}
 	sc.ScraperID = "tpdb"
 	sc.SceneType = "VR"

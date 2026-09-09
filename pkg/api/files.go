@@ -18,6 +18,7 @@ import (
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -248,11 +249,17 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 // scene id): it links the file record, adds the filename to the scene's known
 // filenames so the file is rediscovered when moved, records a "match" action
 // and updates the scene's availability status.
-func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) error {
+func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "api.MatchFileToScene")
 
 	// Assign Scene to File
 	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	db, _ := models.GetDB(ctx)
 
 	var scene models.Scene
