@@ -47,6 +47,8 @@ type wetVRReleaseList struct {
 }
 
 func fetchJSON(ctx context.Context, url string, target interface{}) error {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.fetchJSON")
+	defer span.End()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return err

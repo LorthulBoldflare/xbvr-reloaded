@@ -28,6 +28,8 @@ var (
 
 func (i ExternalReference) refreshStashPerformer(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.refreshStashPerformer")
+	defer span.End()
 	performerId := req.PathParameter("performerid")
 	scrape.RefreshPerformer(ctx, performerId)
 	resp.WriteHeader(http.StatusOK)
@@ -35,25 +37,35 @@ func (i ExternalReference) refreshStashPerformer(req *restful.Request, resp *res
 
 func (i ExternalReference) stashSceneApplyRules(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashSceneApplyRules")
+	defer span.End()
 	go externalreference.ApplySceneRules(ctx)
 }
 
 func (i ExternalReference) matchAkaPerformers(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.matchAkaPerformers")
+	defer span.End()
 	go externalreference.MatchAkaPerformers(ctx)
 
 }
 func (i ExternalReference) stashDbUpdateData(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashDbUpdateData")
+	defer span.End()
 	go externalreference.UpdateAllPerformerData(ctx)
 
 }
 func (i ExternalReference) stashRunAll(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashRunAll")
+	defer span.End()
 	StashdbRunAll(ctx)
 }
 func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.linkScene2Stashdb")
+	defer span.End()
 	sceneId := req.PathParameter("scene-id")
 	stashdbId := req.PathParameter("stashdb-id")
 	stashdbId = strings.TrimPrefix(stashdbId, "https://stashdb.org/scenes/")
@@ -129,6 +141,8 @@ func (i ExternalReference) linkScene2Stashdb(req *restful.Request, resp *restful
 
 func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.searchForStashdbScene")
+	defer span.End()
 	query := req.QueryParameter("q")
 
 	var warnings []string
@@ -431,6 +445,8 @@ func (i ExternalReference) searchForStashdbScene(req *restful.Request, resp *res
 
 func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.linkActor2Stashdb")
+	defer span.End()
 	actorId := req.PathParameter("actor-id")
 	stashPerformerId := req.PathParameter("stashdb-id")
 	stashPerformerId = strings.TrimPrefix(stashPerformerId, "https://stashdb.org/performers/")
@@ -471,6 +487,8 @@ func (i ExternalReference) linkActor2Stashdb(req *restful.Request, resp *restful
 
 func (i ExternalReference) searchForStashdbActor(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.searchForStashdbActor")
+	defer span.End()
 	query := req.QueryParameter("q")
 	query = strings.TrimSpace(strings.TrimPrefix(query, "aka:"))
 

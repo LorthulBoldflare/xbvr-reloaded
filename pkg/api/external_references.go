@@ -8,6 +8,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"gorm.io/gorm"
 )
 
@@ -85,6 +86,8 @@ func (i ExternalReference) WebService() *restful.WebService {
 
 func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.editExtRefLink")
+	defer span.End()
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -115,6 +118,8 @@ func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Re
 }
 func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefLink")
+	defer span.End()
 	// delete a single external_reference_link
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
@@ -141,6 +146,8 @@ func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.
 }
 func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSource")
+	defer span.End()
 	// deletes all external_reference_links and external_references for a source
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
@@ -157,6 +164,8 @@ func (i ExternalReference) deleteExtRefSource(req *restful.Request, resp *restfu
 }
 func (i ExternalReference) deleteExtRefSourceLinks(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSourceLinks")
+	defer span.End()
 	// deletes external_reference_links for a source
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)
@@ -171,6 +180,8 @@ func (i ExternalReference) deleteExtRefSourceLinks(req *restful.Request, resp *r
 }
 func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.deleteExtRefSourceLinksKeepManualMatches")
+	defer span.End()
 	// deletes external_reference_links for a source, but keeps links the user has manually set, ie match_type = 99999
 	var r RequestEditExtRefLink
 	err := req.ReadEntity(&r)

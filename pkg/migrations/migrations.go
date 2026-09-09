@@ -73,6 +73,9 @@ type migrationEntry struct {
 // models.Save/GetFiles which write through the shared connection, matching the
 // legacy gormigrate UseTransaction:false behaviour.
 func migrateLedger(ctx context.Context, db *gorm.DB, migrateTo string, migrations []migrationEntry) error {
+	ctx, span := XBVRTrace.Start(ctx, "migrations.migrateLedger")
+	defer span.End()
+
 	tlog := slog.With("task", "migration")
 
 	// Ensure the migrations table exists (identical shape to gormigrate's).

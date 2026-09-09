@@ -96,6 +96,9 @@ func parseImageContext(ctx context.Context, seg string) (kind, id string, ok boo
 }
 
 func (h *ImageProxyContextHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.ImageProxyContextHandler.ServeHTTP")
+	defer span.End()
 	m := imgPathRe.FindStringSubmatch(r.URL.Path)
 	if m == nil {
 		http.Error(w, "image proxy: malformed path, want /img/<context>/<options>/<url>", http.StatusBadRequest)

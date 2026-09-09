@@ -138,6 +138,8 @@ func getHeresphereRequestBody(ctx context.Context, req *restful.Request) []byte 
 
 func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereAuthFilter")
+	defer span.End()
 	requestBody, _ := io.ReadAll(req.Request.Body)
 	req.Request = req.Request.WithContext(context.WithValue(req.Request.Context(), heresphereRequestBodyKey, requestBody))
 	e := authlog.Start(ctx, "heresphere", req.Request, requestBody)
@@ -187,6 +189,9 @@ func HeresphereAuthFilter(req *restful.Request, resp *restful.Response, chain *r
 }
 
 func HeresphereResponseFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResponseFilter")
+	defer span.End()
 	resp.AddHeader("HereSphere-JSON-Version", "1")
 	chain.ProcessFilter(req, resp)
 }
@@ -230,6 +235,8 @@ func (i HeresphereResource) WebService() *restful.WebService {
 
 func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereFile")
+	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
@@ -295,6 +302,8 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 
 func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereScene")
+	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
@@ -1025,6 +1034,8 @@ func findEndPos(ctx context.Context, requestData HereSphereAuthRequest) float64 
 
 func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.HeresphereResource.getHeresphereLibrary")
+	defer span.End()
 	slog.InfoContext(ctx, "getHeresphereLibrary called", "enabled", config.Config.Interfaces.DeoVR.Enabled)
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return

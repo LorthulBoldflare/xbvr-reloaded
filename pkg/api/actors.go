@@ -93,6 +93,8 @@ func (i ActorResource) WebService() *restful.WebService {
 
 func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getFilters")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var actors []models.Actor
@@ -218,6 +220,8 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 
 func (i ActorResource) getActor(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActor")
+	defer span.End()
 	var actor models.Actor
 
 	if strings.Contains(req.PathParameter("actor-id"), "-") {
@@ -236,6 +240,8 @@ func (i ActorResource) getActor(req *restful.Request, resp *restful.Response) {
 
 func (i ActorResource) getActors(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActors")
+	defer span.End()
 	var r models.RequestActorList
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -249,6 +255,8 @@ func (i ActorResource) getActors(req *restful.Request, resp *restful.Response) {
 
 func (i ActorResource) rateActor(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.rateActor")
+	defer span.End()
 	actorId, err := strconv.Atoi(req.PathParameter("actor-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -325,6 +333,8 @@ type ResponseGetActorFilters struct {
 
 func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.toggleList")
+	defer span.End()
 	var r RequestToggleActorList
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -358,6 +368,8 @@ func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) 
 
 func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.editActor")
+	defer span.End()
 	name, err := strconv.Atoi(req.PathParameter("id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -431,6 +443,8 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 
 func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.deleteActor")
+	defer span.End()
 	id, err := strconv.Atoi(req.PathParameter("id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -510,6 +524,8 @@ func checkStringArrayChanged(ctx context.Context, field_name string, newValue *s
 
 func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.setActorImage")
+	defer span.End()
 	var r RequestSetActorImage
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -538,6 +554,8 @@ func (i ActorResource) setActorImage(req *restful.Request, resp *restful.Respons
 
 func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.deleteActorImage")
+	defer span.End()
 	var r RequestSetActorImage
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -590,6 +608,8 @@ func (i ActorResource) deleteActorImage(req *restful.Request, resp *restful.Resp
 
 func (i ActorResource) getCountryList(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getCountryList")
+	defer span.End()
 	resp.WriteHeaderAndEntity(http.StatusOK, models.GetCountryList(ctx))
 }
 
@@ -601,6 +621,8 @@ type AkaResponse struct {
 
 func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorAkas")
+	defer span.End()
 	var actor models.Actor
 	db, _ := models.GetDB(ctx)
 
@@ -688,6 +710,8 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 }
 func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorColleagues")
+	defer span.End()
 	var colleagues []models.Actor
 	db, _ := models.GetDB(ctx)
 
@@ -728,6 +752,8 @@ func (i ActorResource) getActorColleagues(req *restful.Request, resp *restful.Re
 }
 func (i ActorResource) getActorExtRefs(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.getActorExtRefs")
+	defer span.End()
 	u64, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
 	actor_id := uint(u64)
 	resp.WriteHeaderAndEntity(http.StatusOK, readExtRefs(ctx, actor_id))
@@ -745,6 +771,8 @@ func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceL
 
 func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ActorResource.editActorExtRefs")
+	defer span.End()
 	u64, err := strconv.ParseUint(req.PathParameter("id"), 10, 32)
 	id := uint(u64)
 	if err != nil {

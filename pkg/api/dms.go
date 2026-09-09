@@ -12,6 +12,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/session"
 )
 
@@ -50,17 +51,25 @@ func (i DMSResource) WebService() *restful.WebService {
 }
 
 func (i DMSResource) getPreview(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getPreview")
+	defer span.End()
 	sceneID := req.PathParameter("scene-id")
 	http.ServeFile(resp.ResponseWriter, req.Request, filepath.Join(common.VideoPreviewDir, fmt.Sprintf("%v.mp4", sceneID)))
 }
 
 func (i DMSResource) getHeatmap(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getHeatmap")
+	defer span.End()
 	fileID := req.PathParameter("file-id")
 	http.ServeFile(resp.ResponseWriter, req.Request, filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%v.png", fileID)))
 }
 
 func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DMSResource.getFile")
+	defer span.End()
 	doNotTrack := req.QueryParameter("dnt")
 	id, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"gorm.io/gorm"
 )
 
@@ -57,6 +58,8 @@ func (i PlaylistResource) WebService() *restful.WebService {
 
 func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.listPlaylists")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 	playlistType := req.PathParameter("playlist_type")
 	if playlistType == "" {
@@ -71,6 +74,8 @@ func (i PlaylistResource) listPlaylists(req *restful.Request, resp *restful.Resp
 
 func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.createPlaylist")
+	defer span.End()
 	var r CreateUpdatePlaylistRequest
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -89,6 +94,8 @@ func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Res
 
 func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.updatePlaylist")
+	defer span.End()
 	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)
@@ -122,6 +129,8 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 
 func (i PlaylistResource) removePlaylist(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.PlaylistResource.removePlaylist")
+	defer span.End()
 	id, err := strconv.Atoi(req.PathParameter("playlist-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)

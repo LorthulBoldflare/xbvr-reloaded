@@ -17,8 +17,8 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
-	"gorm.io/gorm"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 type RequestMatchFile struct {
@@ -73,6 +73,8 @@ func (i FilesResource) WebService() *restful.WebService {
 
 func (i FilesResource) getFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.getFile")
+	defer span.End()
 	var file models.File
 
 	id, err := strconv.Atoi(req.PathParameter("file-id"))
@@ -88,6 +90,8 @@ func (i FilesResource) getFile(req *restful.Request, resp *restful.Response) {
 
 func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.listFiles")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestFileList
@@ -223,6 +227,8 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 
 func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.matchFile")
+	defer span.End()
 	var r RequestMatchFile
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -285,6 +291,8 @@ func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) error {
 
 func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.unmatchFile")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestUnmatchFile
@@ -346,6 +354,8 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 
 func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.FilesResource.removeFile")
+	defer span.End()
 	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
 		return

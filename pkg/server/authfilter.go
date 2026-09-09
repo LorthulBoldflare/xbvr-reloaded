@@ -52,6 +52,8 @@ func hasValidPlayerSession(ctx context.Context, r *http.Request) bool {
 // Set XBVR_NO_API_AUTH=1 to disable API-scoped authentication.
 func apiAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.apiAuthFilter")
+	defer span.End()
 	if !strings.HasPrefix(req.Request.URL.Path, "/api/") {
 		chain.ProcessFilter(req, resp)
 		return

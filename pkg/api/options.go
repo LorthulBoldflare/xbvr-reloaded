@@ -382,6 +382,9 @@ func (i ConfigResource) WebService() *restful.WebService {
 }
 
 func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.versionCheck")
+	defer span.End()
 	out := VersionCheckResponse{LatestVersion: common.CurrentVersion, CurrentVersion: common.CurrentVersion, UpdateNotify: false}
 
 	if config.Config.Web.UpdateCheck && common.CurrentVersion != "CURRENT" {
@@ -413,6 +416,8 @@ func (i ConfigResource) versionCheck(req *restful.Request, resp *restful.Respons
 // /api/*.
 func (i ConfigResource) getMCPToken(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getMCPToken")
+	defer span.End()
 	if !common.IsUIAuthEnabled(ctx) {
 		APIError(ctx, req, resp, http.StatusNotFound, fmt.Errorf("MCP endpoint is disabled (UI authentication is not enabled)"))
 		return
@@ -422,24 +427,38 @@ func (i ConfigResource) getMCPToken(req *restful.Request, resp *restful.Response
 
 func (i ConfigResource) listSites(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listSites")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 	i.listSitesWithDB(ctx, req, resp, db)
 }
 
 func (i ConfigResource) toggleSite(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req.Request.Context(), req, resp, "IsEnabled")
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSite")
+	defer span.End()
+	i.toggleSiteField(ctx, req, resp, "IsEnabled")
 }
 
 func (i ConfigResource) toggleSubscribed(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req.Request.Context(), req, resp, "Subscribed")
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleSubscribed")
+	defer span.End()
+	i.toggleSiteField(ctx, req, resp, "Subscribed")
 }
 
 func (i ConfigResource) toggleLimitScraping(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req.Request.Context(), req, resp, "LimitScraping")
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleLimitScraping")
+	defer span.End()
+	i.toggleSiteField(ctx, req, resp, "LimitScraping")
 }
 
 func (i ConfigResource) toggleScrapeStash(req *restful.Request, resp *restful.Response) {
-	i.toggleSiteField(req.Request.Context(), req, resp, "ScrapeStash")
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.toggleScrapeStash")
+	defer span.End()
+	i.toggleSiteField(ctx, req, resp, "ScrapeStash")
 }
 
 // RequestBulkToggleSiteField toggles a boolean field on many sites in one
@@ -451,6 +470,8 @@ type RequestBulkToggleSiteField struct {
 
 func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.bulkToggleSiteField")
+	defer span.End()
 	var r RequestBulkToggleSiteField
 	if err := req.ReadEntity(&r); err != nil {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
@@ -558,6 +579,8 @@ func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Reques
 
 func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.siteMatchParams")
+	defer span.End()
 	id := req.PathParameter("site")
 	if id == "" {
 		return
@@ -576,6 +599,8 @@ func (i ConfigResource) siteMatchParams(req *restful.Request, resp *restful.Resp
 }
 func (i ConfigResource) saveSiteMatchParams(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveSiteMatchParams")
+	defer span.End()
 	var r RequestSaveSiteMatchParams
 	if err := req.ReadEntity(&r); err != nil {
 		APIError(ctx, req, resp, http.StatusInternalServerError, err)
@@ -598,6 +623,8 @@ func (i ConfigResource) saveSiteMatchParams(req *restful.Request, resp *restful.
 
 func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsWeb")
+	defer span.End()
 	var r RequestSaveOptionsWeb
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -633,6 +660,8 @@ func (i ConfigResource) saveOptionsWeb(req *restful.Request, resp *restful.Respo
 
 func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsAdvanced")
+	defer span.End()
 	var r RequestSaveOptionsAdvanced
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -663,6 +692,8 @@ func (i ConfigResource) saveOptionsAdvanced(req *restful.Request, resp *restful.
 }
 func (i ConfigResource) saveOptionsFunscripts(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsFunscripts")
+	defer span.End()
 	var r RequestSaveOptionsFunscripts
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -678,6 +709,8 @@ func (i ConfigResource) saveOptionsFunscripts(req *restful.Request, resp *restfu
 
 func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsDeoVR")
+	defer span.End()
 	var r RequestSaveOptionsDeoVR
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -715,6 +748,8 @@ func (i ConfigResource) saveOptionsDeoVR(req *restful.Request, resp *restful.Res
 
 func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.listStorage")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var vol []models.Volume
@@ -742,6 +777,8 @@ func (i ConfigResource) listStorage(req *restful.Request, resp *restful.Response
 
 func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.addStorage")
+	defer span.End()
 	tlog := slog.With("task", "rescan")
 
 	var r NewVolumeRequest
@@ -809,6 +846,8 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 
 func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.removeStorage")
+	defer span.End()
 	id, err := strconv.Atoi(req.PathParameter("storage-id"))
 	if err != nil {
 		resp.WriteHeader(http.StatusBadRequest)
@@ -845,6 +884,8 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 
 func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.forceSiteUpdate")
+	defer span.End()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
@@ -869,6 +910,8 @@ func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Resp
 
 func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.deleteScenes")
+	defer span.End()
 	var r struct {
 		ScraperId string `json:"scraper_id"`
 	}
@@ -903,6 +946,8 @@ func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Respons
 
 func (i ConfigResource) getState(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getState")
+	defer span.End()
 	var out GetStateResponse
 
 	// Only update DLNA state if not migrating to avoid constant DB writes
@@ -930,6 +975,8 @@ type ActivityResponse struct {
 
 func (i ConfigResource) getActivity(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getActivity")
+	defer span.End()
 	running, lastScrape, lastRescan := common.SnapshotActivity()
 	resp.WriteHeaderAndEntity(http.StatusOK, ActivityResponse{
 		RunningScrapers:   running,
@@ -942,6 +989,8 @@ func (i ConfigResource) getActivity(req *restful.Request, resp *restful.Response
 
 func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getSearchState")
+	defer span.End()
 	var out GetSearchStateResponse
 
 	out.InProgress = models.CheckLock(ctx, "index")
@@ -958,6 +1007,8 @@ func (i ConfigResource) getSearchState(req *restful.Request, resp *restful.Respo
 
 func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.resetCache")
+	defer span.End()
 	cache := req.PathParameter("cache")
 
 	if cache == "images" {
@@ -991,6 +1042,8 @@ func (i ConfigResource) resetCache(req *restful.Request, resp *restful.Response)
 
 func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsDLNA")
+	defer span.End()
 	var r RequestSaveOptionsDLNA
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1018,6 +1071,8 @@ func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Resp
 
 func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsPreviews")
+	defer span.End()
 	var r RequestSaveOptionsPreviews
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1037,6 +1092,8 @@ func (i ConfigResource) saveOptionsPreviews(req *restful.Request, resp *restful.
 
 func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.generateTestPreview")
+	defer span.End()
 	var r RequestSaveOptionsPreviews
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1099,6 +1156,8 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 
 func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getFunscriptsCount")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r GetFunscriptCountResponse
@@ -1131,6 +1190,8 @@ func (i ConfigResource) getFunscriptsCount(req *restful.Request, resp *restful.R
 
 func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsTaskSchedule")
+	defer span.End()
 	var r RequestSaveOptionsTaskSchedule
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1203,6 +1264,8 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 
 func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getDefaultCuepoints")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var kv models.KV
@@ -1217,6 +1280,8 @@ func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.
 
 func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.createCustomSite")
+	defer span.End()
 	var r RequestSCustomSiteCreate
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1298,6 +1363,8 @@ func (i ConfigResource) createCustomSite(req *restful.Request, resp *restful.Res
 }
 func (i ConfigResource) saveOptionsStorage(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsStorage")
+	defer span.End()
 	var r RequestSaveOptionsStorage
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -1367,12 +1434,16 @@ func normalizeWebhook(ctx context.Context, w config.WebhookConfig) config.Webhoo
 
 func (i ConfigResource) getCollectorConfigs(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getCollectorConfigs")
+	defer span.End()
 	list := scrape.GetAllScrapeHttpConfigs(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, &list)
 }
 
 func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveCollectorConfigs")
+	defer span.End()
 	var r RequestSaveCollectorConfig
 
 	if err := req.ReadEntity(&r); err != nil {
@@ -1395,6 +1466,8 @@ func (i ConfigResource) saveCollectorConfigs(req *restful.Request, resp *restful
 }
 func (i ConfigResource) deleteCollectorConfig(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.deleteCollectorConfig")
+	defer span.End()
 	var r RequestSaveCollectorConfig
 
 	if err := req.ReadEntity(&r); err != nil {

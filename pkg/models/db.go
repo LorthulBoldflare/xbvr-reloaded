@@ -53,6 +53,8 @@ func GetDBConn(ctx context.Context) *dburl.URL {
 
 // newDialector builds the gorm dialector for the configured database driver.
 func newDialector(ctx context.Context, driver, dsn string) gorm.Dialector {
+	ctx, span := XBVRTrace.Start(ctx, "models.newDialector")
+	defer span.End()
 	switch driver {
 	case "mysql":
 		// The gorm v2 mysql driver does not auto-append parseTime/charset the way
@@ -133,6 +135,8 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 // a set ID does a full-row update (writing zero-valued fields via Select("*"))
 // and falls back to insert if the row does not exist.
 func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) error {
+	ctx, span := XBVRTrace.Start(ctx, "models.saveGeneric")
+	defer span.End()
 	if id == 0 {
 		return gorm.G[T](db).Create(ctx, o)
 	}

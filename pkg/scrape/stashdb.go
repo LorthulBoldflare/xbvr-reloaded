@@ -857,6 +857,8 @@ func GetStashPerformerFull(ctx context.Context, performer string) FindPerformerS
 // call from a map, replacing error-prone string concatenation. The provided
 // input is wrapped as {"input": {...}}, the shape used by StashDB queries.
 func StashVariablesJSON(ctx context.Context, input map[string]interface{}) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.StashVariablesJSON")
+	defer span.End()
 	b, err := json.Marshal(map[string]interface{}{"input": input})
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to marshal stashdb query variables", "error", err)
@@ -867,6 +869,8 @@ func StashVariablesJSON(ctx context.Context, input map[string]interface{}) strin
 
 // stashVarsJSON marshals GraphQL variables of any shape.
 func stashVarsJSON(ctx context.Context, vars map[string]interface{}) string {
+	ctx, span := XBVRTrace.Start(ctx, "scrape.stashVarsJSON")
+	defer span.End()
 	b, err := json.Marshal(vars)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to marshal stashdb query variables", "error", err)

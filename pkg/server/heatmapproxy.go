@@ -141,6 +141,9 @@ func createHeatmapThumbnail(ctx context.Context, out *bytes.Buffer, r io.Reader,
 }
 
 func (p *HeatmapThumbnailProxy) serveImageproxyResponse(w http.ResponseWriter, r *http.Request, imageURL string) {
+	ctx := r.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.HeatmapThumbnailProxy.serveImageproxyResponse")
+	defer span.End()
 	proxyURL := "/700x/" + imageURL
 	r2 := new(http.Request)
 	*r2 = *r
@@ -152,6 +155,8 @@ func (p *HeatmapThumbnailProxy) serveImageproxyResponse(w http.ResponseWriter, r
 
 func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.HeatmapThumbnailProxy.ServeHTTP")
+	defer span.End()
 
 	parts := strings.SplitN(r.URL.Path, "/", 3)
 	if len(parts) != 3 {

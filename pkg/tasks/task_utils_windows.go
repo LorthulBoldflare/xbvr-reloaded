@@ -25,4 +25,7 @@ func buildCmdContext(ctx context.Context, name string, arg ...string) *exec.Cmd 
 
 // lowerProcessPriority is a no-op on Windows: the priority class is set at
 // process creation via CreationFlags.
-func lowerProcessPriority(ctx context.Context, cmd *exec.Cmd) {}
+func lowerProcessPriority(ctx context.Context, cmd *exec.Cmd) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.lowerProcessPriority")
+	defer span.End()
+}

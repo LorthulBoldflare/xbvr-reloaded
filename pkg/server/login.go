@@ -128,6 +128,8 @@ func serveLoginPage(ctx context.Context, w http.ResponseWriter, status int) {
 // the xbvr_player_session cookie and redirects to /web/.
 func loginHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.loginHandler")
+	defer span.End()
 	switch r.Method {
 	case http.MethodGet:
 		e := authlog.Start(ctx, "login", r, nil)

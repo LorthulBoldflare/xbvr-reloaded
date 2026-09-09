@@ -80,6 +80,8 @@ func (i TagGroupResource) WebService() *restful.WebService {
 
 func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.createTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
@@ -146,6 +148,8 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 
 func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.deleteTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteTagGroup
@@ -188,6 +192,8 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 
 func (i TagGroupResource) getTagGroups(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.getTagGroups")
+	defer span.End()
 	var tagGroups []models.TagGroup
 	db, _ := models.GetDB(ctx)
 
@@ -197,6 +203,8 @@ func (i TagGroupResource) getTagGroups(req *restful.Request, resp *restful.Respo
 
 func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.getTagGroup")
+	defer span.End()
 	tagGroupName := strings.TrimPrefix(req.PathParameter("tag-group-name"), "tag group:")
 	var tagGroup models.TagGroup
 	if tagGroupName == "" {
@@ -224,6 +232,8 @@ func (i TagGroupResource) getTagGroup(req *restful.Request, resp *restful.Respon
 
 func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.removeFromTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
@@ -305,6 +315,8 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 
 func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.addToTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
@@ -376,6 +388,8 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 }
 func (i TagGroupResource) renameTagGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TagGroupResource.renameTagGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data

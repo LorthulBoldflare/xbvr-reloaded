@@ -23,8 +23,8 @@ import (
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
-	"gorm.io/gorm"
 	"github.com/xbapps/xbvr/pkg/session"
+	"gorm.io/gorm"
 )
 
 type DeoLibrary struct {
@@ -222,6 +222,8 @@ func setDeoPlayerHost(ctx context.Context, req *restful.Request) {
 
 func restfulAuthFilter(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.restfulAuthFilter")
+	defer span.End()
 	// Buffer the raw body for the auth log and restore it for downstream
 	// consumers (BodyParameter reads the form body).
 	var rawBody []byte
@@ -337,6 +339,8 @@ func (i DeoVRDeeplinkResource) WebService() *restful.WebService {
 
 func (i DeoVRDeeplinkResource) getSceneDeeplink(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DeoVRDeeplinkResource.getSceneDeeplink")
+	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		resp.WriteErrorString(http.StatusNotFound, "DeoVR interface is disabled")
 		return
@@ -370,6 +374,8 @@ func (i DeoVRDeeplinkResource) getSceneDeeplink(req *restful.Request, resp *rest
 
 func (i DeoVRResource) getDeoFile(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DeoVRResource.getDeoFile")
+	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
@@ -424,6 +430,8 @@ func (i DeoVRResource) getDeoFile(req *restful.Request, resp *restful.Response) 
 
 func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DeoVRResource.getDeoScene")
+	defer span.End()
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return
 	}
@@ -731,6 +739,8 @@ func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (
 
 func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.DeoVRResource.getDeoLibrary")
+	defer span.End()
 	slog.InfoContext(ctx, "getDeoLibrary called", "enabled", config.Config.Interfaces.DeoVR.Enabled)
 	if !config.Config.Interfaces.DeoVR.Enabled {
 		return

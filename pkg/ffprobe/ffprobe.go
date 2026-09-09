@@ -19,6 +19,8 @@ var (
 
 // SetFFProbeBinPath sets the global path to find and execute the ffprobe program
 func SetFFProbeBinPath(ctx context.Context, newBinPath string) {
+	ctx, span := XBVRTrace.Start(ctx, "ffprobe.SetFFProbeBinPath")
+	defer span.End()
 	binPath = newBinPath
 }
 

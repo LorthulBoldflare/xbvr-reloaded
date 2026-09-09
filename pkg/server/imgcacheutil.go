@@ -19,6 +19,9 @@ type ForceCacheTransport struct {
 // to handle the cache as fresh, even when no cache header is set by upstream
 // server.
 func (s *ForceCacheTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	ctx := r.Context()
+	ctx, span := XBVRTrace.Start(ctx, "server.ForceCacheTransport.RoundTrip")
+	defer span.End()
 	// Perform original request
 	resp, err := s.Transport.RoundTrip(r)
 	if err != nil {

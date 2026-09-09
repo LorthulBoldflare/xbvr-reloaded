@@ -76,6 +76,8 @@ func (i AkaResource) WebService() *restful.WebService {
 
 func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.createAkaGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
@@ -152,6 +154,8 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 
 func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.deleteAka")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	var r RequestDeleteAka
@@ -194,6 +198,8 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 
 func (i AkaResource) getAkas(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.getAkas")
+	defer span.End()
 	var akas []models.Aka
 	db, _ := models.GetDB(ctx)
 
@@ -203,6 +209,8 @@ func (i AkaResource) getAkas(req *restful.Request, resp *restful.Response) {
 
 func (i AkaResource) getAka(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.getAka")
+	defer span.End()
 	sceneId, err := strconv.Atoi(req.PathParameter("aka-id"))
 	if err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -217,6 +225,8 @@ func (i AkaResource) getAka(req *restful.Request, resp *restful.Response) {
 
 func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.removeFromAkaGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data
@@ -300,6 +310,8 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 
 func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.AkaResource.addToAkaGroup")
+	defer span.End()
 	db, _ := models.GetDB(ctx)
 
 	//Get request data

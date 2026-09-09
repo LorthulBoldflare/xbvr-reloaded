@@ -9,6 +9,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 
 	"github.com/xbapps/xbvr/pkg/backup"
+	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
 // BackupResource exposes the automatically-created pre-migration database
@@ -45,6 +46,8 @@ func (i BackupResource) WebService() *restful.WebService {
 
 func (i BackupResource) listBackups(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.BackupResource.listBackups")
+	defer span.End()
 	backups, err := backup.List(ctx)
 	if err != nil {
 		APIError(ctx, req, resp, http.StatusInternalServerError, err)
@@ -55,6 +58,8 @@ func (i BackupResource) listBackups(req *restful.Request, resp *restful.Response
 
 func (i BackupResource) createBackup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.BackupResource.createBackup")
+	defer span.End()
 	info, err := backup.Create(ctx)
 	if err != nil {
 		APIError(ctx, req, resp, http.StatusInternalServerError, err)
@@ -65,6 +70,8 @@ func (i BackupResource) createBackup(req *restful.Request, resp *restful.Respons
 
 func (i BackupResource) deleteBackup(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.BackupResource.deleteBackup")
+	defer span.End()
 	name := req.PathParameter("name")
 	if !validBackupName(name) {
 		resp.WriteError(http.StatusBadRequest, errors.New("invalid backup name"))

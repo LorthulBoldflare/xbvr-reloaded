@@ -18,6 +18,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
 
@@ -127,6 +128,8 @@ func (i TaskResource) WebService() *restful.WebService {
 
 func (i TaskResource) rescan(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.rescan")
+	defer span.End()
 	id, err := strconv.Atoi(req.PathParameter("storage-id"))
 	if err != nil {
 		// no storage-id, refresh all
@@ -139,7 +142,10 @@ func (i TaskResource) rescan(req *restful.Request, resp *restful.Response) {
 }
 
 func (i TaskResource) sceneRrefresh(req *restful.Request, resp *restful.Response) {
-	go tasks.RefreshSceneStatuses(context.Background()) // TODO: Get from req.Request.Context()
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.sceneRrefresh")
+	defer span.End()
+	go tasks.RefreshSceneStatuses(context.Background()) // detached background job; see trace attribution policy
 }
 
 // triggerWebhook executes one of the configured webhooks (Options -> Storage
@@ -147,6 +153,8 @@ func (i TaskResource) sceneRrefresh(req *restful.Request, resp *restful.Response
 // configured headers are not exposed at trigger time.
 func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.triggerWebhook")
+	defer span.End()
 
 	var webhook config.WebhookConfig
 	switch req.PathParameter("webhook-name") {
@@ -202,22 +210,33 @@ func (i TaskResource) triggerWebhook(req *restful.Request, resp *restful.Respons
 }
 
 func (i TaskResource) cleanTags(req *restful.Request, resp *restful.Response) {
-	go tasks.CleanTags(context.Background()) // TODO: Get from req.Request.Context()
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.cleanTags")
+	defer span.End()
+	go tasks.CleanTags(context.Background()) // detached background job; see trace attribution policy
 }
 
 func (i TaskResource) index(req *restful.Request, resp *restful.Response) {
-	go tasks.SearchIndex(context.Background()) // TODO: Get from req.Request.Context()
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.index")
+	defer span.End()
+	go tasks.SearchIndex(context.Background()) // detached background job; see trace attribution policy
 }
 
 func (i TaskResource) scrape(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.scrape")
+	defer span.End()
 	qSiteID := req.QueryParameter("site")
 	if qSiteID == "" {
 		qSiteID = "_enabled"
 	}
-	go tasks.Scrape(context.Background(), qSiteID, "", "") // TODO: Get from req.Request.Context()
+	go tasks.Scrape(context.Background(), qSiteID, "", "") // detached background job; see trace attribution policy
 }
 func (i TaskResource) singleScrape(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.singleScrape")
+	defer span.End()
 	var scrapeParams RequestSingleScrape
 	if err := req.ReadEntity(&scrapeParams); err != nil {
 		slog.ErrorContext(ctx, "Error", "error", err)
@@ -242,16 +261,22 @@ func (i TaskResource) singleScrape(req *restful.Request, resp *restful.Response)
 
 func (i TaskResource) exportAllFunscripts(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.exportAllFunscripts")
+	defer span.End()
 	tasks.ExportFunscripts(ctx, resp.ResponseWriter, false)
 }
 
 func (i TaskResource) exportNewFunscripts(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.exportNewFunscripts")
+	defer span.End()
 	tasks.ExportFunscripts(ctx, resp.ResponseWriter, true)
 }
 
 func (i TaskResource) backupBundle(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.backupBundle")
+	defer span.End()
 	inclAllSites, _ := strconv.ParseBool(req.QueryParameter("allSites"))
 	onlyIncludeOfficalSites, _ := strconv.ParseBool(req.QueryParameter("onlyIncludeOfficalSites"))
 	inclScenes, _ := strconv.ParseBool(req.QueryParameter("inclScenes"))
@@ -294,6 +319,8 @@ func (i TaskResource) backupBundle(req *restful.Request, resp *restful.Response)
 
 func (i TaskResource) restoreBundle(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.restoreBundle")
+	defer span.End()
 	var r tasks.RequestRestore
 
 	if err := req.ReadEntity(&r); err != nil {
@@ -318,22 +345,31 @@ func (i TaskResource) restoreBundle(req *restful.Request, resp *restful.Response
 }
 
 func (i TaskResource) previewGenerate(req *restful.Request, resp *restful.Response) {
-	go tasks.GeneratePreviews(context.Background(), nil) // TODO: Get from req.Request.Context()
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewGenerate")
+	defer span.End()
+	go tasks.GeneratePreviews(context.Background(), nil) // detached background job; see trace attribution policy
 }
 
 func (i TaskResource) previewStop(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewStop")
+	defer span.End()
 	tasks.StopPreviewGeneration(ctx)
 	resp.WriteHeader(http.StatusOK)
 }
 
 func (i TaskResource) previewStatus(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewStatus")
+	defer span.End()
 	resp.WriteHeaderAndEntity(http.StatusOK, tasks.GetPreviewQueueStatus(ctx))
 }
 
 func (i TaskResource) scrapeJAVR(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.scrapeJAVR")
+	defer span.End()
 	var r RequestScrapeJAVR
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -348,6 +384,8 @@ func (i TaskResource) scrapeJAVR(req *restful.Request, resp *restful.Response) {
 
 func (i TaskResource) scrapeTPDB(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.scrapeTPDB")
+	defer span.End()
 	var r RequestScrapeTPDB
 	err := req.ReadEntity(&r)
 	if err != nil {
@@ -365,5 +403,8 @@ func (i TaskResource) scrapeTPDB(req *restful.Request, resp *restful.Response) {
 	}
 }
 func (i TaskResource) relink_alt_aource_scenes(req *restful.Request, resp *restful.Response) {
-	go tasks.MatchAlternateSources(context.Background()) // TODO: Get from req.Request.Context()
+	ctx := req.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.relink_alt_aource_scenes")
+	defer span.End()
+	go tasks.MatchAlternateSources(context.Background()) // detached background job; see trace attribution policy
 }
