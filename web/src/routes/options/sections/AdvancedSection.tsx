@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../../api/client'
-import type { CollectorConfig, Site } from '../../../api/types'
+import type { CollectorConfig, DbBackup, Site } from '../../../api/types'
 
 // GET /api/options/collector-config-list returns full configs, not just keys.
 interface CollectorConfigEntry {
@@ -13,7 +13,7 @@ import { useToastStore } from '../../../store/toasts'
 import { useUIStore } from '../../../store/ui'
 import { Toggle } from '../../../components/Toggle'
 import { ListEditor } from '../../../components/ListEditor'
-import { SectionCard, Field, SaveButton, btnCls, inputCls } from '../common'
+import { SectionCard, Field, SaveButton, btnCls, btnPrimaryCls, inputCls } from '../common'
 
 // Advanced: scene-details switches, actor scraping settings, custom sites,
 // alternate-site linking, scraper proxy, per-domain cookies/headers.
@@ -39,6 +39,26 @@ export function AdvancedSection() {
   const { data: collectorList } = useQuery({
     queryKey: ['collectorConfigs'],
     queryFn: () => api.get<CollectorConfigEntry[]>('/options/collector-config-list')
+  })
+
+  // Pre-migration database backups (created automatically at startup).
+  const { data: backups } = useQuery({
+    queryKey: ['backups'],
+    queryFn: () => api.get<DbBackup[]>('/backup')
+  })
+  const createBackup = useMutation({
+    mutationFn: () => api.post<DbBackup>('/backup'),
+    onSuccess: () => {
+      toast.success('Backup created')
+      queryClient.invalidateQueries({ queryKey: ['backups'] })
+    }
+  })
+  const deleteBackup = useMutation({
+    mutationFn: (name: string) => api.delete(`/backup/${encodeURIComponent(name)}`),
+    onSuccess: () => {
+      toast.success('Backup deleted')
+      queryClient.invalidateQueries({ queryKey: ['backups'] })
+    }
   })
 
   const save = useMutation({
@@ -340,6 +360,48 @@ export function AdvancedSection() {
               </button>
             </div>
           </div>
+        )}
+      </SectionCard>
+      <SectionCard
+        title="Backups"
+        actions={
+          <button
+            onClick={() => createBackup.mutate()}
+            disabled={createBackup.isPending}
+            className={btnPrimaryCls}
+          >
+            {createBackup.isPending ? 'Backing up…' : 'Back up now'}
+          </button>
+        }
+      >
+        <p className="mb-3 text-xs text-muted">
+          Full database snapshots, created automatically before the startup migrations run. Delete old ones to free space.
+        </p>
+        {!backups || backups.length === 0 ? (
+          <div className="text-xs text-muted">No backups yet.</div>
+        ) : (
+          <ul className="space-y-1">
+            {backups.map((b) => (
+              <li key={b.name} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
+                <div className="min-w-0">
+                  <div className="truncate font-mono">{b.name}</div>
+                  <div className="text-muted">
+                    {new Date(b.created_at).toLocaleString()} · {(b.size / 1024 / 1024).toFixed(1)} MB · {b.driver}
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    if (!(await askConfirm({ title: `Delete backup ${b.name}?`, danger: true }))) return
+                    deleteBackup.mutate(b.name)
+                  }}
+                  className={`${btnCls} shrink-0 text-danger`}
+                  disabled={deleteBackup.isPending}
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </SectionCard>
     </div>

@@ -28,6 +28,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/api"
 	"github.com/xbapps/xbvr/pkg/authlog"
+	"github.com/xbapps/xbvr/pkg/backup"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/migrations"
@@ -100,6 +101,15 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	// Remove old locks
 	models.RemoveAllLocks(ctx)
 
+	// Snapshot the database before any migration touches it, so a failing
+	// migration can be recovered from. Best-effort: a backup failure must never
+	// block startup.
+	if _, err := backup.Create(ctx); err != nil {
+		slog.WarnContext(ctx, "Could not create pre-migration database backup", "error", err)
+	} else {
+		slog.InfoContext(ctx, "Pre-migration database backup created")
+	}
+
 	migrations.Migrate(ctx, "0024-drop-actions-old")
 
 	// Run migrations in background
@@ -149,6 +159,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	restful.Add(api.AkaResource{}.WebService())
 	restful.Add(api.TagGroupResource{}.WebService())
 	restful.Add(api.ExternalReference{}.WebService())
+	restful.Add(api.BackupResource{}.WebService())
 
 	restConfig := restfulspec.Config{
 		WebServices: restful.RegisteredWebServices(),

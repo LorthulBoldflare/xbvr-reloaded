@@ -25,6 +25,7 @@ var VideoThumbnailDir string
 var ScriptHeatmapDir string
 var MyFilesDir string
 var DownloadDir string
+var BackupDir string
 var WebPort int
 var DBConnectionPoolSize int
 var ConcurrentScrapers int
@@ -106,6 +107,7 @@ func InitPaths() {
 
 	MyFilesDir = getPath(*myfiles_dir, "XBVR_MYFILESDIR", "myfiles")
 	DownloadDir = filepath.Join(AppDir, "download")
+	BackupDir = filepath.Join(AppDir, "backups")
 
 	// Initialize DATABASE_URL once appdir path is known
 	if *databaseurl != "" {
@@ -151,6 +153,7 @@ func InitPaths() {
 	_ = os.MkdirAll(ScriptHeatmapDir, os.ModePerm)
 	_ = os.MkdirAll(MyFilesDir, os.ModePerm)
 	_ = os.MkdirAll(DownloadDir, os.ModePerm)
+	_ = os.MkdirAll(BackupDir, os.ModePerm)
 }
 func isTestBinary() bool {
 	base := filepath.Base(os.Args[0])

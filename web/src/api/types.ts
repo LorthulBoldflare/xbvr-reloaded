@@ -540,3 +540,10 @@ export interface AltSrcMatchParams {
   ignore_released_before: string
   [key: string]: unknown
 }
+
+export interface DbBackup {
+  name: string
+  size: number
+  created_at: string
+  driver: string
+}
