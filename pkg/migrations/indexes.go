@@ -20,6 +20,7 @@ var performanceIndexes = []struct {
 	{"scenes", "idx_scenes_is_accessible", "is_accessible"},
 	{"scenes", "idx_scenes_is_hidden", "is_hidden"},
 	{"scenes", "idx_scenes_release_date", "release_date"},
+	{"files", "idx_files_scene_id", "scene_id"},
 	{"files", "idx_files_volume_id", "volume_id"},
 	{"files", "idx_files_type", "type"},
 	{"external_references", "idx_external_references_external_source", "external_source"},

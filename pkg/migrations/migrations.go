@@ -842,8 +842,12 @@ func Migrate(ctx context.Context, migrateTo string) {
 					SceneURL string `gorm:"size:500" json:"scene_url" xbvrbackup:"scene_url"`
 				}
 
-				sql := `CREATE INDEX idx_scenes_scene_id ON scenes (scene_id)`
-				tx.Exec(sql)
+				// On a fresh install AutoMigrate (from the gorm:"index" tag on
+				// Scene.SceneID) already created idx_scenes_scene_id, so create it
+				// only if missing rather than failing the migration.
+				if err := addIndexIfNotExists(ctx, tx, "scenes", "idx_scenes_scene_id", "scene_id"); err != nil {
+					return err
+				}
 				return tx.AutoMigrate(&Scene{})
 			},
 		},
@@ -2457,8 +2461,10 @@ func Migrate(ctx context.Context, migrateTo string) {
 			ID: "0087-add-scraper-id-index",
 			Migrate: func(tx *gorm.DB) error {
 				// Add index on scraper_id to improve scene count query performance
-				// This prevents timeout on Scrapers page for users with large databases
-				return tx.Exec("CREATE INDEX idx_scenes_scraper_id ON scenes (scraper_id)").Error
+				// This prevents timeout on Scrapers page for users with large databases.
+				// On a fresh install AutoMigrate already created this from the
+				// gorm:"index" tag on Scene.ScraperId, so create only if missing.
+				return addIndexIfNotExists(ctx, tx, "scenes", "idx_scenes_scraper_id", "scraper_id")
 			},
 		},
 		{
