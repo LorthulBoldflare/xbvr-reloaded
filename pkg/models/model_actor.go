@@ -221,7 +221,10 @@ func QueryActors(ctx context.Context, r RequestActorList, enablePreload bool) Re
 	if r.JumpTo.OrElse("") != "" {
 		// if we want to jump to actors starting with a specific letter, then we need to work out the offset to them
 		cnt := 0
-		txList := tx.Select(`distinct actors.name`)
+		// gorm v2 chains mutate in place when the receiver isn't flagged for
+		// cloning; fork so the distinct-name select doesn't leak into the
+		// subsequent ID pluck on tx.
+		txList := tx.Session(&gorm.Session{}).Select(`distinct actors.name`)
 		txList.Find(&out.Actors)
 		for idx, actor := range out.Actors {
 			if strings.ToLower(actor.Name) >= strings.ToLower(r.JumpTo.OrElse("")) {
