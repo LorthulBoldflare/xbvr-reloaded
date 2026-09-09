@@ -23,6 +23,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 	"github.com/xbapps/xbvr/pkg/session"
 )
 
@@ -388,7 +389,7 @@ func (i DeoVRResource) getDeoFile(req *restful.Request, resp *restful.Response) 
 	}
 
 	var file models.File
-	db.Where(&models.File{ID: uint(fileId)}).First(&file)
+	file, _ = gorm.G[models.File](db).Where("id = ?", uint(fileId)).First(ctx)
 
 	height := file.VideoHeight
 	width := file.VideoWidth
@@ -742,7 +743,7 @@ func (i DeoVRResource) getDeoLibrary(req *restful.Request, resp *restful.Respons
 	var sceneLists []DeoListScenes
 
 	var savedPlaylists []models.Playlist
-	db.Where("is_deo_enabled = ?", true).Order("ordering asc").Find(&savedPlaylists)
+	savedPlaylists, _ = gorm.G[models.Playlist](db).Where("is_deo_enabled = ?", true).Order("ordering asc").Find(ctx)
 
 	for i := range savedPlaylists {
 		var r models.RequestSceneList

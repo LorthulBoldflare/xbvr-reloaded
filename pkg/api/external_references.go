@@ -8,6 +8,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 type RequestEditExtRefLink struct {
@@ -97,7 +98,7 @@ func (i ExternalReference) editExtRefLink(req *restful.Request, resp *restful.Re
 		// previously this left extreflink zero-valued, so Save() created a
 		// duplicate link instead of editing the existing one
 		commonDb, _ := models.GetCommonDB(ctx)
-		commonDb.First(&extreflink, r.ID)
+		extreflink, _ = gorm.G[models.ExternalReferenceLink](commonDb).Where("id = ?", r.ID).First(ctx)
 		if extreflink.ID == 0 {
 			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
 			return
@@ -125,7 +126,7 @@ func (i ExternalReference) deleteExtRefLink(req *restful.Request, resp *restful.
 	var extreflink models.ExternalReferenceLink
 	if r.ID > 0 {
 		commonDb, _ := models.GetCommonDB(ctx)
-		commonDb.First(&extreflink, r.ID)
+		extreflink, _ = gorm.G[models.ExternalReferenceLink](commonDb).Where("id = ?", r.ID).First(ctx)
 		if extreflink.ID == 0 {
 			resp.WriteErrorString(http.StatusNotFound, "external reference link not found")
 			return
@@ -188,7 +189,7 @@ func (i ExternalReference) deleteExtRefSourceLinksKeepManualMatches(req *restful
 			Where("external_reference_links.external_source LIKE ? AND match_type NOT IN (99999, -1) AND external_references.external_date >= ?", r.ExternalSource, r.DeleteDate).
 			Find(&recordsToDelete)
 		for _, record := range recordsToDelete {
-			db.Delete(&record)
+			gorm.G[models.ExternalReferenceLink](db).Where("id = ?", record.ID).Delete(ctx)
 		}
 
 	}

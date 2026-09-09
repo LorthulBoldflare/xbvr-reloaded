@@ -29,6 +29,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/authlog"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
@@ -251,7 +252,7 @@ func (i HeresphereResource) getHeresphereFile(req *restful.Request, resp *restfu
 	}
 
 	var file models.File
-	db.Where(&models.File{ID: uint(fileId)}).First(&file)
+	file, _ = gorm.G[models.File](db).Where("id = ?", uint(fileId)).First(ctx)
 
 	resolution := strconv.Itoa(file.VideoHeight)
 	height := file.VideoHeight
@@ -843,7 +844,7 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 		// need to reread the tags, to handle muti threading issues and the scene record may have changed
 		// just preload the tags, preload all associations and the scene, does not reread the tags?, so just get them and update the scene
 		var tmp models.Scene
-		db.Preload("Tags").Where("id = ?", scene.ID).First(&tmp)
+		tmp, _ = gorm.G[models.Scene](db).Preload("Tags", nil).Where("id = ?", scene.ID).First(ctx)
 		scene.Tags = tmp.Tags
 
 		for _, tag := range *requestData.Tags {
@@ -859,7 +860,7 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 		// need to reread the tags, to handle muti threading issues and the scene record may have changed
 		// just preload the tags, preload all associations and the scene, does not reread the tags?, so just get them and update the scene
 		var tmp models.Scene
-		db.Preload("Tags").Where("id = ?", scene.ID).First(&tmp)
+		tmp, _ = gorm.G[models.Scene](db).Preload("Tags", nil).Where("id = ?", scene.ID).First(ctx)
 		scene.Tags = tmp.Tags
 
 		watchlist := false
@@ -886,7 +887,8 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 		// need to reread the cuepoints, to handle muti threading issues and the scene record may have changed
 		// just preload the cuepoint, preload all associations and the scene, does not reread the cuepoint?, so just get them and update the scene
 		var existingScene models.Scene
-		db.Preload("Cuepoints", "track is not null").Where("id = ?", scene.ID).First(&existingScene)
+		_ = existingScene
+		_, _ = gorm.G[models.Scene](db).Preload("Cuepoints", func(db gorm.PreloadBuilder) error { db.Where("track is not null"); return nil }).Where("id = ?", scene.ID).First(ctx)
 
 		var replacementCuepoints []models.SceneCuepoint
 		endpos := findEndPos(ctx, requestData)
@@ -929,7 +931,7 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 		// delete existing HSP cuepoints (track not null)
 		var emptyList []models.SceneCuepoint
 		scene.Cuepoints = emptyList
-		db.Where("scene_id = ? and track is not null", scene.ID).Delete(&models.SceneCuepoint{})
+		gorm.G[models.SceneCuepoint](db).Where("scene_id = ? and track is not null", scene.ID).Delete(ctx)
 
 		// readd new set
 		for _, newCuepoint := range replacementCuepoints {
@@ -938,7 +940,7 @@ func ProcessHeresphereUpdates(ctx context.Context, scene *models.Scene, requestD
 
 		// delete non-HSP cuepoints (track is null) if the option is set
 		if len(scene.Cuepoints) > 0 && !config.Config.Interfaces.Heresphere.RetainNonHSPCuepoints {
-			db.Where("scene_id = ? and track is null", scene.ID).Delete(&models.SceneCuepoint{})
+			gorm.G[models.SceneCuepoint](db).Where("scene_id = ? and track is null", scene.ID).Delete(ctx)
 		}
 	}
 
@@ -1035,7 +1037,7 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 	var sceneLists []HeresphereListScenes
 
 	var savedPlaylists []models.Playlist
-	db.Where("is_deo_enabled = ?", true).Order("ordering asc").Find(&savedPlaylists)
+	savedPlaylists, _ = gorm.G[models.Playlist](db).Where("is_deo_enabled = ?", true).Order("ordering asc").Find(ctx)
 
 	for i := range savedPlaylists {
 		var r models.RequestSceneList

@@ -12,6 +12,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/externalreference"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 type RequestDeleteAka struct {
@@ -97,7 +98,7 @@ func (i AkaResource) createAkaGroup(req *restful.Request, resp *restful.Response
 	actorCnt := 0
 	for _, a := range r.Actors {
 		tmpActor.ID = 0
-		db.Where("name = ?", a).First(&tmpActor)
+		tmpActor, _ = gorm.G[models.Actor](db).Where("name = ?", a).First(ctx)
 		if tmpActor.ID != 0 {
 			// check if the actor is already in a group
 			cnt := int64(0)
@@ -162,15 +163,15 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 
 	var aka models.Aka
 	if r.AkaID != 0 {
-		err = db.First(&aka, r.AkaID).Error
+		aka, err = gorm.G[models.Aka](db).Where("id = ?", r.AkaID).First(ctx)
 	} else {
 		// find on the aka name
-		err = db.Where(&models.Aka{Name: r.Name}).First(&aka).Error
+		aka, err = gorm.G[models.Aka](db).Where("name = ?", r.Name).First(ctx)
 		if err != nil {
 			// find on the aka actor name
 			var actor models.Actor
-			db.Where("name = ?", r.Name).First(&actor)
-			err = db.Where("aka_actor_id = ?", actor.ID).First(&aka).Error
+			actor, _ = gorm.G[models.Actor](db).Where("name = ?", r.Name).First(ctx)
+			aka, err = gorm.G[models.Aka](db).Where("aka_actor_id = ?", actor.ID).First(ctx)
 		}
 	}
 
@@ -181,13 +182,13 @@ func (i AkaResource) deleteAka(req *restful.Request, resp *restful.Response) {
 	}
 
 	db.Model(&aka).Association("Akas").Clear() // delete aka links with actors
-	db.Delete(&aka)
+	gorm.G[models.Aka](db).Where("id = ?", aka.ID).Delete(ctx)
 	defer resp.WriteHeaderAndEntity(http.StatusOK, aka)
 
 	var akaActor models.Actor
 	akaActor.ID = aka.AkaActorId
-	db.Model(&akaActor).Association("Scenes").Clear() // delete scene links with aka
-	db.Delete(&akaActor)                              // delete aka actor
+	db.Model(&akaActor).Association("Scenes").Clear()                 // delete scene links with aka
+	gorm.G[models.Actor](db).Where("id = ?", akaActor.ID).Delete(ctx) // delete aka actor
 	aka.UpdateAkaSceneCastRecords(ctx)
 }
 
@@ -196,7 +197,7 @@ func (i AkaResource) getAkas(req *restful.Request, resp *restful.Response) {
 	var akas []models.Aka
 	db, _ := models.GetDB(ctx)
 
-	db.Preload("Actors").Find(&akas)
+	akas, _ = gorm.G[models.Aka](db).Preload("Actors", nil).Find(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, akas)
 }
 
@@ -237,8 +238,8 @@ func (i AkaResource) removeFromAkaGroup(req *restful.Request, resp *restful.Resp
 		}
 	}
 	var actor models.Actor
-	db.Where("name = ?", akaActorName).First(&actor)
-	db.Where("aka_actor_id = ?", actor.ID).Preload("AkaActor").Preload("Akas").First(&aka)
+	actor, _ = gorm.G[models.Actor](db).Where("name = ?", akaActorName).First(ctx)
+	aka, _ = gorm.G[models.Aka](db).Preload("AkaActor", nil).Preload("Akas", nil).Where("aka_actor_id = ?", actor.ID).First(ctx)
 
 	// check we aren't going to remove everyone
 	remainActorCount := len(aka.Akas)
@@ -323,14 +324,14 @@ func (i AkaResource) addToAkaGroup(req *restful.Request, resp *restful.Response)
 		}
 	}
 	var actor models.Actor
-	db.Where("name = ?", akaActorName).First(&actor)
-	db.Where("aka_actor_id = ?", actor.ID).Preload("AkaActor").Preload("Akas").First(&aka)
+	actor, _ = gorm.G[models.Actor](db).Where("name = ?", akaActorName).First(ctx)
+	aka, _ = gorm.G[models.Aka](db).Preload("AkaActor", nil).Preload("Akas", nil).Where("aka_actor_id = ?", actor.ID).First(ctx)
 
 	for _, a := range r.Actors {
 		if !strings.HasPrefix(a, "aka:") {
 
 			tmpActor.ID = 0
-			db.Where("name = ?", a).First(&tmpActor)
+			tmpActor, _ = gorm.G[models.Actor](db).Where("name = ?", a).First(ctx)
 			if tmpActor.ID != 0 {
 				// check if the actor is already this group
 				cnt := int64(0)
@@ -386,5 +387,6 @@ func RefreshAka(ctx context.Context, aka *models.Aka) {
 	db, _ := models.GetDB(ctx)
 
 	aka.UpdateAkaSceneCastRecords(ctx)
-	db.Preload("AkaActor").Preload("Akas").Find(&aka)
+	got, _ := gorm.G[models.Aka](db).Preload("AkaActor", nil).Preload("Akas", nil).First(ctx)
+	*aka = got
 }

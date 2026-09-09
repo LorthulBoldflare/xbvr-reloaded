@@ -10,6 +10,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"gorm.io/gorm"
 )
 
 type RequestDeleteTagGroup struct {
@@ -101,7 +102,7 @@ func (i TagGroupResource) createTagGroup(req *restful.Request, resp *restful.Res
 	tagCnt := 0
 	for _, t := range r.Tags {
 		tmpTag.ID = 0
-		db.Where("name = ?", t).First(&tmpTag)
+		tmpTag, _ = gorm.G[models.Tag](db).Where("name = ?", t).First(ctx)
 		if tmpTag.ID != 0 {
 			tagGroupList = append(tagGroupList, tmpTag)
 			tagCnt++
@@ -156,15 +157,15 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 
 	var tagGroup models.TagGroup
 	if r.TagGroupID != 0 {
-		err = db.First(&tagGroup, r.TagGroupID).Error
+		tagGroup, err = gorm.G[models.TagGroup](db).Where("id = ?", r.TagGroupID).First(ctx)
 	} else {
 		// find on the tag group name
-		err = db.Where(&models.TagGroup{Name: r.Name}).First(&tagGroup).Error
+		tagGroup, err = gorm.G[models.TagGroup](db).Where("name = ?", r.Name).First(ctx)
 		if err != nil {
 			// find on the tag group tag name
 			var tag models.Tag
-			db.Where("name = ?", r.Name).First(&tag)
-			err = db.Where("tag_group_tag_id = ?", tag.ID).First(&tagGroup).Error
+			tag, _ = gorm.G[models.Tag](db).Where("name = ?", r.Name).First(ctx)
+			tagGroup, err = gorm.G[models.TagGroup](db).Where("tag_group_tag_id = ?", tag.ID).First(ctx)
 		}
 	}
 
@@ -175,13 +176,13 @@ func (i TagGroupResource) deleteTagGroup(req *restful.Request, resp *restful.Res
 	}
 
 	db.Model(&tagGroup).Association("Tags").Clear() // delete tags links with tag group
-	db.Delete(&tagGroup)
+	gorm.G[models.TagGroup](db).Where("id = ?", tagGroup.ID).Delete(ctx)
 	defer resp.WriteHeaderAndEntity(http.StatusOK, tagGroup)
 
 	var tagGroupTag models.Tag
 	tagGroupTag.ID = tagGroup.TagGroupTagId
-	db.Model(&tagGroupTag).Association("Scenes").Clear() // delete scene links with tag group
-	db.Delete(&tagGroupTag)                              // delete tag group
+	db.Model(&tagGroupTag).Association("Scenes").Clear()               // delete scene links with tag group
+	gorm.G[models.Tag](db).Where("id = ?", tagGroupTag.ID).Delete(ctx) // delete tag group
 	tagGroup.UpdateSceneTagRecords(ctx)
 }
 
@@ -190,7 +191,7 @@ func (i TagGroupResource) getTagGroups(req *restful.Request, resp *restful.Respo
 	var tagGroups []models.TagGroup
 	db, _ := models.GetDB(ctx)
 
-	db.Preload("Tags").Find(&tagGroups)
+	tagGroups, _ = gorm.G[models.TagGroup](db).Preload("Tags", nil).Find(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, tagGroups)
 }
 
@@ -243,8 +244,8 @@ func (i TagGroupResource) removeFromTagGroup(req *restful.Request, resp *restful
 		}
 	}
 	var tag models.Tag
-	db.Where("name = ?", tagGroupName).First(&tag)
-	db.Where("tag_group_tag_id = ?", tag.ID).Preload("TagGroupTag").Preload("Tags").First(&tagGroup)
+	tag, _ = gorm.G[models.Tag](db).Where("name = ?", tagGroupName).First(ctx)
+	tagGroup, _ = gorm.G[models.TagGroup](db).Preload("TagGroupTag", nil).Preload("Tags", nil).Where("tag_group_tag_id = ?", tag.ID).First(ctx)
 
 	// check we aren't going to remove everyone
 	remainTagCount := len(tagGroup.Tags)
@@ -326,14 +327,14 @@ func (i TagGroupResource) addToTagGroup(req *restful.Request, resp *restful.Resp
 		}
 	}
 	var tag models.Tag
-	db.Where("name = ?", tagGroupName).First(&tag)
-	db.Where("tag_group_tag_id = ?", tag.ID).Preload("TagGroupTag").Preload("TagGroup").First(&tagGroup)
+	tag, _ = gorm.G[models.Tag](db).Where("name = ?", tagGroupName).First(ctx)
+	tagGroup, _ = gorm.G[models.TagGroup](db).Preload("TagGroupTag", nil).Preload("TagGroup", nil).Where("tag_group_tag_id = ?", tag.ID).First(ctx)
 
 	for _, t := range r.Tags {
 		if !strings.HasPrefix(t, "tag group:") {
 
 			tmpTag.ID = 0
-			db.Where("name = ?", t).First(&tmpTag)
+			tmpTag, _ = gorm.G[models.Tag](db).Where("name = ?", t).First(ctx)
 			if tmpTag.ID != 0 {
 				// check if the tag is already this group
 				cnt := int64(0)
@@ -425,5 +426,6 @@ func RefreshTagGroup(ctx context.Context, tagGroup *models.TagGroup) {
 	db, _ := models.GetDB(ctx)
 
 	tagGroup.UpdateSceneTagRecords(ctx)
-	db.Preload("TagGroupTag").Preload("Tags").Find(&tagGroup)
+	got, _ := gorm.G[models.TagGroup](db).Preload("TagGroupTag", nil).Preload("Tags", nil).First(ctx)
+	*tagGroup = got
 }
