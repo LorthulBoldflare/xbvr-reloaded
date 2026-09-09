@@ -15,6 +15,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"gorm.io/gorm"
 )
 
 type ResponseGetActors struct {
@@ -95,7 +96,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 	db, _ := models.GetDB(ctx)
 
 	var actors []models.Actor
-	db.Model(&actors).Order("name").Find(&actors)
+	actors, _ = gorm.G[models.Actor](db).Order("name").Find(ctx)
 
 	var outCast []string
 	for _, actor := range actors {
@@ -103,7 +104,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 	}
 
 	var sites []models.Site
-	db.Model(&sites).Order("name").Find(&sites)
+	sites, _ = gorm.G[models.Site](db).Order("name").Find(ctx)
 	var outSites []string
 	for _, site := range sites {
 		outSites = append(outSites, site.Name)
@@ -263,7 +264,7 @@ func (i ActorResource) rateActor(req *restful.Request, resp *restful.Response) {
 
 	var actor models.Actor
 	db, _ := models.GetDB(ctx)
-	err = db.Where(models.Actor{ID: uint(actorId)}).First(&actor).Error
+	actor, err = gorm.G[models.Actor](db).Where("id = ?", uint(actorId)).First(ctx)
 	if err == nil {
 		actor.StarRating = r.Rating
 		actor.Save(ctx)
@@ -440,9 +441,9 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 	db, _ := models.GetDB(ctx)
 
 	db.Exec(`delete from actor_akas where actor_id=?`, id)
-	db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
-	db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
-	db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+	gorm.G[models.ActionActor](db).Where("actor_id = ?", uint(id)).Delete(ctx)
+	gorm.G[models.ExternalReferenceLink](db).Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(ctx)
+	gorm.G[models.Actor](db).Where("id = ?", uint(id)).Delete(ctx)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
@@ -605,14 +606,16 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 
 	var akaresp AkaResponse
 	actor_id, _ := strconv.ParseUint(req.PathParameter("actor-id"), 10, 32)
-	db.Preload("AkaGroups").Where("id = ?", actor_id).Find(&actor)
+	got, _ := gorm.G[models.Actor](db).Preload("AkaGroups", nil).Where("id = ?", actor_id).First(ctx)
+	actor = got
 
 	// collect actor IDs first, then batch-load with full preloads instead of
 	// re-reading each actor one query at a time
 	var groupIDs, actorIDs []uint
 	if strings.HasPrefix(actor.Name, "aka:") {
 		var akagrp models.Aka
-		db.Preload("Akas").Preload("AkaActor").Where("aka_actor_id = ? ", actor.ID).Find(&akagrp)
+		akagrpGot, _ := gorm.G[models.Aka](db).Preload("Akas", nil).Preload("AkaActor", nil).Where("aka_actor_id = ? ", actor.ID).First(ctx)
+		akagrp = akagrpGot
 		for _, actor := range akagrp.Akas {
 			if actor.ID != uint(actor_id) {
 				actorIDs = append(actorIDs, actor.ID)
@@ -622,7 +625,8 @@ func (i ActorResource) getActorAkas(req *restful.Request, resp *restful.Response
 	} else {
 		for _, grp := range actor.AkaGroups {
 			var akagrp models.Aka
-			db.Preload("Akas").Preload("AkaActor").Where("id = ?", grp.ID).Find(&akagrp)
+			akagrpGot, _ := gorm.G[models.Aka](db).Preload("Akas", nil).Preload("AkaActor", nil).Where("id = ?", grp.ID).First(ctx)
+			akagrp = akagrpGot
 			groupIDs = append(groupIDs, akagrp.AkaActor.ID)
 			for _, actor := range akagrp.Akas {
 				if actor.ID != uint(actor_id) {
@@ -735,7 +739,7 @@ func readExtRefs(ctx context.Context, actor_id uint) []models.ExternalReferenceL
 	var extrefs []models.ExternalReferenceLink
 	db, _ := models.GetDB(ctx)
 
-	db.Preload("ExternalReference").Where("internal_table = 'actors' and internal_db_id = ?", actor_id).Find(&extrefs)
+	extrefs, _ = gorm.G[models.ExternalReferenceLink](db).Preload("ExternalReference", nil).Where("internal_table = 'actors' and internal_db_id = ?", actor_id).Find(ctx)
 	return extrefs
 }
 
@@ -763,7 +767,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 	commonDb, _ := models.GetCommonDB(ctx)
 
 	// find any links that were removed
-	commonDb.Preload("ExternalReference").Where("internal_table = 'actors' and internal_db_id = ?", id).Find(&links)
+	links, _ = gorm.G[models.ExternalReferenceLink](commonDb).Preload("ExternalReference", nil).Where("internal_table = 'actors' and internal_db_id = ?", id).Find(ctx)
 	for _, link := range links {
 		found := false
 		for _, url := range urls {
@@ -773,7 +777,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 			}
 		}
 		if !found {
-			commonDb.Delete(&link)
+			gorm.G[models.ExternalReferenceLink](commonDb).Where("id = ?", link.ID).Delete(ctx)
 			models.AddActionActor(ctx, actor.ID, "edit_actor", "delete", "external_reference_link", link.ExternalReference.ExternalURL)
 		}
 	}
@@ -781,7 +785,7 @@ func (i ActorResource) editActorExtRefs(req *restful.Request, resp *restful.Resp
 	// add new links
 	for _, url := range urls {
 		var extref models.ExternalReference
-		commonDb.Preload("XbvrLinks").Where(&models.ExternalReference{ExternalURL: url}).First(&extref)
+		extref, _ = gorm.G[models.ExternalReference](commonDb).Preload("XbvrLinks", nil).Where("external_url = ?", url).First(ctx)
 		if extref.ID == 0 {
 			// create new extref + link
 			extref.ExternalSource = extref.DetermineActorScraperByUrl(ctx, url)

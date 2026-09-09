@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -241,7 +242,7 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 	}
 
 	var scene models.Scene
-	err = db.First(&scene, r.SceneID).Error
+	scene, err = gorm.G[models.Scene](db).Where("id = ?", r.SceneID).First(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to find scene", "error", err)
 		return
@@ -252,7 +253,7 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 		file.SceneID = 0
 		file.Save(ctx)
 	}
-	db.Delete(&scene)
+	gorm.G[models.Scene](db).Where("id = ?", scene.ID).Delete(ctx)
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
@@ -511,7 +512,7 @@ func (i SceneResource) deleteScenePreview(req *restful.Request, resp *restful.Re
 		return
 	}
 
-	if err := db.First(&scene, id).Error; err != nil {
+	if _, err := gorm.G[models.Scene](db).Where("id = ?", id).First(ctx); err != nil {
 		slog.ErrorContext(ctx, "Failed to find scene", "error", err)
 		resp.WriteError(http.StatusNotFound, err)
 		return
@@ -615,7 +616,7 @@ func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Respo
 	}
 
 	var scene models.Scene
-	db.Where("id = ?", q).First(&scene)
+	scene, _ = gorm.G[models.Scene](db).Where("id = ?", q).First(ctx)
 
 	doc, err := idx.Bleve.Document(scene.SceneID)
 	if err != nil {
@@ -818,16 +819,15 @@ func (i SceneResource) deleteSceneCuepoint(req *restful.Request, resp *restful.R
 
 	db, _ := models.GetDB(ctx)
 
-	cuepoint := models.SceneCuepoint{}
-	err = db.First(&cuepoint, cuepointId).Error
+	_, err = gorm.G[models.SceneCuepoint](db).Where("id = ?", cuepointId).First(ctx)
 
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		resp.WriteHeader(http.StatusNotFound)
 		return
 	}
 
 	// single delete, scoped to the owning scene
-	db.Where("id = ? AND scene_id = ?", cuepointId, sceneId).Delete(models.SceneCuepoint{})
+	gorm.G[models.SceneCuepoint](db).Where("id = ? AND scene_id = ?", cuepointId, sceneId).Delete(ctx)
 
 	var scene models.Scene
 	_ = scene.GetIfExistByPK(ctx, uint(sceneId))
@@ -982,8 +982,12 @@ func ApplySceneEdit(ctx context.Context, sceneID uint, r RequestEditSceneDetails
 
 	newCast := make([]models.Actor, 0)
 	for _, v := range r.Cast {
-		nc := models.Actor{}
-		db.Where(&models.Actor{Name: v}).FirstOrCreate(&nc)
+		nc := models.Actor{Name: v}
+		if got, err := gorm.G[models.Actor](db).Where("name = ?", v).First(ctx); err == nil {
+			nc = got
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = gorm.G[models.Actor](db).Create(ctx, &nc)
+		}
 		newCast = append(newCast, nc)
 	}
 
@@ -1077,10 +1081,13 @@ func ProcessTagChanges(ctx context.Context, scene *models.Scene, tags *[]string,
 
 	newTags := make([]models.Tag, 0)
 	for _, v := range *tags {
-		nt := models.Tag{}
-		tagClean := models.ConvertTag(ctx, v)
-		if tagClean != "" {
-			db.Where(&models.Tag{Name: tagClean}).FirstOrCreate(&nt)
+		nt := models.Tag{Name: models.ConvertTag(ctx, v)}
+		if tagClean := models.ConvertTag(ctx, v); tagClean != "" {
+			if got, err := gorm.G[models.Tag](db).Where("name = ?", tagClean).First(ctx); err == nil {
+				nt = got
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				_ = gorm.G[models.Tag](db).Create(ctx, &nt)
+			}
 			newTags = append(newTags, nt)
 		}
 	}

@@ -464,10 +464,10 @@ func (i ConfigResource) bulkToggleSiteField(req *restful.Request, resp *restful.
 		switch r.Field {
 		case "Subscribed":
 			site.Subscribed = !site.Subscribed
-			db.Model(&models.Scene{}).Where("scraper_id = ?", site.ID).Update("is_subscribed", site.Subscribed)
+			gorm.G[models.Scene](db).Where("scraper_id = ?", site.ID).Update(ctx, "is_subscribed", site.Subscribed)
 		case "LimitScraping":
 			site.LimitScraping = !site.LimitScraping
-			db.Model(&models.Scene{}).Where("scraper_id = ?", site.ID).Update("limit_scraping", site.LimitScraping)
+			gorm.G[models.Scene](db).Where("scraper_id = ?", site.ID).Update(ctx, "limit_scraping", site.LimitScraping)
 		default:
 			resp.WriteErrorString(http.StatusBadRequest, "unsupported field")
 			return
@@ -519,9 +519,9 @@ func (i ConfigResource) listSitesWithDB(ctx context.Context, req *restful.Reques
 	var sites []models.Site
 	switch db.Dialector.Name() {
 	case "mysql":
-		db.Order("name asc").Find(&sites)
+		sites, _ = gorm.G[models.Site](db).Order("name asc").Find(ctx)
 	case "sqlite":
-		db.Order("name COLLATE NOCASE asc").Find(&sites)
+		sites, _ = gorm.G[models.Site](db).Order("name COLLATE NOCASE asc").Find(ctx)
 	}
 
 	// Get all scene counts in a single query instead of N queries
@@ -760,7 +760,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		path, _ := filepath.Abs(r.Path)
 
 		var vol []models.Volume
-		db.Where(&models.Volume{Path: path}).Find(&vol)
+		vol, _ = gorm.G[models.Volume](db).Where("path = ?", path).Find(ctx)
 
 		if len(vol) > 0 {
 			tlog.ErrorContext(ctx, "Folder already exists")
@@ -786,7 +786,7 @@ func (i ConfigResource) addStorage(req *restful.Request, resp *restful.Response)
 		}
 
 		var vol []models.Volume
-		db.Where(&models.Volume{Metadata: r.Token}).Find(&vol)
+		vol, _ = gorm.G[models.Volume](db).Where("metadata = ?", r.Token).Find(ctx)
 
 		if len(vol) > 0 {
 			tlog.ErrorContext(ctx, "Cloud storage already exists")
@@ -817,22 +817,22 @@ func (i ConfigResource) removeStorage(req *restful.Request, resp *restful.Respon
 	db, _ := models.GetDB(ctx)
 
 	vol := models.Volume{}
-	err = db.First(&vol, id).Error
+	vol, err = gorm.G[models.Volume](db).Where("id = ?", id).First(ctx)
 
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		resp.WriteHeader(http.StatusNotFound)
 		return
 	}
 
 	var volumeCount int64
-	db.Model(&models.Volume{}).Count(&volumeCount)
+	volumeCount, _ = gorm.G[models.Volume](db).Count(ctx, "*")
 	if volumeCount <= 1 {
 		APIError(ctx, req, resp, http.StatusBadRequest, errors.New("Cannot remove the last remaining storage location"))
 		return
 	}
 
-	db.Where("volume_id = ?", id).Delete(models.File{})
-	db.Delete(&vol)
+	gorm.G[models.File](db).Where("volume_id = ?", id).Delete(ctx)
+	gorm.G[models.Volume](db).Where("id = ?", vol.ID).Delete(ctx)
 
 	// Inform UI about state change
 	common.PublishWS(ctx, "state.change.optionsStorage", nil)
@@ -861,8 +861,7 @@ func (i ConfigResource) forceSiteUpdate(req *restful.Request, resp *restful.Resp
 	db.Model(&models.Scene{}).Where("scraper_id = ?", r.ScraperId).Update("needs_update", true)
 
 	// Disable limit scraping when forcing update to allow full re-scrape
-	var site models.Site
-	if err := db.Where(&models.Site{ID: r.ScraperId}).First(&site).Error; err == nil {
+	if site, err := gorm.G[models.Site](db).Where("id = ?", r.ScraperId).First(ctx); err == nil {
 		if site.LimitScraping {
 			site.LimitScraping = false
 			site.Save(ctx)
@@ -884,7 +883,7 @@ func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Respons
 	db, _ := models.GetDB(ctx)
 
 	var scenes []models.Scene
-	db.Where("scraper_id = ?", r.ScraperId).Find(&scenes)
+	scenes, _ = gorm.G[models.Scene](db).Where("scraper_id = ?", r.ScraperId).Find(ctx)
 
 	for _, obj := range scenes {
 		files, _ := obj.GetFiles(ctx)
@@ -894,7 +893,7 @@ func (i ConfigResource) deleteScenes(req *restful.Request, resp *restful.Respons
 		}
 	}
 
-	db.Where("scraper_id = ?", r.ScraperId).Delete(&models.Scene{})
+	gorm.G[models.Scene](db).Where("scraper_id = ?", r.ScraperId).Delete(ctx)
 
 	// Disable limit scraping when deleting scenes to allow full re-scrape
 	var site models.Site
@@ -1028,7 +1027,7 @@ func (i ConfigResource) generateTestPreview(req *restful.Request, resp *restful.
 	// Get first available scene for test preview
 	var scene models.Scene
 	db, _ := models.GetDB(ctx)
-	db.Model(&models.Scene{}).Where("is_available = ?", true).Order("release_date desc").First(&scene)
+	scene, _ = gorm.G[models.Scene](db).Where("is_available = ?", true).Order("release_date desc").First(ctx)
 
 	files, err := scene.GetFiles(ctx)
 	if err != nil {
@@ -1191,7 +1190,8 @@ func (i ConfigResource) getDefaultCuepoints(req *restful.Request, resp *restful.
 
 	var kv models.KV
 	kv.Key = "cuepoints"
-	db.Find(&kv)
+	kvGot, _ := gorm.G[models.KV](db).Where("`key` = ?", kv.Key).First(ctx)
+	kv = kvGot
 
 	var cp RequestCuepointsResponse
 	json.Unmarshal([]byte(kv.Value), &cp)
