@@ -27,9 +27,11 @@ type Volume struct {
 	LastScan       time.Time `json:"last_scan" xbvrbackup:""`
 	IsEnabled      bool      `json:"-" xbvrbackup:""`
 	IsAvailable    bool      `json:"is_available" xbvrbackup:"-"`
-	FileCount      int       `gorm:"-" json:"file_count" xbvrbackup:"-"`
-	UnmatchedCount int       `gorm:"-" json:"unmatched_count" xbvrbackup:"-"`
-	TotalSize      int64     `gorm:"-" json:"total_size" xbvrbackup:"-"`
+	// Computed by raw SQL in api.ConfigResource.listStorage; readable so GORM
+	// scans the raw columns into them, but never written or migrated.
+	FileCount      int   `gorm:"->;-:migration" json:"file_count" xbvrbackup:"-"`
+	UnmatchedCount int   `gorm:"->;-:migration" json:"unmatched_count" xbvrbackup:"-"`
+	TotalSize      int64 `gorm:"->;-:migration" json:"total_size" xbvrbackup:"-"`
 }
 
 func IsDirectoryEmpty(ctx context.Context, name string) (ret1 bool, retErr error) {
