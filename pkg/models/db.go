@@ -101,7 +101,9 @@ func SaveWithRetry(ctx context.Context, db *gorm.DB, i interface{}) error {
 			if v.IsZero() {
 				return db.Create(i).Error
 			}
-			updated := db.Model(i).Select("*").Where(pf.DBName+" = ?", v.Interface()).Updates(i)
+			// Backtick-quote the primary column so reserved-word column names
+			// (e.g. KV's "key") work on both MySQL and SQLite.
+			updated := db.Model(i).Select("*").Where("`"+pf.DBName+"` = ?", v.Interface()).Updates(i)
 			if updated.Error != nil {
 				return updated.Error
 			}
