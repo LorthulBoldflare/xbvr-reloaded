@@ -5,13 +5,81 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	auth "github.com/abbot/go-http-auth"
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
+
+// headerCredentialPreview is how many characters of a credential-bearing
+// header value are recorded on the request span before truncation.
+const headerCredentialPreview = 12
+
+// truncateCredentialHeader masks a credential-bearing header value for
+// tracing: enough prefix to tell schemes apart, never the full credential.
+// Short values are masked to half their length.
+func truncateCredentialHeader(v string) string {
+	if len(v) <= headerCredentialPreview {
+		return v[:len(v)/2] + "…"
+	}
+	return v[:headerCredentialPreview] + "…"
+}
+
+// truncateCookieHeader masks cookie VALUES while keeping cookie NAMES visible:
+// names aren't credentials, values are.
+func truncateCookieHeader(v string) string {
+	parts := strings.Split(v, ";")
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		name, value, found := strings.Cut(p, "=")
+		if !found {
+			parts[i] = truncateCredentialHeader(p)
+			continue
+		}
+		parts[i] = name + "=" + truncateCredentialHeader(value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// requestHeaderAttributesMiddleware records every request header as span
+// attributes (http.request.header.<name>, lowercased, hyphens → underscores)
+// on the request's root span — the otelgin server span. Authorization and
+// Cookie carry live credentials (UI/player Basic, MCP Bearer, the
+// xbvr_player_session token), so their values are masked (Cookie values only;
+// cookie names stay visible). Runs after otelgin so the server span exists;
+// a no-op when the span isn't recording.
+func requestHeaderAttributesMiddleware(c *gin.Context) {
+	span := trace.SpanFromContext(c.Request.Context())
+	if !span.IsRecording() {
+		return
+	}
+	attrs := make([]attribute.KeyValue, 0, len(c.Request.Header))
+	for name, values := range c.Request.Header {
+		key := "http.request.header." + strings.ToLower(strings.ReplaceAll(name, "-", "_"))
+		switch {
+		case strings.EqualFold(name, "Authorization"):
+			masked := make([]string, len(values))
+			for i, v := range values {
+				masked[i] = truncateCredentialHeader(v)
+			}
+			attrs = append(attrs, attribute.StringSlice(key, masked))
+		case strings.EqualFold(name, "Cookie"):
+			masked := make([]string, len(values))
+			for i, v := range values {
+				masked[i] = truncateCookieHeader(v)
+			}
+			attrs = append(attrs, attribute.StringSlice(key, masked))
+		default:
+			attrs = append(attrs, attribute.StringSlice(key, values))
+		}
+	}
+	span.SetAttributes(attrs...)
+}
 
 // detachRequestCancelMiddleware strips client-disconnect cancellation from the
 // request context. net/http cancels a request's context when the connection

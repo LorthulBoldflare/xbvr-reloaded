@@ -163,6 +163,7 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	r.RemoveExtraSlash = false
 	r.Use(detachRequestCancelMiddleware)
 	r.Use(otelgin.Middleware("xbvr"))
+	r.Use(requestHeaderAttributesMiddleware)
 	r.Use(recoveryMiddleware)
 
 	gzipMw := gzip.Gzip(gzip.DefaultCompression)
