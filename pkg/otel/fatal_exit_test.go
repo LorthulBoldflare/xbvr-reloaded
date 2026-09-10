@@ -40,7 +40,15 @@ func TestFatalExitFlushesPipeline(t *testing.T) {
 	before := countMarker()
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFatalExitFlushesPipeline$")
-	cmd.Env = append(os.Environ(), "XBVR_FATALEXIT_CHILD=1")
+	// Pin the child's exporter selections so the marker lands in the file sink
+	// regardless of the ambient environment (the default for logs is now
+	// stdout/probe, which would break the on-disk assertion).
+	cmd.Env = append(os.Environ(),
+		"XBVR_FATALEXIT_CHILD=1",
+		"OTEL_LOGS_EXPORTER=file",
+		"OTEL_TRACES_EXPORTER=none",
+		"OTEL_METRICS_EXPORTER=none",
+	)
 	err := cmd.Run()
 	exitErr, ok := err.(*exec.ExitError)
 	if !ok || exitErr.ExitCode() != 42 {

@@ -8,19 +8,29 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutlog"
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutmetric"
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
+	apilog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/global"
+	lognoop "go.opentelemetry.io/otel/log/noop"
+	apimetric "go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
-	"go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/trace"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	apitrace "go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/sys/unix"
 
 	"github.com/xbapps/xbvr/pkg/common"
@@ -53,35 +63,58 @@ func setupOTelSDK(ctx context.Context) (func(context.Context) error, error) {
 	prop := newPropagator()
 	otel.SetTextMapPropagator(prop)
 
-	// Set up trace provider.
-	tracerProvider, err := newTracerProvider()
+	// Resolve the exporter legs per signal from the environment and the
+	// localhost receiver probe. .env values are already visible here because
+	// pkg/common's init (godotenv.Load) runs before this package's init via
+	// the import chain above.
+	exporters, err := resolveExporters(ctx, os.Getenv, probeOTLPEndpoint)
 	if err != nil {
 		handleErr(err)
 		return shutdown, err
 	}
-	shutdownFuncs = append(shutdownFuncs, tracerProvider.Shutdown)
+
+	// Set up trace provider.
+	tracerProvider, tpShutdown, err := newTracerProvider(ctx, exporters.traces)
+	if err != nil {
+		handleErr(err)
+		return shutdown, err
+	}
+	if tpShutdown != nil {
+		shutdownFuncs = append(shutdownFuncs, tpShutdown)
+	}
 	otel.SetTracerProvider(tracerProvider)
 
 	// Set up meter provider.
-	meterProvider, err := newMeterProvider()
+	meterProvider, mpShutdown, err := newMeterProvider(ctx, exporters.metrics)
 	if err != nil {
 		handleErr(err)
 		return shutdown, err
 	}
-	shutdownFuncs = append(shutdownFuncs, meterProvider.Shutdown)
+	if mpShutdown != nil {
+		shutdownFuncs = append(shutdownFuncs, mpShutdown)
+	}
 	otel.SetMeterProvider(meterProvider)
 
 	// Set up logger provider.
-	loggerProvider, err := newLoggerProvider()
+	loggerProvider, lpShutdown, err := newLoggerProvider(ctx, exporters.logs)
 	if err != nil {
 		handleErr(err)
 		return shutdown, err
 	}
-	shutdownFuncs = append(shutdownFuncs, loggerProvider.Shutdown)
+	if lpShutdown != nil {
+		shutdownFuncs = append(shutdownFuncs, lpShutdown)
+	}
 	global.SetLoggerProvider(loggerProvider)
 
-	// slog -> OTel -> stdoutlog exporter -> stdout is the single slog pipeline.
+	// slog -> OTel -> exporters is the single slog pipeline.
 	slog.SetDefault(otelslog.NewLogger("XBVR"))
+
+	// Emit one summary through the now-live pipeline so the resolved legs
+	// (including silent probe results) are visible in the log stream itself.
+	slog.InfoContext(ctx, "OpenTelemetry exporters configured",
+		"traces", describeLegs(exporters.traces),
+		"metrics", describeLegs(exporters.metrics),
+		"logs", describeLegs(exporters.logs))
 
 	// Route the stdlib log package itself through slog. This catches every
 	// library that logs through the stdlib default logger without offering an
@@ -106,38 +139,54 @@ func newPropagator() propagation.TextMapPropagator {
 	)
 }
 
-func newTracerProvider() (*trace.TracerProvider, error) {
-	f, err := newNDJSONFile("/tmp/xbvr-traces.ndjson")
-	if err != nil {
-		return nil, err
+func newTracerProvider(ctx context.Context, legs []exporterChoice) (apitrace.TracerProvider, func(context.Context) error, error) {
+	if len(legs) == 0 {
+		return tracenoop.NewTracerProvider(), nil, nil
 	}
-	traceExporter, err := stdouttrace.New(stdouttrace.WithWriter(f))
-	if err != nil {
-		return nil, err
+	opts := make([]sdktrace.TracerProviderOption, 0, len(legs))
+	for _, leg := range legs {
+		exp, err := newTraceSpanExporter(ctx, leg)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts = append(opts, sdktrace.WithBatcher(exp,
+			sdktrace.WithBatchTimeout(5*time.Second)))
 	}
-
-	tracerProvider := trace.NewTracerProvider(
-		trace.WithBatcher(traceExporter,
-			trace.WithBatchTimeout(5*time.Second)),
-	)
-	return tracerProvider, nil
+	tp := sdktrace.NewTracerProvider(opts...)
+	return tp, tp.Shutdown, nil
 }
 
-func newMeterProvider() (*metric.MeterProvider, error) {
-	f, err := newNDJSONFile("/tmp/xbvr-metrics.ndjson")
-	if err != nil {
-		return nil, err
+func newMeterProvider(ctx context.Context, legs []exporterChoice) (apimetric.MeterProvider, func(context.Context) error, error) {
+	if len(legs) == 0 {
+		return metricnoop.NewMeterProvider(), nil, nil
 	}
-	metricExporter, err := stdoutmetric.New(stdoutmetric.WithWriter(f))
-	if err != nil {
-		return nil, err
+	opts := make([]sdkmetric.Option, 0, len(legs))
+	for _, leg := range legs {
+		exp, err := newMetricExporter(ctx, leg)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts = append(opts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp,
+			sdkmetric.WithInterval(15*time.Second))))
 	}
+	mp := sdkmetric.NewMeterProvider(opts...)
+	return mp, mp.Shutdown, nil
+}
 
-	meterProvider := metric.NewMeterProvider(
-		metric.WithReader(metric.NewPeriodicReader(metricExporter,
-			metric.WithInterval(15*time.Second))),
-	)
-	return meterProvider, nil
+func newLoggerProvider(ctx context.Context, legs []exporterChoice) (apilog.LoggerProvider, func(context.Context) error, error) {
+	if len(legs) == 0 {
+		return lognoop.NewLoggerProvider(), nil, nil
+	}
+	opts := make([]sdklog.LoggerProviderOption, 0, len(legs))
+	for _, leg := range legs {
+		exp, err := newLogExporter(ctx, leg)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts = append(opts, sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)))
+	}
+	lp := sdklog.NewLoggerProvider(opts...)
+	return lp, lp.Shutdown, nil
 }
 
 // ndjsonFile is a finalizer-free sink backed by a raw file descriptor. The
@@ -192,20 +241,84 @@ func (f *ndjsonFile) Close() error {
 
 var _ io.Writer = (*ndjsonFile)(nil)
 
-func newLoggerProvider() (*sdklog.LoggerProvider, error) {
-	f, err := newNDJSONFile("/tmp/xbvr-log.ndjson")
-	if err != nil {
-		return nil, err
+func newTraceSpanExporter(ctx context.Context, c exporterChoice) (sdktrace.SpanExporter, error) {
+	switch c.kind {
+	case exporterConsole:
+		return stdouttrace.New()
+	case exporterFile:
+		f, err := newNDJSONFile(tracesNDJSON)
+		if err != nil {
+			return nil, err
+		}
+		return stdouttrace.New(stdouttrace.WithWriter(f))
+	case exporterOTLP:
+		if c.endpoint != "" {
+			return otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(c.endpoint))
+		}
+		return otlptracehttp.New(ctx)
 	}
-	logExporter, err := stdoutlog.New(stdoutlog.WithWriter(f))
-	if err != nil {
-		return nil, err
-	}
+	return nil, fmt.Errorf("unknown trace exporter kind %d", c.kind)
+}
 
-	loggerProvider := sdklog.NewLoggerProvider(
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
-	)
-	return loggerProvider, nil
+func newMetricExporter(ctx context.Context, c exporterChoice) (sdkmetric.Exporter, error) {
+	switch c.kind {
+	case exporterConsole:
+		return stdoutmetric.New()
+	case exporterFile:
+		f, err := newNDJSONFile(metricsNDJSON)
+		if err != nil {
+			return nil, err
+		}
+		return stdoutmetric.New(stdoutmetric.WithWriter(f))
+	case exporterOTLP:
+		if c.endpoint != "" {
+			return otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(c.endpoint))
+		}
+		return otlpmetrichttp.New(ctx)
+	}
+	return nil, fmt.Errorf("unknown metric exporter kind %d", c.kind)
+}
+
+func newLogExporter(ctx context.Context, c exporterChoice) (sdklog.Exporter, error) {
+	switch c.kind {
+	case exporterConsole:
+		return stdoutlog.New()
+	case exporterFile:
+		f, err := newNDJSONFile(logsNDJSON)
+		if err != nil {
+			return nil, err
+		}
+		return stdoutlog.New(stdoutlog.WithWriter(f))
+	case exporterOTLP:
+		if c.endpoint != "" {
+			return otlploghttp.New(ctx, otlploghttp.WithEndpointURL(c.endpoint))
+		}
+		return otlploghttp.New(ctx)
+	}
+	return nil, fmt.Errorf("unknown log exporter kind %d", c.kind)
+}
+
+// describeLegs renders the resolved legs for the startup summary log line.
+func describeLegs(legs []exporterChoice) string {
+	if len(legs) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(legs))
+	for _, l := range legs {
+		switch l.kind {
+		case exporterConsole:
+			parts = append(parts, "console")
+		case exporterFile:
+			parts = append(parts, "file")
+		case exporterOTLP:
+			if l.endpoint != "" {
+				parts = append(parts, "otlp("+l.endpoint+")")
+			} else {
+				parts = append(parts, "otlp(env)")
+			}
+		}
+	}
+	return strings.Join(parts, "+")
 }
 
 // FatalExit flushes the telemetry pipeline and exits with the given code. Use
