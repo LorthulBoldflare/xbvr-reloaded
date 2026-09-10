@@ -1063,9 +1063,9 @@ func (i ConfigResource) generateTestPreview(c *gin.Context) {
 	if _, err := os.Stat(destFile); os.IsNotExist(err) {
 		// Preview file does not exist, generate it. Run detached from the
 		// request context so the render survives the handler returning;
-		// NewRootSpan links the work back to this request's span.
+		// DetachedSpan keeps the work in this request's trace.
 		go func() {
-			ctx, span := NewRootSpan(ctx, "api.generateTestPreview.render")
+			ctx, span := DetachedSpan(ctx, "api.generateTestPreview.render")
 			defer span.End()
 			tasks.RenderPreview(
 				ctx,

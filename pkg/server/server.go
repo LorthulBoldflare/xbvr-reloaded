@@ -65,7 +65,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	config.CompleteMigration(ctx)
 
 	go func() {
-		ctx, span := NewRootSpan(ctx, "server.checkDependencies")
+		ctx, span := DetachedSpan(ctx, "server.checkDependencies")
 		defer span.End()
 		tasks.CheckDependencies(ctx)
 	}()
@@ -81,7 +81,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	// DMS
 	if config.Config.Interfaces.DLNA.Enabled {
 		go func() {
-			ctx, span := NewRootSpan(ctx, "server.startDMS")
+			ctx, span := DetachedSpan(ctx, "server.startDMS")
 			defer span.End()
 			tasks.StartDMS(ctx)
 		}()
@@ -152,14 +152,16 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	defer span.End()
 
 	// Release mode keeps gin's own stdout chatter off (slog owns all output);
-	// otelgin roots every request's span tree; recovery records panics through
-	// slog + the otel span.
+	// detachRequestCancelMiddleware is first so client disconnects never cancel
+	// request work; otelgin roots every request's span tree; recovery records
+	// panics through slog + the otel span.
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.RedirectTrailingSlash = false
 	r.RedirectFixedPath = false
 	r.HandleMethodNotAllowed = true
 	r.RemoveExtraSlash = false
+	r.Use(detachRequestCancelMiddleware)
 	r.Use(otelgin.Middleware("xbvr"))
 	r.Use(recoveryMiddleware)
 

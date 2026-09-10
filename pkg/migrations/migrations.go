@@ -1310,7 +1310,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
-					ctx, span := NewRootSpan(ctx, "migrations.rebuildIndexesAsync")
+					ctx, span := DetachedSpan(ctx, "migrations.rebuildIndexesAsync")
 					defer span.End()
 					tasks.SearchIndex(ctx)
 					tasks.CalculateCacheSizes(ctx)
@@ -1894,7 +1894,7 @@ func Migrate(ctx context.Context, migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
-					ctx, span := NewRootSpan(ctx, "migrations.rebuildIndexesAsync")
+					ctx, span := DetachedSpan(ctx, "migrations.rebuildIndexesAsync")
 					defer span.End()
 					tasks.SearchIndex(ctx)
 					tasks.CalculateCacheSizes(ctx)

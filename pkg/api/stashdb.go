@@ -40,7 +40,7 @@ func (i ExternalReference) stashSceneApplyRules(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashSceneApplyRules")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.stashSceneApplyRules.worker")
+		ctx, span := DetachedSpan(ctx, "api.stashSceneApplyRules.worker")
 		defer span.End()
 		externalreference.ApplySceneRules(ctx)
 	}()
@@ -51,7 +51,7 @@ func (i ExternalReference) matchAkaPerformers(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.matchAkaPerformers")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.matchAkaPerformers.worker")
+		ctx, span := DetachedSpan(ctx, "api.matchAkaPerformers.worker")
 		defer span.End()
 		externalreference.MatchAkaPerformers(ctx)
 	}()
@@ -62,7 +62,7 @@ func (i ExternalReference) stashDbUpdateData(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.stashDbUpdateData")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.stashDbUpdateData.worker")
+		ctx, span := DetachedSpan(ctx, "api.stashDbUpdateData.worker")
 		defer span.End()
 		externalreference.UpdateAllPerformerData(ctx)
 	}()
@@ -702,7 +702,7 @@ func StashdbRunAll(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.StashdbRunAll")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.StashdbRunAll.worker")
+		ctx, span := DetachedSpan(ctx, "api.StashdbRunAll.worker")
 		defer span.End()
 		if !models.CheckLock(ctx, "scrape") {
 			models.CreateLock(ctx, "scrape")

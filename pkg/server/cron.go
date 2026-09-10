@@ -82,12 +82,12 @@ func SetupCron(ctx context.Context) {
 	cronInstance.Start()
 
 	go func() {
-		ctx, span := NewRootSpan(ctx, "server.initialCacheSizes")
+		ctx, span := DetachedSpan(ctx, "server.initialCacheSizes")
 		defer span.End()
 		tasks.CalculateCacheSizes(ctx)
 	}()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "server.initialLibraryMetrics")
+		ctx, span := DetachedSpan(ctx, "server.initialLibraryMetrics")
 		defer span.End()
 		tasks.RefreshLibraryMetrics(ctx)
 	}()
@@ -119,18 +119,13 @@ func SetupCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Link Scenes Task at "+fmt.Sprint(cronInstance.Entry(linkScenesTask).Next))
 }
 
-// newCronSpan starts a new root span for a cron-scheduled job. Cron work is
-// timer-driven and not attributable to an HTTP request, so it must not nest
-// under a stale request span; instead it starts a fresh root and links back
-// to the span active in the triggering context so the job's origin stays
-// traceable (see the instrumentation policy in AGENTS.md).
+// newCronSpan starts the trace for one cron job execution. The cron schedule
+// is the trace boundary: each execution is its own trace rooted at the cron
+// job span (e.g. server.rescanCron), and everything the execution does —
+// loops and goroutine fan-out included — nests under that root via the
+// returned ctx (plain XBVRTrace.Start; see tasks.runScrapers).
 func newCronSpan(ctx context.Context, name string) (context.Context, trace.Span) {
-	prev := trace.SpanFromContext(ctx).SpanContext()
-	opts := []trace.SpanStartOption{trace.WithNewRoot()}
-	if prev.IsValid() {
-		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: prev}))
-	}
-	return XBVRTrace.Start(ctx, name, opts...)
+	return XBVRTrace.Start(ctx, name, trace.WithNewRoot())
 }
 
 func scrapeCron(ctx context.Context) {

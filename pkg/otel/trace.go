@@ -11,21 +11,16 @@ import (
 
 var XBVRTrace trace.Tracer
 
-// NewRootSpan starts a new trace root for detached background work (a
-// goroutine that outlives the context it was spawned from) and links it back
-// to the span active in ctx, so the work stays attributable to its trigger
-// without nesting under an already-ended parent. The returned context carries
-// no cancellation from ctx (values, including the span, are preserved), so
-// detached work is not cancelled when the trigger goes away. Use it at the
-// goroutine boundary; never inside request-scoped code.
-func NewRootSpan(ctx context.Context, name string) (context.Context, trace.Span) {
-	ctx = context.WithoutCancel(ctx)
-	prev := trace.SpanFromContext(ctx).SpanContext()
-	opts := []trace.SpanStartOption{trace.WithNewRoot()}
-	if prev.IsValid() {
-		opts = append(opts, trace.WithLinks(trace.Link{SpanContext: prev}))
-	}
-	return XBVRTrace.Start(ctx, name, opts...)
+// DetachedSpan starts a span for detached background work — a goroutine that
+// outlives the context it was spawned from (a task triggered by an API call,
+// an MCP tool, or a migration body). The span stays in the caller's trace: it
+// parents to the span active in ctx. The returned context carries no
+// cancellation from ctx (values, including the span, are preserved), so the
+// work is not cancelled when the triggering request completes. Use it at the
+// goroutine boundary whenever a request context is handed to work that
+// outlives the request.
+func DetachedSpan(ctx context.Context, name string) (context.Context, trace.Span) {
+	return XBVRTrace.Start(context.WithoutCancel(ctx), name)
 }
 
 // shutdownTelemetry is the shutdown function returned by setupOTelSDK. It is

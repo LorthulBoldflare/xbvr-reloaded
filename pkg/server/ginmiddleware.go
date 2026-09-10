@@ -13,6 +13,19 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
+// detachRequestCancelMiddleware strips client-disconnect cancellation from the
+// request context. net/http cancels a request's context when the connection
+// dies; with VR players churning connections per range request, that aborts
+// in-flight SQL (gorm honours ctx cancellation since GetDB returns WithContext
+// clones) and post-serve work like session tracking. With the detach, request
+// work always runs to completion; serving still stops on disconnect because
+// response writes fail. Context values (including the otelgin span) are
+// preserved. Runs before otelgin so the entire chain shares the detached
+// context.
+func detachRequestCancelMiddleware(c *gin.Context) {
+	c.Request = c.Request.WithContext(context.WithoutCancel(c.Request.Context()))
+}
+
 // recoveryMiddleware replaces gin's default recovery (which writes to stderr)
 // with one that logs through slog and records the panic on the gin error list
 // so otelgin marks the request span failed.

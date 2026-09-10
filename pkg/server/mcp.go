@@ -132,7 +132,7 @@ func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoA
 	}
 
 	go func() {
-		ctx, span := NewRootSpan(ctx, "server.mcpRescanStorage.worker")
+		ctx, span := DetachedSpan(ctx, "server.mcpRescanStorage.worker")
 		defer span.End()
 		tasks.RescanVolumes(ctx, -1)
 	}()
@@ -154,7 +154,7 @@ func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcp
 	}
 
 	go func() {
-		ctx, span := NewRootSpan(ctx, "server.mcpGeneratePreviews.worker")
+		ctx, span := DetachedSpan(ctx, "server.mcpGeneratePreviews.worker")
 		defer span.End()
 		tasks.GeneratePreviews(ctx, nil)
 	}()

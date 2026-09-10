@@ -61,6 +61,10 @@ func TrackSessionFromFile(ctx context.Context, f models.File, doNotTrack string)
 	}
 }
 
+// FinishTrackingFromFile finalizes the session when a file stream ends.
+// Currently unused: request contexts are detached from client disconnects
+// (server.detachRequestCancelMiddleware), so file sessions are closed by
+// CheckForDeadSession after 60s of inactivity instead.
 func FinishTrackingFromFile(ctx context.Context, doNotTrack string) {
 	ctx, span := XBVRTrace.Start(ctx, "session.FinishTrackingFromFile")
 	defer span.End()

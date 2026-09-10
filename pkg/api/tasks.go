@@ -85,7 +85,7 @@ func (i TaskResource) rescan(c *gin.Context) {
 	if err != nil {
 		// no storage-id, refresh all
 		go func() {
-			ctx, span := NewRootSpan(ctx, "api.TaskResource.rescan.worker")
+			ctx, span := DetachedSpan(ctx, "api.TaskResource.rescan.worker")
 			defer span.End()
 			tasks.RescanVolumes(ctx, -1)
 		}()
@@ -93,7 +93,7 @@ func (i TaskResource) rescan(c *gin.Context) {
 	} else {
 		// just refresh the specified path
 		go func() {
-			ctx, span := NewRootSpan(ctx, "api.TaskResource.rescan.worker")
+			ctx, span := DetachedSpan(ctx, "api.TaskResource.rescan.worker")
 			defer span.End()
 			tasks.RescanVolumes(ctx, id)
 		}()
@@ -105,7 +105,7 @@ func (i TaskResource) sceneRrefresh(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.sceneRrefresh")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.sceneRrefresh.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.sceneRrefresh.worker")
 		defer span.End()
 		tasks.RefreshSceneStatuses(ctx) // detached background job; see trace attribution policy
 	}()
@@ -177,7 +177,7 @@ func (i TaskResource) cleanTags(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.cleanTags")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.cleanTags.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.cleanTags.worker")
 		defer span.End()
 		tasks.CleanTags(ctx) // detached background job; see trace attribution policy
 	}()
@@ -188,7 +188,7 @@ func (i TaskResource) index(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.index")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.index.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.index.worker")
 		defer span.End()
 		tasks.SearchIndex(ctx) // detached background job; see trace attribution policy
 	}()
@@ -203,7 +203,7 @@ func (i TaskResource) scrape(c *gin.Context) {
 		qSiteID = "_enabled"
 	}
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.scrape.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.scrape.worker")
 		defer span.End()
 		tasks.Scrape(ctx, qSiteID, "", "") // detached background job; see trace attribution policy
 	}()
@@ -317,7 +317,7 @@ func (i TaskResource) restoreBundle(c *gin.Context) {
 	// Detach from the request context: the restore keeps running after the
 	// handler returns, and a request-scoped ctx would cancel it immediately.
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.restoreBundle.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.restoreBundle.worker")
 		defer span.End()
 		tasks.RestoreBundle(ctx, r)
 	}()
@@ -328,7 +328,7 @@ func (i TaskResource) previewGenerate(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewGenerate")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.previewGenerate.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.previewGenerate.worker")
 		defer span.End()
 		tasks.GeneratePreviews(ctx, nil) // detached background job; see trace attribution policy
 	}()
@@ -362,7 +362,7 @@ func (i TaskResource) scrapeJAVR(c *gin.Context) {
 
 	if r.Query != "" {
 		go func() {
-			ctx, span := NewRootSpan(ctx, "api.TaskResource.scrapeJAVR.worker")
+			ctx, span := DetachedSpan(ctx, "api.TaskResource.scrapeJAVR.worker")
 			defer span.End()
 			tasks.ScrapeJAVR(ctx, r.Query, r.Scraper)
 		}()
@@ -387,7 +387,7 @@ func (i TaskResource) scrapeTPDB(c *gin.Context) {
 			return
 		}
 		go func() {
-			ctx, span := NewRootSpan(ctx, "api.TaskResource.scrapeTPDB.worker")
+			ctx, span := DetachedSpan(ctx, "api.TaskResource.scrapeTPDB.worker")
 			defer span.End()
 			tasks.ScrapeTPDB(ctx, strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl))
 		}()
@@ -398,7 +398,7 @@ func (i TaskResource) relink_alt_aource_scenes(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.relink_alt_aource_scenes")
 	defer span.End()
 	go func() {
-		ctx, span := NewRootSpan(ctx, "api.TaskResource.relink_alt_aource_scenes.worker")
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.relink_alt_aource_scenes.worker")
 		defer span.End()
 		tasks.MatchAlternateSources(ctx) // detached background job; see trace attribution policy
 	}()

@@ -73,12 +73,9 @@ func (i DMSResource) getFile(c *gin.Context) {
 		}
 
 		http.ServeFile(c.Writer, c.Request, f.GetPath(ctx))
-		select {
-		case <-ctx.Done():
-			session.FinishTrackingFromFile(ctx, doNotTrack)
-			return
-		default:
-		}
+		// The request context is detached from client disconnects
+		// (server.detachRequestCancelMiddleware), so a file session is closed
+		// by session.CheckForDeadSession after 60s of inactivity, not here.
 	case "putio":
 		id, err := strconv.ParseInt(f.Path, 10, 64)
 		if err != nil {
