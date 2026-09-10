@@ -17,6 +17,8 @@ import (
 // with one that logs through slog and records the panic on the gin error list
 // so otelgin marks the request span failed.
 func recoveryMiddleware(c *gin.Context) {
+	_, span := XBVRTrace.Start(c.Request.Context(), "server.recoveryMiddleware")
+	defer span.End()
 	defer func() {
 		if rec := recover(); rec != nil {
 			err, ok := rec.(error)

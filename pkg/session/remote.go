@@ -35,9 +35,10 @@ const maxDeoPacketSize = 1 << 20 // 1 MiB
 var DeoPlayerHost = ""
 var DeoRequestHost = ""
 
+// DeoRemote reconnects to the DeoVR player forever; it is an infinite loop,
+// so it carries no span of its own — each connection attempt is traced by
+// session.deoLoop.
 func DeoRemote(ctx context.Context) {
-	ctx, span := XBVRTrace.Start(ctx, "session.DeoRemote")
-	defer span.End()
 	for {
 		deoLoop(ctx)
 

@@ -31,6 +31,7 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 )
 
@@ -114,7 +115,17 @@ func migrateLedger(ctx context.Context, db *gorm.DB, migrateTo string, migration
 		msg := fmt.Sprintf("Running migration %s", m.ID)
 		tlog.InfoContext(ctx, msg)
 		config.UpdateMigrationStatus(ctx, m.ID, i+1, total, msg)
-		if err := m.Migrate(db); err != nil {
+		// Per-step span bounds each migration's wall time and failure status by
+		// ID. The step ctx is passed to gorm (so statement spans nest here), but
+		// the body signature is fixed to *gorm.DB — spans the body creates via
+		// its captured ctx remain siblings under migrations.Migrate.
+		err := func() error {
+			mctx, mspan := XBVRTrace.Start(ctx, "migrations.step")
+			defer mspan.End()
+			mspan.SetAttributes(attribute.String("id", m.ID))
+			return m.Migrate(db.WithContext(mctx))
+		}()
+		if err != nil {
 			return err
 		}
 		if err := db.Exec("INSERT INTO migrations (id) VALUES (?)", m.ID).Error; err != nil {
@@ -1299,6 +1310,8 @@ func Migrate(ctx context.Context, migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
+					ctx, span := NewRootSpan(ctx, "migrations.rebuildIndexesAsync")
+					defer span.End()
 					tasks.SearchIndex(ctx)
 					tasks.CalculateCacheSizes(ctx)
 				}()
@@ -1881,6 +1894,8 @@ func Migrate(ctx context.Context, migrateTo string) {
 				os.MkdirAll(common.IndexDirV2, os.ModePerm)
 				// rebuild asynchronously, no need to hold up startup, blocking the UI
 				go func() {
+					ctx, span := NewRootSpan(ctx, "migrations.rebuildIndexesAsync")
+					defer span.End()
 					tasks.SearchIndex(ctx)
 					tasks.CalculateCacheSizes(ctx)
 				}()

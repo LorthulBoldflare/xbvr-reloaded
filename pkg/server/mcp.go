@@ -27,11 +27,14 @@ import (
 // when UI auth is enabled (see server.go), so this check is unconditional;
 // unlike apiAuthFilter it is also not exempted by XBVR_NO_API_AUTH.
 func mcpAuthMiddleware(ctx context.Context, next http.Handler) http.Handler {
-	ctx, span := XBVRTrace.Start(ctx, "server.mcpAuthMiddleware")
+	ctx, span := XBVRTrace.Start(ctx, "server.mcpAuthMiddleware.setup")
 	defer span.End()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCtx := r.Context()
+		_, reqSpan := XBVRTrace.Start(reqCtx, "server.mcpAuthMiddleware")
+		defer reqSpan.End()
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		expected := common.MCPToken(ctx)
+		expected := common.MCPToken(reqCtx)
 		if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 			http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
 			return
@@ -128,7 +131,11 @@ func mcpRescanStorage(ctx context.Context, req *mcp.CallToolRequest, args mcpNoA
 		return mcpTextResult(ctx, "A storage rescan is already running"), nil, nil
 	}
 
-	go tasks.RescanVolumes(context.Background(), -1) // TODO: Get from ctx
+	go func() {
+		ctx, span := NewRootSpan(ctx, "server.mcpRescanStorage.worker")
+		defer span.End()
+		tasks.RescanVolumes(ctx, -1)
+	}()
 	return mcpTextResult(ctx, "Rescan of all storage folders started"), nil, nil
 }
 
@@ -146,7 +153,11 @@ func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcp
 		return mcpTextResult(ctx, "Preview generation is already running: "+string(status)), nil, nil
 	}
 
-	go tasks.GeneratePreviews(context.Background(), nil) // TODO: Get from ctx
+	go func() {
+		ctx, span := NewRootSpan(ctx, "server.mcpGeneratePreviews.worker")
+		defer span.End()
+		tasks.GeneratePreviews(ctx, nil)
+	}()
 	return mcpTextResult(ctx, "Preview generation started"), nil, nil
 }
 

@@ -74,8 +74,16 @@ func SetupCron(ctx context.Context) {
 	}
 	cronInstance.Start()
 
-	go tasks.CalculateCacheSizes(ctx)
-	go tasks.RefreshLibraryMetrics(ctx)
+	go func() {
+		ctx, span := NewRootSpan(ctx, "server.initialCacheSizes")
+		defer span.End()
+		tasks.CalculateCacheSizes(ctx)
+	}()
+	go func() {
+		ctx, span := NewRootSpan(ctx, "server.initialLibraryMetrics")
+		defer span.End()
+		tasks.RefreshLibraryMetrics(ctx)
+	}()
 
 	if config.Config.Cron.RescrapeSchedule.RunAtStartDelay > 0 {
 		time.AfterFunc(time.Duration(config.Config.Cron.RescrapeSchedule.RunAtStartDelay)*time.Minute, func() { scrapeCron(ctx) })

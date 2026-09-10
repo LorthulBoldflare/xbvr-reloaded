@@ -20,9 +20,9 @@ import (
 	"github.com/djherbis/times"
 	"github.com/markphelps/optional"
 	"github.com/thoas/go-funk"
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/ffprobe"
-	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"go.opentelemetry.io/otel/metric"
@@ -105,17 +105,19 @@ func RescanVolumes(ctx context.Context, id int) {
 
 		var scannedLocalVolumeIDs []uint
 		for i := range vol {
-			ctx, span := XBVRTrace.Start(ctx, "tasks.scanVolume")
-			tlog.InfoContext(ctx, "Scanning", "path", vol[i].Path)
+			func() {
+				ctx, span := XBVRTrace.Start(ctx, "tasks.scanVolume")
+				defer span.End()
+				tlog.InfoContext(ctx, "Scanning", "path", vol[i].Path)
 
-			switch vol[i].Type {
-			case "local":
-				scanLocalVolume(ctx, vol[i], db)
-				scannedLocalVolumeIDs = append(scannedLocalVolumeIDs, vol[i].ID)
-			case "putio":
-				scanPutIO(ctx, vol[i], db)
-			}
-			span.End()
+				switch vol[i].Type {
+				case "local":
+					scanLocalVolume(ctx, vol[i], db)
+					scannedLocalVolumeIDs = append(scannedLocalVolumeIDs, vol[i].ID)
+				case "putio":
+					scanPutIO(ctx, vol[i], db)
+				}
+			}()
 		}
 
 		if len(scannedLocalVolumeIDs) > 0 {
@@ -127,9 +129,11 @@ func RescanVolumes(ctx context.Context, id int) {
 				Find(&scannedScenes)
 
 			for i := range scannedScenes {
-				ctx, span := XBVRTrace.Start(ctx, "tasks.scannedSceneUpdateStatus")
-				scannedScenes[i].UpdateStatus(ctx)
-				span.End()
+				func() {
+					ctx, span := XBVRTrace.Start(ctx, "tasks.scannedSceneUpdateStatus")
+					defer span.End()
+					scannedScenes[i].UpdateStatus(ctx)
+				}()
 			}
 		}
 
@@ -392,105 +396,105 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 		filenameSeparator := regexp.MustCompile("[ _.-]+")
 
 		for j, path := range videoProcList {
-			ctx, span := XBVRTrace.Start(ctx, "tasks.scanVideoFile")
-			fStat, err := os.Stat(path)
-			if err != nil {
-				span.End()
-				tlog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
-				continue
-			}
-			fTimes, err := times.Stat(path)
-			if err != nil {
-				span.End()
-				tlog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
-				continue
-			}
+			func() {
+				ctx, span := XBVRTrace.Start(ctx, "tasks.scanVideoFile")
+				defer span.End()
+				fStat, err := os.Stat(path)
+				if err != nil {
+					tlog.ErrorContext(ctx, "Can't stat file", "path", path, "error", err)
+					return
+				}
+				fTimes, err := times.Stat(path)
+				if err != nil {
+					tlog.ErrorContext(ctx, "Can't get the modification/creation times for file", "path", path, "error", err)
+					return
+				}
 
-			var fl models.File
-			fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "video"}
-			if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
-				fl = got
-			} else if errors.Is(err, gorm.ErrRecordNotFound) {
-				_ = gorm.G[models.File](db).Create(ctx, &fl)
-			}
+				var fl models.File
+				fl = models.File{Path: filepath.Dir(path), Filename: filepath.Base(path), Type: "video"}
+				if got, err := gorm.G[models.File](db).Where("path = ? AND filename = ? AND type = ?", fl.Path, fl.Filename, fl.Type).First(ctx); err == nil {
+					fl = got
+				} else if errors.Is(err, gorm.ErrRecordNotFound) {
+					_ = gorm.G[models.File](db).Create(ctx, &fl)
+				}
 
-			fl.Size = fStat.Size()
-			fl.CreatedTime = creationTime(ctx, fTimes)
-			fl.UpdatedTime = fTimes.ModTime()
-			fl.VolumeID = vol.ID
+				fl.Size = fStat.Size()
+				fl.CreatedTime = creationTime(ctx, fTimes)
+				fl.UpdatedTime = fTimes.ModTime()
+				fl.VolumeID = vol.ID
 
-			hash, err := Hash(ctx, path)
-			if err == nil {
-				fl.OsHash = fmt.Sprintf("%x", hash)
-			}
+				hash, err := Hash(ctx, path)
+				if err == nil {
+					fl.OsHash = fmt.Sprintf("%x", hash)
+				}
 
-			ffdata, err := ffprobe.GetProbeData(ctx, path, time.Second*5)
-			if err != nil {
-				tlog.ErrorContext(ctx, "Error running ffprobe", "path", path, "error", err)
-			} else {
-				vs := ffdata.GetFirstVideoStream()
-				if vs == nil {
-					tlog.ErrorContext(ctx, "No video stream in file", "path", path)
+				ffdata, err := ffprobe.GetProbeData(ctx, path, time.Second*5)
+				if err != nil {
+					tlog.ErrorContext(ctx, "Error running ffprobe", "path", path, "error", err)
 				} else {
-					if vs.BitRate != "" {
-						bitRate, _ := strconv.Atoi(vs.BitRate)
-						fl.VideoBitRate = bitRate
-					}
-					fl.VideoAvgFrameRate = vs.AvgFrameRate
-					fl.VideoCodecName = vs.CodecName
-					fl.VideoWidth = vs.Width
-					fl.VideoHeight = vs.Height
-					if dur, err := strconv.ParseFloat(vs.Duration, 64); err == nil {
-						fl.VideoDuration = dur
-					} else if ffdata.Format.DurationSeconds > 0.0 {
-						fl.VideoDuration = ffdata.Format.DurationSeconds
-					}
-					fl.HasAlpha = false
-
-					if vs.Height*2 == vs.Width || vs.Width > vs.Height {
-						fl.VideoProjection = "180_sbs"
-						nameparts := filenameSeparator.Split(strings.ToLower(filepath.Base(path)), -1)
-						for i, part := range nameparts {
-							if part == "mkx200" || part == "mkx220" || part == "rf52" || part == "fisheye190" || part == "vrca220" || part == "flat" {
-								fl.VideoProjection = part
-								break
-							} else if part == "fisheye" || part == "f180" || part == "180f" {
-								fl.VideoProjection = "fisheye"
-								break
-							} else if i < len(nameparts)-1 && (part+"_"+nameparts[i+1] == "mono_360" || part+"_"+nameparts[i+1] == "mono_180") {
-								fl.VideoProjection = nameparts[i+1] + "_mono"
-								break
-							} else if i < len(nameparts)-1 && (part+"_"+nameparts[i+1] == "360_mono" || part+"_"+nameparts[i+1] == "180_mono") {
-								fl.VideoProjection = part + "_mono"
-								break
-							}
+					vs := ffdata.GetFirstVideoStream()
+					if vs == nil {
+						tlog.ErrorContext(ctx, "No video stream in file", "path", path)
+					} else {
+						if vs.BitRate != "" {
+							bitRate, _ := strconv.Atoi(vs.BitRate)
+							fl.VideoBitRate = bitRate
 						}
-						if fl.VideoProjection == "mkx200" || fl.VideoProjection == "mkx220" || fl.VideoProjection == "rf52" || fl.VideoProjection == "fisheye190" || fl.VideoProjection == "vrca220" {
-							// alpha passthrough only works with fisheye projections
-							for _, part := range nameparts {
-								if part == "alpha" {
-									fl.HasAlpha = true
+						fl.VideoAvgFrameRate = vs.AvgFrameRate
+						fl.VideoCodecName = vs.CodecName
+						fl.VideoWidth = vs.Width
+						fl.VideoHeight = vs.Height
+						if dur, err := strconv.ParseFloat(vs.Duration, 64); err == nil {
+							fl.VideoDuration = dur
+						} else if ffdata.Format.DurationSeconds > 0.0 {
+							fl.VideoDuration = ffdata.Format.DurationSeconds
+						}
+						fl.HasAlpha = false
+
+						if vs.Height*2 == vs.Width || vs.Width > vs.Height {
+							fl.VideoProjection = "180_sbs"
+							nameparts := filenameSeparator.Split(strings.ToLower(filepath.Base(path)), -1)
+							for i, part := range nameparts {
+								if part == "mkx200" || part == "mkx220" || part == "rf52" || part == "fisheye190" || part == "vrca220" || part == "flat" {
+									fl.VideoProjection = part
+									break
+								} else if part == "fisheye" || part == "f180" || part == "180f" {
+									fl.VideoProjection = "fisheye"
+									break
+								} else if i < len(nameparts)-1 && (part+"_"+nameparts[i+1] == "mono_360" || part+"_"+nameparts[i+1] == "mono_180") {
+									fl.VideoProjection = nameparts[i+1] + "_mono"
+									break
+								} else if i < len(nameparts)-1 && (part+"_"+nameparts[i+1] == "360_mono" || part+"_"+nameparts[i+1] == "180_mono") {
+									fl.VideoProjection = part + "_mono"
 									break
 								}
 							}
+							if fl.VideoProjection == "mkx200" || fl.VideoProjection == "mkx220" || fl.VideoProjection == "rf52" || fl.VideoProjection == "fisheye190" || fl.VideoProjection == "vrca220" {
+								// alpha passthrough only works with fisheye projections
+								for _, part := range nameparts {
+									if part == "alpha" {
+										fl.HasAlpha = true
+										break
+									}
+								}
+							}
 						}
-					}
 
-					if vs.Height == vs.Width {
-						fl.VideoProjection = "360_tb"
-					}
+						if vs.Height == vs.Width {
+							fl.VideoProjection = "360_tb"
+						}
 
-					fl.CalculateFramerate(ctx)
+						fl.CalculateFramerate(ctx)
+					}
 				}
-			}
 
-			err = fl.Save(ctx)
-			if err != nil {
-				tlog.ErrorContext(ctx, "New file, but got error", "path", path, "error", err)
-			}
+				err = fl.Save(ctx)
+				if err != nil {
+					tlog.ErrorContext(ctx, "New file, but got error", "path", path, "error", err)
+				}
 
-			tlog.InfoContext(ctx, "Scanning", "path", vol.Path, "index", j+1, "total", len(videoProcList))
-			span.End()
+				tlog.InfoContext(ctx, "Scanning", "path", vol.Path, "index", j+1, "total", len(videoProcList))
+			}()
 		}
 
 		for _, path := range scriptProcList {

@@ -66,6 +66,8 @@ func hasToken(ctx context.Context, output, name string) bool {
 // queryFFmpeg runs an ffmpeg information command and returns its combined
 // output. It is a variable so tests can inject fixture output.
 var queryFFmpeg = func(ctx context.Context, path string, args ...string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.queryFFmpeg")
+	defer span.End()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := buildCmdContext(ctx, path, args...)
@@ -132,7 +134,15 @@ const ffmpegSnippetTimeout = 5 * time.Minute
 // including a bounded stderr tail on failure. It is a variable so tests can
 // inject failures. The process is killed when it exceeds
 // ffmpegSnippetTimeout or when the user requests the preview queue to stop.
-var runFFmpeg = func(ctx context.Context, path string, args ...string) error {
+var runFFmpeg = func(ctx context.Context, path string, args ...string) (retErr error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.runFFmpeg")
+	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, ffmpegSnippetTimeout)
 	defer cancel()
 

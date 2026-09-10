@@ -38,7 +38,6 @@ var (
 
 func StartServer(ctx context.Context, version, commit, branch, date string) {
 	ctx, span := XBVRTrace.Start(ctx, "server.StartServer")
-	defer span.End()
 	common.CurrentVersion = version
 
 	config.LoadConfig(ctx)
@@ -65,7 +64,11 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	migrations.Migrate(ctx, "")
 	config.CompleteMigration(ctx)
 
-	go tasks.CheckDependencies(ctx)
+	go func() {
+		ctx, span := NewRootSpan(ctx, "server.checkDependencies")
+		defer span.End()
+		tasks.CheckDependencies(ctx)
+	}()
 	models.CheckVolumes(ctx)
 
 	models.InitSites(ctx)
@@ -77,7 +80,11 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 
 	// DMS
 	if config.Config.Interfaces.DLNA.Enabled {
-		go tasks.StartDMS(ctx)
+		go func() {
+			ctx, span := NewRootSpan(ctx, "server.startDMS")
+			defer span.End()
+			tasks.StartDMS(ctx)
+		}()
 	}
 
 	// DeoVR remote
@@ -109,6 +116,11 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	}
 	slog.InfoContext(ctx, "Web UI Authentication enabled", "enabled", common.IsUIAuthEnabled(ctx))
 	slog.InfoContext(ctx, "Using database", "database_url", common.DATABASE_URL)
+
+	// The ListenAndServe calls below block for the lifetime of the process, so
+	// the setup span is ended explicitly here — a deferred End() would never
+	// fire and the span would never be exported.
+	span.End()
 
 	httpAddr := fmt.Sprintf("%v:%v", config.Config.Server.BindAddress, config.Config.Server.Port)
 	metricsHandler := metricMiddleware(handler)
@@ -178,8 +190,11 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	// Root: everyone lands on the login page first; a valid session cookie
 	// there forwards straight to the Web UI.
 	r.GET("/", func(c *gin.Context) {
-		e := authlog.Start(c.Request.Context(), "root", c.Request, nil)
-		e.PlayerClient = isPlayerClient(c.Request.Context(), c.Request)
+		ctx := c.Request.Context()
+		_, span := XBVRTrace.Start(ctx, "server.rootRedirect")
+		defer span.End()
+		e := authlog.Start(ctx, "root", c.Request, nil)
+		e.PlayerClient = isPlayerClient(ctx, c.Request)
 		e.RedirectTo = "/login"
 		e.Done()
 		c.Redirect(http.StatusFound, "/login")

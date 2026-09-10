@@ -144,6 +144,8 @@ func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 
 	// API-based scene processing function
 	processSceneFromAPI := func(sceneID string, sceneLabel string, isTransScene bool, isGayScene bool, duration int) {
+		ctx, span := XBVRTrace.Start(ctx, "scrape.SexLikeReal.processSceneFromAPI")
+		defer span.End()
 		// Use v3 API endpoint with scene label for better data including gallery images
 		apiURL := "https://api.sexlikereal.com/v3/scenes/" + sceneLabel
 
@@ -514,6 +516,8 @@ func SexLikeReal(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 	}
 
 	fetchScenesFromAPI := func(studioCode string, isTransStudio bool, isGayStudio bool) {
+		ctx, span := XBVRTrace.Start(ctx, "scrape.SexLikeReal.fetchScenesFromAPI")
+		defer span.End()
 		if studioCode == "" {
 			slog.ErrorContext(ctx, "Studio code is empty, cannot fetch scenes")
 			return

@@ -39,7 +39,9 @@ func Project1ServiceAPI(ctx context.Context, wg *models.ScrapeWG, updateSite boo
 	apiCollector.OnResponse(func(r *colly.Response) {
 		sceneListJson := gjson.ParseBytes(r.Body)
 
-		processScene := func(scene gjson.Result) {
+		processScene := func(ctx context.Context, scene gjson.Result) {
+			ctx, span := XBVRTrace.Start(ctx, "scrape.Project1ServiceAPI.processScene")
+			defer span.End()
 			sc := models.ScrapedScene{}
 			sc.ScraperID = siteData.scraperID
 			sc.SceneType = "VR"
@@ -131,13 +133,13 @@ func Project1ServiceAPI(ctx context.Context, wg *models.ScrapeWG, updateSite boo
 						return strings.Contains(s, scene.Get("id").String())
 					})
 					if funk.IsEmpty(matches) {
-						processScene(scene)
+						processScene(ctx, scene)
 					}
 				}
 				return true
 			})
 		} else {
-			processScene(scenes)
+			processScene(ctx, scenes)
 		}
 
 		offset += 24

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,11 +84,19 @@ func (i TaskResource) rescan(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("storage-id"))
 	if err != nil {
 		// no storage-id, refresh all
-		go tasks.RescanVolumes(ctx, -1)
+		go func() {
+			ctx, span := NewRootSpan(ctx, "api.TaskResource.rescan.worker")
+			defer span.End()
+			tasks.RescanVolumes(ctx, -1)
+		}()
 		return
 	} else {
 		// just refresh the specified path
-		go tasks.RescanVolumes(ctx, id)
+		go func() {
+			ctx, span := NewRootSpan(ctx, "api.TaskResource.rescan.worker")
+			defer span.End()
+			tasks.RescanVolumes(ctx, id)
+		}()
 	}
 }
 
@@ -97,7 +104,11 @@ func (i TaskResource) sceneRrefresh(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.sceneRrefresh")
 	defer span.End()
-	go tasks.RefreshSceneStatuses(context.Background()) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.sceneRrefresh.worker")
+		defer span.End()
+		tasks.RefreshSceneStatuses(ctx) // detached background job; see trace attribution policy
+	}()
 }
 
 // triggerWebhook executes one of the configured webhooks (Options -> Storage
@@ -165,14 +176,22 @@ func (i TaskResource) cleanTags(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.cleanTags")
 	defer span.End()
-	go tasks.CleanTags(context.Background()) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.cleanTags.worker")
+		defer span.End()
+		tasks.CleanTags(ctx) // detached background job; see trace attribution policy
+	}()
 }
 
 func (i TaskResource) index(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.index")
 	defer span.End()
-	go tasks.SearchIndex(context.Background()) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.index.worker")
+		defer span.End()
+		tasks.SearchIndex(ctx) // detached background job; see trace attribution policy
+	}()
 }
 
 func (i TaskResource) scrape(c *gin.Context) {
@@ -183,7 +202,11 @@ func (i TaskResource) scrape(c *gin.Context) {
 	if qSiteID == "" {
 		qSiteID = "_enabled"
 	}
-	go tasks.Scrape(context.Background(), qSiteID, "", "") // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.scrape.worker")
+		defer span.End()
+		tasks.Scrape(ctx, qSiteID, "", "") // detached background job; see trace attribution policy
+	}()
 }
 func (i TaskResource) singleScrape(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -293,14 +316,22 @@ func (i TaskResource) restoreBundle(c *gin.Context) {
 
 	// Detach from the request context: the restore keeps running after the
 	// handler returns, and a request-scoped ctx would cancel it immediately.
-	go tasks.RestoreBundle(context.Background(), r) // TODO: Get from req.Request.Context()
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.restoreBundle.worker")
+		defer span.End()
+		tasks.RestoreBundle(ctx, r)
+	}()
 }
 
 func (i TaskResource) previewGenerate(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewGenerate")
 	defer span.End()
-	go tasks.GeneratePreviews(context.Background(), nil) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.previewGenerate.worker")
+		defer span.End()
+		tasks.GeneratePreviews(ctx, nil) // detached background job; see trace attribution policy
+	}()
 }
 
 func (i TaskResource) previewStop(c *gin.Context) {
@@ -330,7 +361,11 @@ func (i TaskResource) scrapeJAVR(c *gin.Context) {
 	}
 
 	if r.Query != "" {
-		go tasks.ScrapeJAVR(context.Background(), r.Query, r.Scraper) // TODO: Get from req.Request.Context()
+		go func() {
+			ctx, span := NewRootSpan(ctx, "api.TaskResource.scrapeJAVR.worker")
+			defer span.End()
+			tasks.ScrapeJAVR(ctx, r.Query, r.Scraper)
+		}()
 	}
 }
 
@@ -351,12 +386,20 @@ func (i TaskResource) scrapeTPDB(c *gin.Context) {
 			c.String(http.StatusBadRequest, "scene URL is not allowed: "+err.Error())
 			return
 		}
-		go tasks.ScrapeTPDB(context.Background(), strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl)) // TODO: Get from req.Request.Context()
+		go func() {
+			ctx, span := NewRootSpan(ctx, "api.TaskResource.scrapeTPDB.worker")
+			defer span.End()
+			tasks.ScrapeTPDB(ctx, strings.TrimSpace(r.ApiToken), strings.TrimSpace(r.SceneUrl))
+		}()
 	}
 }
 func (i TaskResource) relink_alt_aource_scenes(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.relink_alt_aource_scenes")
 	defer span.End()
-	go tasks.MatchAlternateSources(context.Background()) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.TaskResource.relink_alt_aource_scenes.worker")
+		defer span.End()
+		tasks.MatchAlternateSources(ctx) // detached background job; see trace attribution policy
+	}()
 }

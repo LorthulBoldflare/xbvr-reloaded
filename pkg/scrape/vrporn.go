@@ -41,6 +41,8 @@ func VRPorn(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScen
 		jsonData := gjson.ParseBytes(r.Body)
 
 		processScene := func(scene gjson.Result) {
+			ctx, span := XBVRTrace.Start(ctx, "scrape.VRPorn.processScene")
+			defer span.End()
 			sc := models.ScrapedScene{}
 			sc.SiteID = scene.Get("id").String()
 			slug := scene.Get("slug").String()

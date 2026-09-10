@@ -643,6 +643,8 @@ func ExportBundle(ctx context.Context) {
 		var wg sync.WaitGroup
 		wg.Add(1)
 		go func() {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.ExportBundle.appender")
+			defer span.End()
 			defer wg.Done()
 			sceneSliceAppender(ctx, &scrapedScenes, collectedScenes)
 		}()

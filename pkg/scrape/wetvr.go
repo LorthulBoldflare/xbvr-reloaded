@@ -96,7 +96,9 @@ func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScene
 	siteID := "WetVR"
 	logScrapeStart(ctx, scraperID, siteID)
 
-	processScene := func(scene wetVRRelease) {
+	processScene := func(ctx context.Context, scene wetVRRelease) {
+		ctx, span := XBVRTrace.Start(ctx, "scrape.WetVR.processScene")
+		defer span.End()
 		baseURL := "https://wetvr.com"
 		sceneURL := fmt.Sprintf("%s/video/%s", baseURL, scene.CachedSlug)
 
@@ -180,7 +182,7 @@ func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScene
 			return fmt.Errorf("invalid scene data received")
 		}
 
-		processScene(scene)
+		processScene(ctx, scene)
 	} else {
 		page := 1
 		sceneCount := 0
@@ -206,7 +208,7 @@ func WetVR(ctx context.Context, wg *models.ScrapeWG, updateSite bool, knownScene
 					continue
 				}
 				if scene.ID != 0 {
-					processScene(scene)
+					processScene(ctx, scene)
 					sceneCount++
 				}
 			}

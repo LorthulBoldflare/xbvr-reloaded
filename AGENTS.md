@@ -102,6 +102,8 @@ Cinematic, dark-first, art-first. Purple accent, green = ok/positive, red = dang
   }
   ```
   Any new cron-scheduled job you add in `pkg/server/cron.go` must go through `newCronSpan`. Do not blanket-add `WithNewRoot()` inside shared `pkg/tasks` helpers — those are invoked from request handlers too; keep the new-root/link decision at the cron boundary. Do not add new roots or links to request-scoped functions: user-initiated work must remain a **single span attributable to the originating HTTP request**.
+  The generic form of the same boundary for detached goroutines outside `pkg/server` (API handlers, MCP tools, migration bodies) is `otel.NewRootSpan(ctx, name)` (`pkg/otel/trace.go`): it starts a new root linked to the triggering span and returns a context with the trigger's cancellation stripped (values preserved), so the spawned work neither nests under an already-ended parent nor dies with the request. Wrap the `go func()` body's first statements with it, exactly like `newCronSpan`.
+- **Infinite/blocking loops carry no span.** A span wrapping a `for {}` reconnect loop or a blocking `ListenAndServe` never ends and is never exported; every finite unit under it should carry its own span instead (per-connection, per-iteration). Exempt the loop itself; instrument the work units (see `session.DeoRemote`/`session.deoLoop`, and `server.StartServer`, which ends its setup span explicitly before serving).
 - Do not instrument `pkg/otel` itself (it *is* the tracing infrastructure) or the log-bridge shims.
 
 ### GORM convention

@@ -110,6 +110,8 @@ func GenericActorScrapers(ctx context.Context) {
 	for _, row := range output {
 		wg.Add(1)
 		go func(row outputList) {
+			ctx, span := XBVRTrace.Start(ctx, "scrape.GenericActorScrapers.row")
+			defer span.End()
 
 			// Check if a semaphore exists for the actor (don't want to process 2 links for an actor at the same time)
 			mutex.Lock()

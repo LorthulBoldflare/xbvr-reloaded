@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
@@ -19,7 +18,11 @@ func (i ExternalReference) genericActorScraper(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.genericActorScraper")
 	defer span.End()
-	go tasks.ScrapeActors(context.Background()) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.ExternalReference.genericActorScraper.worker")
+		defer span.End()
+		tasks.ScrapeActors(ctx) // detached background job; see trace attribution policy
+	}()
 }
 
 func (i ExternalReference) genericSingleActorScraper(c *gin.Context) {
@@ -42,5 +45,9 @@ func (i ExternalReference) genericActorScraperBySite(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.ExternalReference.genericActorScraperBySite")
 	defer span.End()
 	siteId := c.Param("site-id")
-	go tasks.ScrapeActorBySite(context.Background(), siteId) // detached background job; see trace attribution policy
+	go func() {
+		ctx, span := NewRootSpan(ctx, "api.ExternalReference.genericActorScraperBySite.worker")
+		defer span.End()
+		tasks.ScrapeActorBySite(ctx, siteId) // detached background job; see trace attribution policy
+	}()
 }

@@ -115,61 +115,67 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 		previewQueue.Unlock()
 	}()
 
+	stop := false
 	for _, scene := range scenes {
-		ctx, span := XBVRTrace.Start(ctx, "tasks.generatePreviewScene")
-		if previewStopRequested(ctx) {
-			span.End()
-			slog.InfoContext(ctx, "Preview generation stopped by user")
-			break
-		}
-		files, _ := scene.GetFiles(ctx)
-		if len(files) > 0 {
-			if endTime != nil && time.Now().After(*endTime) {
-				span.End()
+		func() {
+			ctx, span := XBVRTrace.Start(ctx, "tasks.generatePreviewScene")
+			defer span.End()
+			if previewStopRequested(ctx) {
+				slog.InfoContext(ctx, "Preview generation stopped by user")
+				stop = true
 				return
 			}
-			previewQueue.Lock()
-			previewQueue.status.CurrentScene = scene.SceneID
-			previewQueue.Unlock()
-
-			i := 0
-			for i < len(files) && files[i].Exists(ctx) {
-				if previewStopRequested(ctx) {
-					break
+			files, _ := scene.GetFiles(ctx)
+			if len(files) > 0 {
+				if endTime != nil && time.Now().After(*endTime) {
+					stop = true
+					return
 				}
-				if files[i].Type == "video" {
-					slog.InfoContext(ctx, "Rendering preview", "scene", scene.SceneID)
-					destFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
-					err := RenderPreview(
-						ctx,
-						files[i].GetPath(ctx),
-						destFile,
-						files[i].VideoProjection,
-						config.Config.Library.Preview.StartTime,
-						config.Config.Library.Preview.SnippetLength,
-						config.Config.Library.Preview.SnippetAmount,
-						config.Config.Library.Preview.Resolution,
-						config.Config.Library.Preview.ExtraSnippet,
-					)
-					if err == nil {
-						scene.HasVideoPreview = true
-						scene.Save(ctx)
-						previewGeneratedCounter.Add(ctx, 1)
+				previewQueue.Lock()
+				previewQueue.status.CurrentScene = scene.SceneID
+				previewQueue.Unlock()
+
+				i := 0
+				for i < len(files) && files[i].Exists(ctx) {
+					if previewStopRequested(ctx) {
 						break
-					} else {
-						slog.WarnContext(ctx, "Error rendering preview", "error", err)
-						previewFailedCounter.Add(ctx, 1)
 					}
+					if files[i].Type == "video" {
+						slog.InfoContext(ctx, "Rendering preview", "scene", scene.SceneID)
+						destFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
+						err := RenderPreview(
+							ctx,
+							files[i].GetPath(ctx),
+							destFile,
+							files[i].VideoProjection,
+							config.Config.Library.Preview.StartTime,
+							config.Config.Library.Preview.SnippetLength,
+							config.Config.Library.Preview.SnippetAmount,
+							config.Config.Library.Preview.Resolution,
+							config.Config.Library.Preview.ExtraSnippet,
+						)
+						if err == nil {
+							scene.HasVideoPreview = true
+							scene.Save(ctx)
+							previewGeneratedCounter.Add(ctx, 1)
+							break
+						} else {
+							slog.WarnContext(ctx, "Error rendering preview", "error", err)
+							previewFailedCounter.Add(ctx, 1)
+						}
+					}
+					i++
 				}
-				i++
 			}
-		}
 
-		previewQueue.Lock()
-		previewQueue.status.Completed++
-		previewQueue.status.Remaining--
-		previewQueue.Unlock()
-		span.End()
+			previewQueue.Lock()
+			previewQueue.status.Completed++
+			previewQueue.status.Remaining--
+			previewQueue.Unlock()
+		}()
+		if stop {
+			break
+		}
 	}
 	slog.InfoContext(ctx, "Previews generated")
 }

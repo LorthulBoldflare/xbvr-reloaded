@@ -248,6 +248,8 @@ func warmImageCache(ctx context.Context, client *resty.Client, base string, urls
 		}
 		wg.Add(1)
 		go func(u string) {
+			ctx, span := XBVRTrace.Start(ctx, "scrape.warmImageCache.fetch")
+			defer span.End()
 			defer wg.Done()
 			resp, err := client.R().Get(base + strings.Replace(u, "://", ":/", 1))
 			if err != nil {

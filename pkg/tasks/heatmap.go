@@ -73,33 +73,35 @@ func GenerateHeatmaps(ctx context.Context) {
 		scriptfiles, _ = gorm.G[models.File](db).Preload("Volume", nil).Where("type = ?", "script").Where("has_heatmap = ?", false).Find(ctx)
 
 		for i, file := range scriptfiles {
-			ctx, span := XBVRTrace.Start(ctx, "tasks.renderHeatmapFile")
-			if (i % 50) == 0 {
-				tlog.InfoContext(ctx, "Generating heatmaps", "index", i+1, "total", len(scriptfiles))
-			}
-			if file.Exists(ctx) {
-				path := file.GetPath(ctx)
-				if strings.HasSuffix(path, ".funscript") {
-					tlog.InfoContext(ctx, "Rendering heatmap", "file", file.Filename)
-					destFile := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", file.ID))
-					err := RenderHeatmap(
-						ctx,
-						path,
-						destFile,
-						1000,
-						10,
-						250,
-					)
-					if err == nil {
-						file.HasHeatmap = true
-						file.RefreshHeatmapCache = true
-						file.Save(ctx)
-					} else {
-						tlog.WarnContext(ctx, "Error rendering heatmap", "error", err)
+			func() {
+				ctx, span := XBVRTrace.Start(ctx, "tasks.renderHeatmapFile")
+				defer span.End()
+				if (i % 50) == 0 {
+					tlog.InfoContext(ctx, "Generating heatmaps", "index", i+1, "total", len(scriptfiles))
+				}
+				if file.Exists(ctx) {
+					path := file.GetPath(ctx)
+					if strings.HasSuffix(path, ".funscript") {
+						tlog.InfoContext(ctx, "Rendering heatmap", "file", file.Filename)
+						destFile := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", file.ID))
+						err := RenderHeatmap(
+							ctx,
+							path,
+							destFile,
+							1000,
+							10,
+							250,
+						)
+						if err == nil {
+							file.HasHeatmap = true
+							file.RefreshHeatmapCache = true
+							file.Save(ctx)
+						} else {
+							tlog.WarnContext(ctx, "Error rendering heatmap", "error", err)
+						}
 					}
 				}
-			}
-			span.End()
+			}()
 		}
 	}
 }
