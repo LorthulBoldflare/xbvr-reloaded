@@ -39,6 +39,14 @@ func HasActiveSession(ctx context.Context) bool {
 	return lastSessionID != 0
 }
 
+// HasActiveSessionState reports whether a watch session is currently open. It
+// takes no context and emits no span, so the dead-session cron can poll it
+// every tick without producing telemetry for idle periods (idle-guard
+// exception, see AGENTS.md).
+func HasActiveSessionState() bool {
+	return lastSessionID != 0
+}
+
 func TrackSessionFromFile(ctx context.Context, f models.File, doNotTrack string) {
 	ctx, span := XBVRTrace.Start(ctx, "session.TrackSessionFromFile")
 	defer span.End()

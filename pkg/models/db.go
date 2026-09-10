@@ -175,11 +175,11 @@ func saveGeneric[T any](ctx context.Context, db *gorm.DB, o *T, id uint) (retErr
 	return nil
 }
 
-// GetDB returns the shared, pooled database handle. The connection is opened
-// lazily exactly once and reused for the lifetime of the process; callers
-// must NOT close it. (Previously every call opened a fresh connection and
-// handlers closed it per request, which serialised player-polling workloads
-// on connection setup.)
+// GetDB returns the shared, pooled database handle, cloned with the caller's
+// context. The connection is opened lazily exactly once and reused for the
+// lifetime of the process; callers must NOT close it. (Previously every call
+// opened a fresh connection and handlers closed it per request, which
+// serialised player-polling workloads on connection setup.)
 func GetDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "models.GetDB")
 	defer span.End()
@@ -212,7 +212,12 @@ func GetCommonDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 	defer commonConnMu.Unlock()
 
 	if commonConnection != nil {
-		return commonConnection, nil
+		// WithContext clones the statement (gorm.Session with a non-nil
+		// Context), so every caller gets an independent instance carrying its
+		// own context — the shared pooled handle is never mutated. This is
+		// what lets the otelgorm spans nest under the caller's span and makes
+		// queries honour request cancellation.
+		return commonConnection.WithContext(ctx), nil
 	}
 
 	err := retry.Do(
@@ -246,7 +251,7 @@ func GetCommonDB(ctx context.Context) (ret1 *gorm.DB, retErr error) {
 	if err != nil {
 		return nil, err
 	}
-	return commonConnection, nil
+	return commonConnection.WithContext(ctx), nil
 }
 
 // SetCommonDBForTests swaps the shared database handle and returns a function

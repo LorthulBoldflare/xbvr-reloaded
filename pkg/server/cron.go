@@ -30,6 +30,13 @@ func SetupCron(ctx context.Context) {
 	// cron's default logger writes to stdout; bridge it into slog.
 	cronInstance = cron.New(cron.WithLogger(common.CronLogBridge{}))
 	if _, err := cronInstance.AddFunc("@every 2s", func() {
+		if !session.HasActiveSessionState() {
+			// No open watch session: the dead-session check is a guaranteed
+			// no-op, so skip the tick without emitting a span — an idle server
+			// would otherwise export an empty trace every 2s (idle-guard
+			// exception, see AGENTS.md).
+			return
+		}
 		ctx, span := newCronSpan(ctx, "server.deadSessionCheckCron")
 		defer span.End()
 		session.CheckForDeadSession(ctx)
