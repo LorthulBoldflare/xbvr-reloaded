@@ -54,8 +54,8 @@ later player mounts reuse the same registration work.
 
 Both eyes and all active projection domes acquire one scene-scoped video
 resource for the mounted media element. The optimized path stages the newest
-immutable `VideoFrame`, uploads into a back texture after rendering, fences the
-GPU work, and promotes only a completed texture before a later render. A normal
+immutable `VideoFrame`, uploads into a back texture after rendering, and
+promotes it on the next tick before a later render. A normal
 `VideoTexture` remains the compatibility fallback. See `PERFORMANCE.md` for
 limits, diagnostics, and the status of rare retained frames or grid stripes;
 those artifacts must not be treated as solved here.
@@ -86,6 +86,11 @@ those artifacts must not be treated as solved here.
   language and registered as hidden canvas material sources.
 - `resume.ts`: Best-effort localStorage resume positions, key selection,
   pruning, and resume eligibility rules.
+
+AR-capable devices offer only immersive AR; otherwise VR-capable devices offer
+only immersive VR. The AR panel adds a transparency toggle and a persisted
+10/33/50/65/100% video-opacity selector. VR mode keeps the video opaque and does
+not show those controls.
 
 ## Maintenance Invariants
 

@@ -9,12 +9,15 @@ export const ANISOTROPY_PREF_KEY = 'xbvr-vr-anisotropy'
 export const MIPMAP_PREF_KEY = 'xbvr-vr-mipmap'
 export const RENDER_SCALE_PREF_KEY = 'xbvr-vr-render-scale'
 export const SHARPEN_SCALE_PREF_KEY = 'xbvr-vr-sharpen-scale'
+export const AR_OPACITY_PREF_KEY = 'xbvr-vr-ar-opacity'
 
 export type RefreshPreference = 'auto' | number
 export const RENDER_SCALES = [1, 1.3, 1.5, 2] as const
 export const SHARPEN_SCALES = [1, 2, 3, 4] as const
+export const AR_OPACITIES = [0.1, 0.33, 0.5, 0.65, 1] as const
 export type RenderScale = (typeof RENDER_SCALES)[number]
 export type SharpenScale = (typeof SHARPEN_SCALES)[number]
+export type AROpacity = (typeof AR_OPACITIES)[number]
 
 export interface XRPerformanceSample {
   actualFps: number
@@ -105,12 +108,12 @@ export const saveAnisotropyPreference = (enabled: boolean) => saveBooleanPrefere
 export const loadMipmapPreference = () => loadBooleanPreference(MIPMAP_PREF_KEY, false)
 export const saveMipmapPreference = (enabled: boolean) => saveBooleanPreference(MIPMAP_PREF_KEY, enabled)
 
-function loadScalePreference<T extends number>(key: string, options: readonly T[]): T {
+function loadScalePreference<T extends number>(key: string, options: readonly T[], defaultValue = options[0]): T {
   try {
     const value = Number(localStorage.getItem(key))
-    return options.includes(value as T) ? (value as T) : options[0]
+    return options.includes(value as T) ? (value as T) : defaultValue
   } catch {
-    return options[0]
+    return defaultValue
   }
 }
 
@@ -126,6 +129,8 @@ export const loadRenderScalePreference = () => loadScalePreference(RENDER_SCALE_
 export const saveRenderScalePreference = (scale: RenderScale) => saveScalePreference(RENDER_SCALE_PREF_KEY, scale)
 export const loadSharpenScalePreference = () => loadScalePreference(SHARPEN_SCALE_PREF_KEY, SHARPEN_SCALES)
 export const saveSharpenScalePreference = (scale: SharpenScale) => saveScalePreference(SHARPEN_SCALE_PREF_KEY, scale)
+export const loadAROpacityPreference = () => loadScalePreference(AR_OPACITY_PREF_KEY, AR_OPACITIES, 0.65)
+export const saveAROpacityPreference = (opacity: AROpacity) => saveScalePreference(AR_OPACITY_PREF_KEY, opacity)
 
 export function rateBelow(rates: number[], current: number): number | null {
   const idx = rates.findIndex((r) => Math.abs(r - current) < 0.5)

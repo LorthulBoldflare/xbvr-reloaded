@@ -5,7 +5,7 @@ import type { VrTheme } from './theme'
 import { roundedRectSrc } from './theme'
 import { VRButton, SectionHeader, VRSeekBar, VRStars, type VRCuepoint } from './widgets'
 import { PROJECTION_OPTIONS } from './dome'
-import { RENDER_SCALES, SHARPEN_SCALES, type PerformanceDiagnostics, type RefreshPreference, type RenderScale, type SharpenScale } from './performance'
+import { AR_OPACITIES, RENDER_SCALES, SHARPEN_SCALES, type AROpacity, type PerformanceDiagnostics, type RefreshPreference, type RenderScale, type SharpenScale } from './performance'
 
 /*
  * ControlsPanel — the world-locked 3D control panel. Pure layout: it renders
@@ -25,6 +25,9 @@ export interface PanelState {
   foveationEnabled: boolean
   anisotropyEnabled: boolean
   mipmapEnabled: boolean
+  isARMode: boolean
+  transparencyEnabled: boolean
+  arOpacity: AROpacity
   renderScale: RenderScale
   sharpenScale: SharpenScale
   performance: PerformanceDiagnostics
@@ -46,6 +49,8 @@ export interface PanelActions {
   toggleFoveation(): void
   toggleAnisotropy(): void
   toggleMipmap(): void
+  toggleTransparency(): void
+  setAROpacity(v: AROpacity): void
   setRenderScale(v: RenderScale): void
   setSharpenScale(v: SharpenScale): void
 }
@@ -104,6 +109,17 @@ export function ControlsPanel({
           />
         </>
       )}
+      {state.isARMode && (
+        <VRButton
+          position={[contentW / 2 - 0.55, 0, LAYOUT.zWidget]}
+          width={0.42}
+          label={state.transparencyEnabled ? 'TRANSPARENT ON' : 'TRANSPARENT'}
+          active={state.transparencyEnabled}
+          activeColor={theme.ok}
+          onClick={actions.toggleTransparency}
+          theme={theme}
+        />
+      )}
       <VRButton
         position={[contentW / 2 - 0.16, 0, LAYOUT.zWidget]}
         width={0.32}
@@ -119,6 +135,28 @@ export function ControlsPanel({
   // --- seek bar row
   const seekRow = (
     <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} theme={theme} />
+  )
+
+  const opacityRow = (
+    <>
+      <a-text value="OPACITY" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.24 0.24 0.24" position={`-0.62 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      {AR_OPACITIES.map((opacity, i) => {
+        const active = state.arOpacity === opacity
+        return (
+          <VRButton
+            key={opacity}
+            position={[-0.55 + i * 0.27 + 0.125, 0, LAYOUT.zWidget]}
+            width={0.25}
+            height={0.1}
+            label={`${Math.round(opacity * 100)}%`}
+            active={active}
+            bg={active ? theme.accent : undefined}
+            onClick={() => actions.setAROpacity(opacity)}
+            theme={theme}
+          />
+        )
+      })}
+    </>
   )
 
   // --- transport row: -10s / play-pause / +10s / recenter, play at x=0
@@ -394,10 +432,13 @@ export function ControlsPanel({
 
   // ---- assemble rows top-down ---------------------------------------------
   const rowDefs: { key: string; h: number; node: React.ReactNode }[] = [
-    { key: 'header', h: LAYOUT.headerRowH, node: headerRow },
+    { key: 'header', h: LAYOUT.headerRowH, node: headerRow }
+  ]
+  if (state.isARMode) rowDefs.push({ key: 'opacity', h: LAYOUT.opacityRowH, node: opacityRow })
+  rowDefs.push(
     { key: 'seek', h: LAYOUT.seekRowH, node: seekRow },
     { key: 'transport', h: LAYOUT.transportRowH, node: transportRow }
-  ]
+  )
   if (cuepoints.length > 0) {
     rowDefs.push({ key: 'cue', h: LAYOUT.sectionRowH, node: cueHeader })
     if (cueOpen) rowDefs.push({ key: 'cuegrid', h: LAYOUT.cueGridH, node: cueGrid })

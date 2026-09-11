@@ -4,7 +4,7 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
-import { applyVideoAnisotropy, applyVideoMipmap, applyVideoSharpen, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
+import { applyVideoAnisotropy, applyVideoMipmap, applyVideoOpacity, applyVideoSharpen, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
 import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
@@ -13,6 +13,7 @@ import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
 import {
   EMPTY_DIAGNOSTICS,
   loadAnisotropyPreference,
+  loadAROpacityPreference,
   loadFoveationPreference,
   loadMipmapPreference,
   loadMsaaPreference,
@@ -22,6 +23,7 @@ import {
   normalizeRates,
   rateBelow,
   saveAnisotropyPreference,
+  saveAROpacityPreference,
   saveFoveationPreference,
   saveMipmapPreference,
   saveMsaaPreference,
@@ -30,6 +32,7 @@ import {
   saveSharpenScalePreference,
   unhealthyReason,
   type PerformanceDiagnostics,
+  type AROpacity,
   type RenderScale,
   type SharpenScale,
   type RefreshPreference,
@@ -54,12 +57,14 @@ export function WebXRPlayer({
   file,
   sceneId,
   className = '',
+  immersiveMode,
   onTimeUpdate,
   onExitVRMode
 }: {
   file: File | null
   sceneId?: string
   className?: string
+  immersiveMode: 'ar' | 'vr'
   onTimeUpdate?: (t: number) => void
   onExitVRMode?: () => void
 }) {
@@ -77,6 +82,9 @@ export function WebXRPlayer({
   const [foveationEnabled, setFoveationEnabled] = useState(loadFoveationPreference)
   const [anisotropyEnabled, setAnisotropyEnabled] = useState(loadAnisotropyPreference)
   const [mipmapEnabled, setMipmapEnabled] = useState(loadMipmapPreference)
+  const [isARMode, setIsARMode] = useState(false)
+  const [transparencyEnabled, setTransparencyEnabled] = useState(false)
+  const [arOpacity, setAROpacityState] = useState(loadAROpacityPreference)
   const [renderScale, setRenderScaleState] = useState(loadRenderScalePreference)
   const [sharpenScale, setSharpenScaleState] = useState(loadSharpenScalePreference)
   const [perfDiagnostics, setPerformance] = useState<PerformanceDiagnostics>(() => ({
@@ -213,6 +221,20 @@ export function WebXRPlayer({
     setPerformance((p) => ({ ...p, sharpenScale: scale }))
   }, [])
 
+  const toggleTransparency = useCallback(() => {
+    setTransparencyEnabled((enabled) => {
+      const next = !enabled
+      applyVideoOpacity(sceneRef.current, next ? arOpacity : 1)
+      return next
+    })
+  }, [arOpacity])
+
+  const setAROpacity = useCallback((opacity: AROpacity) => {
+    saveAROpacityPreference(opacity)
+    setAROpacityState(opacity)
+    if (transparencyEnabled) applyVideoOpacity(sceneRef.current, opacity)
+  }, [transparencyEnabled])
+
   // ---- playback actions ----------------------------------------------------
   const seekTo = useCallback((t: number) => {
     const v = videoRef.current
@@ -259,7 +281,7 @@ export function WebXRPlayer({
   const exit = useCallback(() => {
     const s = sceneRef.current
     try {
-      if (s?.is?.('vr-mode')) s.exitVR()
+      if (s?.is?.('vr-mode') || s?.is?.('ar-mode')) s.exitVR()
       else onExitVRMode?.()
     } catch {
       onExitVRMode?.()
@@ -398,6 +420,10 @@ export function WebXRPlayer({
       // The gaze cursor's raycast interferes with the controller lasers while
       // presenting — disable it (re-enabled on exit for desktop mouse input).
       cursorRef.current?.setAttribute('raycaster', 'enabled', false)
+      const inAR = scene.is?.('ar-mode') ?? false
+      setIsARMode(inAR)
+      setTransparencyEnabled(false)
+      applyVideoOpacity(scene, 1)
       // (Re)anchor once the XR pose has been applied to the camera. Window
       // rAF can be throttled during presentation, so use a plain timer.
       placeTimer = setTimeout(() => {
@@ -437,11 +463,14 @@ export function WebXRPlayer({
       }, 100)
     }
     const onExit = () => {
-      videoRef.current?.pause()
       cursorRef.current?.setAttribute('raycaster', 'enabled', true)
       scene.renderer?.xr?.setFramebufferScaleFactor?.(renderScale)
       appliedRenderScaleRef.current = renderScale
       setPerformance((p) => ({ ...p, renderScale }))
+      videoRef.current?.pause()
+      setIsARMode(false)
+      setTransparencyEnabled(false)
+      applyVideoOpacity(scene, 1)
     }
     scene.addEventListener('enter-vr', onEnter)
     scene.addEventListener('exit-vr', onExit)
@@ -654,6 +683,9 @@ export function WebXRPlayer({
     foveationEnabled,
     anisotropyEnabled,
     mipmapEnabled,
+    isARMode,
+    transparencyEnabled,
+    arOpacity,
     renderScale,
     sharpenScale,
     performance: perfDiagnostics
@@ -677,6 +709,8 @@ export function WebXRPlayer({
     toggleFoveation,
     toggleAnisotropy,
     toggleMipmap,
+    toggleTransparency,
+    setAROpacity,
     setRenderScale,
     setSharpenScale
   }
@@ -709,7 +743,7 @@ export function WebXRPlayer({
         <a-scene
           ref={sceneRef}
           embedded
-          xr-mode-ui="enabled: true"
+          xr-mode-ui={`enabled: true; XRMode: ${immersiveMode}`}
           renderer={`antialias: ${msaaEnabled}; foveationLevel: ${foveationEnabled ? 1 : 0}`}
           xbvr-performance-monitor="interval: 4000"
           xbvr-video-frame-scheduler

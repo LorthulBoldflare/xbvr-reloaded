@@ -18,6 +18,7 @@ type SharedVideoResource = {
   setAnisotropy: (enabled: boolean) => void
   setMipmap: (enabled: boolean) => void
   setSharpen: (scale: SharpenScale) => void
+  setOpacity: (opacity: number) => void
   dispose: () => void
 }
 
@@ -33,6 +34,10 @@ export function applyVideoMipmap(sceneEl: any, enabled: boolean) {
 
 export function applyVideoSharpen(sceneEl: any, scale: SharpenScale) {
   sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setSharpen(scale))
+}
+
+export function applyVideoOpacity(sceneEl: any, opacity: number) {
+  sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setOpacity(opacity))
 }
 
 /*
@@ -83,7 +88,7 @@ function registerVideoDomeComponents(AFRAME: any) {
     texture.anisotropy = anisotropy
   }
 
-  const createFlatMaterial = (texture: any, video: HTMLVideoElement) => {
+  const createFlatMaterial = (texture: any, video: HTMLVideoElement, initialOpacity: number) => {
     let sharpenScale = loadSharpenScalePreference()
     const sharpenUniform = { value: (sharpenScale - 1) * 0.5 }
     const sharpenTexelUniform = { value: new THREE.Vector2(1, 1) }
@@ -98,7 +103,10 @@ function registerVideoDomeComponents(AFRAME: any) {
       side: THREE.BackSide,
       fog: true,
       toneMapped: true,
-      dithering: true
+      dithering: true,
+      transparent: initialOpacity < 1,
+      opacity: initialOpacity,
+      depthWrite: initialOpacity >= 1
     })
     if (sharpenScale > 1) material.defines = { ...material.defines, XBVR_SHARPEN: '' }
     material.onBeforeCompile = (shader: any) => {
@@ -136,7 +144,16 @@ function registerVideoDomeComponents(AFRAME: any) {
       else if (material.defines) delete material.defines.XBVR_SHARPEN
       material.needsUpdate = true
     }
-    return { material, setSharpen, disposeSharpen: () => video.removeEventListener('loadedmetadata', updateSharpenTexel) }
+    const setOpacity = (opacity: number) => {
+      material.opacity = opacity
+      const transparent = opacity < 1
+      if (material.transparent !== transparent) {
+        material.transparent = transparent
+        material.depthWrite = !transparent
+        material.needsUpdate = true
+      }
+    }
+    return { material, setSharpen, setOpacity, disposeSharpen: () => video.removeEventListener('loadedmetadata', updateSharpenTexel) }
   }
 
   const acquireVideoResource = (video: HTMLVideoElement, sceneEl: any): SharedVideoResource => {
@@ -158,18 +175,16 @@ function registerVideoDomeComponents(AFRAME: any) {
     const canBuffer =
       typeof globalThis.VideoFrame === 'function' &&
       typeof THREE.VideoFrameTexture === 'function' &&
-      typeof video.requestVideoFrameCallback === 'function' &&
-      typeof gl?.fenceSync === 'function' &&
-      typeof gl?.clientWaitSync === 'function'
+      typeof video.requestVideoFrameCallback === 'function'
 
     // The regular VideoTexture remains the compatibility path. The WebGL2
     // path retains the newest immutable VideoFrame, uploads it after render,
-    // and swaps only once the GPU reports it complete. Both eyes and every
-    // projection therefore keep sampling the previous complete frame.
+    // and swaps it on the next scene tick. Both eyes and every projection
+    // therefore keep sampling the same texture during one render.
     if (!canBuffer) {
       const texture = new THREE.VideoTexture(video)
       configureTexture(texture, anisotropy, mipmap)
-      const { material, setSharpen, disposeSharpen } = createFlatMaterial(texture, video)
+      const { material, setSharpen, setOpacity, disposeSharpen } = createFlatMaterial(texture, video, 1)
       const resource: SharedVideoResource = {
         material,
         refs: 1,
@@ -187,6 +202,7 @@ function registerVideoDomeComponents(AFRAME: any) {
           texture.needsUpdate = true
         },
         setSharpen,
+        setOpacity,
         dispose: () => {
           disposeSharpen()
           material.dispose()
@@ -200,28 +216,22 @@ function registerVideoDomeComponents(AFRAME: any) {
 
     const textures = [new THREE.VideoFrameTexture(), new THREE.VideoFrameTexture()]
     textures.forEach((texture) => configureTexture(texture, anisotropy, mipmap))
-    const { material, setSharpen, disposeSharpen } = createFlatMaterial(textures[0], video)
+    const { material, setSharpen, setOpacity, disposeSharpen } = createFlatMaterial(textures[0], video, 1)
     let frontIndex = 0
     let staged: VideoFrame | null = null
-    let pending: { index: number; sync: WebGLSync; frame: VideoFrame } | null = null
+    let pending: { index: number; frame: VideoFrame } | null = null
     let callbackId = 0
     let stopped = false
     let fallbackTexture: any = null
-
-    const checkGLError = () => {
-      const error = gl.getError()
-      if (error !== gl.NO_ERROR) throw new Error(`Video texture upload failed: WebGL error ${error}`)
-    }
 
     const useFallback = () => {
       if (fallbackTexture || stopped) return
       staged?.close()
       staged = null
       if (pending) {
-        // Defensive for Quest's hardware-decoder import path: keep the source
-        // alive until its upload fence completes, or finish before releasing it.
+        // Defensive for Quest's hardware-decoder import path: finish before
+        // releasing a source that may still be referenced by queued GPU work.
         if (!gl.isContextLost()) gl.finish()
-        gl.deleteSync(pending.sync)
         pending.frame.close()
         pending = null
       }
@@ -259,17 +269,6 @@ function registerVideoDomeComponents(AFRAME: any) {
       refs: 1,
       promoteReadyFrame: () => {
         if (!pending || fallbackTexture) return
-        const status = gl.clientWaitSync(pending.sync, 0, 0)
-        if (status === gl.WAIT_FAILED) {
-          if (!gl.isContextLost()) gl.finish()
-          gl.deleteSync(pending.sync)
-          pending.frame.close()
-          pending = null
-          useFallback()
-          return
-        }
-        if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) return
-        gl.deleteSync(pending.sync)
         pending.frame.close()
         frontIndex = pending.index
         pending = null
@@ -281,22 +280,15 @@ function registerVideoDomeComponents(AFRAME: any) {
         staged = null
         const index = frontIndex === 0 ? 1 : 0
         let uploadStarted = false
-        let sync: WebGLSync | null = null
         try {
           textures[index].setFrame(frame)
           uploadStarted = true
           renderer.initTexture(textures[index])
           textures[index].image = null
-          checkGLError()
-          sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-          if (!sync) throw new Error('Unable to fence video texture upload')
-          gl.flush()
-          pending = { index, sync, frame }
-          sync = null
+          pending = { index, frame }
         } catch {
           textures[index].image = null
           if (uploadStarted && !gl.isContextLost()) gl.finish()
-          if (sync) gl.deleteSync(sync)
           frame.close()
           useFallback()
         }
@@ -328,6 +320,7 @@ function registerVideoDomeComponents(AFRAME: any) {
         }
       },
       setSharpen,
+      setOpacity,
       dispose: () => {
         stopped = true
         if (callbackId) video.cancelVideoFrameCallback(callbackId)
@@ -335,7 +328,6 @@ function registerVideoDomeComponents(AFRAME: any) {
         staged = null
         if (pending) {
           if (!gl.isContextLost()) gl.finish()
-          gl.deleteSync(pending.sync)
           pending.frame.close()
           pending = null
         }
@@ -908,7 +900,7 @@ function registerPerformanceMonitorComponent(AFRAME: any) {
       this.deltas = [] as number[]
     },
     tick(time: number, delta: number) {
-      if (!this.el.is('vr-mode')) {
+      if (!this.el.is('vr-mode') && !this.el.is('ar-mode')) {
         this.startedAt = 0
         this.deltas.length = 0
         return

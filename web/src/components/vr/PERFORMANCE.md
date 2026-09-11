@@ -102,22 +102,20 @@ The optimized WebGL2 path is:
 2. A new immutable `VideoFrame` replaces `staged`; the old staged frame closes.
 3. A-Frame scheduler `tock()` runs after the current render.
 4. `tock()` submits at most one frame to the back `VideoFrameTexture`.
-5. A WebGL fence is inserted and flushed.
-6. The source `VideoFrame` stays alive while the upload is pending.
-7. A later scheduler `tick()` polls the fence without blocking.
-8. A signaled back texture becomes the shared material's front texture.
-9. The old complete front remains visible until that promotion.
+5. The source `VideoFrame` stays alive while the upload is pending.
+6. The next scheduler `tick()` promotes the back texture and closes the frame.
+7. The previous front remains visible until that promotion.
 
-This is fenced ping-pong: two GPU textures, at most one staged source frame,
+This is one-frame-delayed ping-pong: two GPU textures, at most one staged source frame,
 and at most one pending upload. While upload is pending, newer source frames may
 replace `staged`, but no second upload starts.
 
-Retaining the pending `VideoFrame` through fence completion is deliberate.
+Retaining the pending `VideoFrame` through next-tick promotion is deliberate.
 Hardware-decoder-backed imports may retain the source after the upload call.
 
-If required APIs are absent or upload/fencing fails, the resource falls back to
+If required APIs are absent or upload fails, the resource falls back to
 a normal Three.js `VideoTexture`. That compatibility path lacks the same
-explicit fenced promotion guarantees.
+explicit GPU-completion guarantees.
 
 ## Upload Scheduling
 
@@ -128,7 +126,7 @@ short 120 Hz critical path.
 rVFC now captures only the newest staged frame. Upload submission moved into
 scheduler `tock()` after rendering. This does not make upload free, but moves its
 start away from the current render and protects the front texture. `tick()`
-promotes only completed work before a later render.
+promotes the previous frame's queued work before a later render.
 
 ## Adaptive Refresh
 
@@ -271,13 +269,19 @@ driver, and compositor attribution remains a hypothesis until isolated.
 3. Independent per-eye 8K textures were consolidated into one shared material
    and video resource. Eye crop remains in UVs and camera layers.
 4. Black rectangular regions were eliminated by no-mipmap fenced ping-pong:
-   upload into a back texture and promote only after completion.
+   upload into a back texture and promote only after completion. That fence was
+   later removed in step 9 after synchronization overhead became the priority.
 5. Pending `VideoFrame` lifetime was retained through fence completion, with
-   defensive completion before release on failure and teardown paths.
+   defensive completion before release on failure and teardown paths. It is now
+   retained through next-tick promotion instead.
 6. Upload scheduling moved from rVFC into scheduler `tock()`; `tick()` promotes.
 7. Fisheye geometry was reduced from 192 x 96 to 128 x 64 segments.
 8. Hidden panel selectors were optimized: hidden controls are removed from
    raycaster candidates, leaving only `.dome`.
+9. Per-frame `gl.getError`, fence creation/flushing, and fence polling were
+   removed. Double-buffering remains, but the previous `tock` upload now
+   promotes on the next `tick`, trading completion guarantees for lower CPU and
+   driver synchronization overhead.
 
 Still unresolved:
 
@@ -377,14 +381,14 @@ Interpretation:
 These modes are proposed and NOT IMPLEMENTED. There are no current controls or
 configuration flags for them.
 
-- `normal`: current capture, `tock()` upload, fenced `tick()` promotion, and XR
+- `normal`: current capture, `tock()` upload, next-`tick()` promotion, and XR
   rendering.
 - `hold-front`: freeze promotion on a known-good front while XR rendering, head
   tracking, and preferably staging continue. If stripes affect a never-changing
   texture, source/promotion causes weaken and downstream causes strengthen.
 - `hold-all`: stop capture, upload, promotion, and texture changes while XR
   rendering continues. Persistence weakens the dynamic media path hypothesis;
-  disappearance requires narrower capture/upload/fence/promotion tests.
+  disappearance requires narrower capture/upload/promotion tests.
 
 Implement modes explicitly with visible labels and complete cleanup. Do not
 simulate them by leaking frames, abandoning syncs, or pausing in a debugger.
@@ -410,13 +414,13 @@ manifest in either space.
 ## Maintenance Checklist
 
 - Keep one shared resource per scene and HTML video element.
-- Keep both eyes sampling the same complete front texture.
+- Keep both eyes sampling the same front texture.
 - Keep eye crop and fisheye mapping in geometry UVs unless measured otherwise.
 - Keep material behavior aligned with `MeshBasicMaterial` and flat video.
 - Keep mipmaps off, linear filtering, and clamp wrapping explicit.
-- Retain pending `VideoFrame` objects until fence completion.
+- Retain pending `VideoFrame` objects until next-tick promotion.
 - Close replaced staged frames immediately.
-- Delete every sync and close every frame on promotion, failure, and disposal.
+- Close every frame on promotion, failure, and disposal.
 - Keep upload in scheduler `tock()` and promotion in `tick()`.
 - Do not put `gl.finish()` on every XR frame; current use is defensive only.
 - Keep at most one pending upload per resource.

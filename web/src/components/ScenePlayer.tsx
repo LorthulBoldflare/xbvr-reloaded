@@ -36,19 +36,28 @@ export function ScenePlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [lastSkip, setLastSkip] = useState<number | null>(null)
-  const [vrMode, setVrMode] = useState(false)
+  const [immersiveMode, setImmersiveMode] = useState<'ar' | 'vr' | null>(null)
+  const [immersivePlayer, setImmersivePlayer] = useState(false)
 
-  // On WebXR-capable devices (headset browsers), open the embedded VR view
-  // directly — exactly what the VR button does: no session, no fullscreen,
-  // no autoplay. Desktop browsers report immersive-vr unsupported.
+  // Prefer camera passthrough when available. A device gets exactly one entry
+  // mode: AR if supported, otherwise VR. Either immersive capability opens the
+  // embedded XR player instead of the flat player on scene load.
   useEffect(() => {
     const xr = (navigator as any).xr
     if (!xr?.isSessionSupported) return
-    xr.isSessionSupported('immersive-vr')
-      .then((ok: boolean) => {
-        if (ok) setVrMode(true)
-      })
-      .catch(() => {})
+    let cancelled = false
+    Promise.all([
+      xr.isSessionSupported('immersive-ar').catch(() => false),
+      xr.isSessionSupported('immersive-vr').catch(() => false)
+    ]).then(([ar, vr]: boolean[]) => {
+      if (cancelled) return
+      const mode = ar ? 'ar' : vr ? 'vr' : null
+      setImmersiveMode(mode)
+      if (mode) setImmersivePlayer(true)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {
@@ -77,8 +86,8 @@ export function ScenePlayer({
 
   return (
     <div className={className}>
-      {vrMode ? (
-        <WebXRPlayer file={file} sceneId={sceneId} onTimeUpdate={onTimeUpdate} onExitVRMode={() => setVrMode(false)} />
+      {immersivePlayer && immersiveMode ? (
+        <WebXRPlayer file={file} sceneId={sceneId} immersiveMode={immersiveMode} onTimeUpdate={onTimeUpdate} onExitVRMode={() => setImmersivePlayer(false)} />
       ) : (
         <video
           ref={videoRef}
@@ -91,7 +100,7 @@ export function ScenePlayer({
         </video>
       )}
       <div className="mt-1.5 flex flex-wrap justify-center gap-1">
-        {!vrMode &&
+        {!immersivePlayer &&
           SKIPS.map((s) => (
             <button
               key={s}
@@ -104,14 +113,15 @@ export function ScenePlayer({
             </button>
           ))}
         <button
-          onClick={() => setVrMode((v) => !v)}
+          onClick={() => immersiveMode && setImmersivePlayer((v) => !v)}
+          disabled={!immersiveMode}
           className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] ${
-            vrMode ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
+            immersivePlayer ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
           }`}
-          title={vrMode ? 'Back to flat player' : 'View in VR (WebXR)'}
+          title={immersivePlayer ? 'Back to flat player' : immersiveMode ? `View in ${immersiveMode.toUpperCase()} (WebXR)` : 'WebXR unavailable'}
         >
           <GogglesIcon className="h-3.5 w-3.5" />
-          {vrMode ? 'Flat' : 'VR'}
+          {immersivePlayer ? 'Flat' : immersiveMode?.toUpperCase() ?? 'XR'}
         </button>
       </div>
     </div>

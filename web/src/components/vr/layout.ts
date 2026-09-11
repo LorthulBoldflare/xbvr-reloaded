@@ -19,6 +19,7 @@ export const LAYOUT = {
   rowGap: 0.02,
 
   headerRowH: 0.13,
+  opacityRowH: 0.13,
   seekRowH: 0.16,
   transportRowH: 0.15,
   sectionRowH: 0.11,

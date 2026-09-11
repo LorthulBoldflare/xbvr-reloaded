@@ -18,10 +18,10 @@ Relevant files:
 - One scene/video resource is shared by every dome using that element.
 - Stereo uses separate meshes and render layers, not separate source textures.
 - Equirectangular and fisheye domes use geometry UVs and the same flat material.
-- The optimized path renders only a texture whose upload fence has completed.
+- The optimized path uploads a back texture after render and promotes it on the next tick.
 - The newest staged decoded frame wins; stale staged frames are closed.
 - At most one resource upload is submitted in one scene `tock`.
-- A pending source `VideoFrame` stays open until its GPU fence completes.
+- A pending source `VideoFrame` stays open until the next-tick promotion.
 - A normal `THREE.VideoTexture` is the compatibility and failure fallback.
 
 ## Scene and dome architecture
@@ -223,10 +223,9 @@ and can be toggled live from the Performance section.
 
 Mipmaps remain off by default because of their GPU cost and historical Quest
 artifacts, but can be enabled live as an experiment. On the optimized path,
-mipmaps are generated while uploading the back texture; the existing GPU fence
-must complete before that texture is promoted for sampling. This keeps partial
-mipmap chains away from the visible front texture and makes anisotropic
-filtering useful during minification.
+mipmaps are generated while uploading the back texture. That texture is
+promoted on the next tick, keeping generation out of the current eye render and
+making anisotropic filtering useful during minification.
 
 MSAA is disabled by default and its persisted toggle applies the next time the
 player opens because antialiasing is fixed when the WebGL context is created.
@@ -245,23 +244,23 @@ increase its strength and apply live.
 
 ## Optimized frame pipeline
 
-Optimization requires `VideoFrame`, `THREE.VideoFrameTexture`, rVFC
-(`requestVideoFrameCallback`), `fenceSync`, and `clientWaitSync`. Otherwise the
-resource starts with one shared `VideoTexture`.
+Optimization requires `VideoFrame`, `THREE.VideoFrameTexture`, and rVFC
+(`requestVideoFrameCallback`). Otherwise the resource starts with one shared
+`VideoTexture`.
 
 The optimized resource owns two configured `VideoFrameTexture`s and three states:
 
 ```text
-front:   completed texture currently sampled by material.map
+front:   texture currently sampled by material.map
 staged:  newest immutable VideoFrame not submitted
-pending: back texture index + WebGL fence + retained VideoFrame
+pending: back texture index + retained VideoFrame
 ```
 
 Pipeline ordering is:
 
 ```text
 rVFC -> newest decoded frame becomes staged
-tick -> completed pending upload becomes front
+tick -> previous tock's pending upload becomes front
 render -> both eye passes sample front
 tock -> staged frame uploads to back and becomes pending
 ```
@@ -272,20 +271,16 @@ Detailed behavior:
 2. If current data exists, it creates `new VideoFrame(video)`.
 3. That immutable frame replaces `staged`; any stale staged frame is immediately closed.
 4. rVFC queues itself again. This is a latest-frame slot, not a frame queue.
-5. Before render, scene scheduler `tick` polls `pending.sync` with zero timeout.
-6. A non-signaled fence leaves the old completed front texture in use.
-7. A signaled fence is deleted, its held frame is closed, its texture index becomes front, and `material.map` changes.
-8. `WAIT_FAILED` defensively finishes pending work, releases it, and activates fallback.
-9. A-Frame renders both eye passes from the same completed front texture.
-10. After render, scheduler `tock` calls `submitStagedFrame`.
-11. Submission is skipped if staged is empty, pending exists, fallback is active, or the resource stopped.
-12. It selects the texture opposite `frontIndex` and removes the staged frame.
-13. `setFrame(frame)` binds the immutable frame to that back texture.
-14. `renderer.initTexture(texture)` forces upload after render, not lazily during an eye draw.
-15. `texture.image` is cleared to avoid retaining the source through that property.
-16. WebGL errors are checked; a `SYNC_GPU_COMMANDS_COMPLETE` fence is inserted and `gl.flush()` submits work.
-17. Back index, fence, and source frame become `pending`.
-18. The frame stays open until a later `tick` sees fence completion.
+5. Before render, scene scheduler `tick` promotes the upload submitted by the previous `tock`.
+6. Its held frame is closed, its texture index becomes front, and `material.map` changes.
+7. A-Frame renders both eye passes from the same front texture.
+8. After render, scheduler `tock` calls `submitStagedFrame`.
+9. Submission is skipped if staged is empty, pending exists, fallback is active, or the resource stopped.
+10. It selects the texture opposite `frontIndex` and removes the staged frame.
+11. `setFrame(frame)` binds the immutable frame to that back texture.
+12. `renderer.initTexture(texture)` queues upload after render, not lazily during an eye draw.
+13. `texture.image` is cleared to avoid retaining the source through that property.
+14. Back index and source frame become `pending` until the next tick.
 
 The scheduler breaks after the first successful resource submission, so one
 `tock` submits at most one upload even if multiple resources temporarily exist.
@@ -299,16 +294,16 @@ metadata only; it does not draw, copy, stage, or upload video pixels.
 ## Fallback and cleanup
 
 Any optimized-path failure permanently switches that resource to a configured,
-shared `THREE.VideoTexture(video)`. Triggers include `VideoFrame` construction,
-texture initialization/upload, WebGL error, fence creation, or fence wait failure.
+shared `THREE.VideoTexture(video)`. Triggers include `VideoFrame` construction
+and texture initialization/upload exceptions.
 
 Fallback transition closes staged, cancels rVFC, and handles pending work. If a
 pending upload may consume a decoder surface, it calls `gl.finish()` unless the
-context is lost, deletes the sync, then closes the frame. This blocking finish
+context is lost, then closes the frame. This blocking finish
 is deliberately restricted to failure/disposal safety paths.
 
 On final release, cleanup cancels rVFC, closes staged, safely finishes and closes
-pending, deletes its sync, and disposes the material, both frame textures, and
+pending, and disposes the material, both frame textures, and
 fallback texture. Components remove listeners/timers and dispose geometry.
 
 ## 8192x4096 memory and bandwidth
@@ -382,9 +377,9 @@ and a maintainable framework integration before adopting it.
 
 ## Technical challenges and solutions
 
-- Stereo consistency: immutable staged frames, back upload, GPU fence, pre-render promotion, and one shared material map.
+- Stereo consistency: immutable staged frames, back upload, next-tick promotion, and one shared material map.
 - Decode outrunning upload: one staged latest-frame slot, one pending upload, stale-frame closure, and one submission per `tock`.
-- Decoder-surface lifetime: retain pending `VideoFrame` until fence; defensively finish in failure/disposal paths.
+- Decoder-surface lifetime: retain pending `VideoFrame` until promotion; defensively finish in failure/disposal paths.
 - Fisheye correction: 128x64 sphere grid with equidistant UVs baked at construction/metadata time.
 - Color consistency: one texture configuration and one `MeshBasicMaterial` path for all projections and fallbacks.
 - Raycast CPU cost: detailed render domes plus a separate invisible 24x12 hit proxy.
@@ -393,12 +388,11 @@ and a maintainable framework integration before adopting it.
 ## Current risks
 
 - Three.js upgrades may change `VideoFrameTexture.setFrame`, `renderer.initTexture`, or `texture.image` ownership semantics.
-- Fence polling can add XR ticks of latency; this trades latency for completed-frame safety.
+- Next-tick promotion assumes an upload completes within one frame; under heavy GPU load, partial-frame artifacts can recur.
 - Fallback lacks explicit double-buffer and source-lifetime guarantees and may retain tearing, frame, or grid/stripe artifacts.
 - Rare retained-frame and grid/stripe artifacts are not proven fixed without sustained affected-device testing.
-- `gl.getError()` may report delayed/unrelated renderer errors, causing conservative fallback.
 - Context loss is handled defensively, not as seamless texture restoration.
-- The first front texture is empty until the first upload fences and promotes.
+- The first front texture is empty until the first upload promotes.
 - Two 8K textures plus decoder and XR surfaces may exceed constrained memory budgets; no dynamic resolution exists here.
 - Latest-frame replacement intentionally drops intermediates under load to bound latency.
 - Zero-copy, conversion path, and actual memory are browser/driver dependent.
@@ -416,7 +410,7 @@ and a maintainable framework integration before adopting it.
 - Verify SBS/top-bottom ordering and mono, 180, 360, and all fisheye FOVs.
 - Keep source assumptions explicit when adding a fisheye format.
 - Never move UV generation into a per-frame callback.
-- Never close pending `VideoFrame` before fence completion.
+- Keep the pending `VideoFrame` open until next-tick promotion.
 - Preserve post-render upload, stale staged closure, and complete cleanup.
 - Quantify 8K memory before adding textures, canvases, or intermediate targets.
 - Test optimized and fallback color/orientation, projection switching, and leaks.
