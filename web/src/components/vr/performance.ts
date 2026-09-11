@@ -6,8 +6,15 @@ export const REFRESH_PREF_KEY = 'xbvr-vr-refresh-rate'
 export const MSAA_PREF_KEY = 'xbvr-vr-msaa'
 export const FOVEATION_PREF_KEY = 'xbvr-vr-foveation'
 export const ANISOTROPY_PREF_KEY = 'xbvr-vr-anisotropy'
+export const MIPMAP_PREF_KEY = 'xbvr-vr-mipmap'
+export const RENDER_SCALE_PREF_KEY = 'xbvr-vr-render-scale'
+export const SHARPEN_SCALE_PREF_KEY = 'xbvr-vr-sharpen-scale'
 
 export type RefreshPreference = 'auto' | number
+export const RENDER_SCALES = [1, 1.3, 1.5, 2] as const
+export const SHARPEN_SCALES = [1, 2, 3, 4] as const
+export type RenderScale = (typeof RENDER_SCALES)[number]
+export type SharpenScale = (typeof SHARPEN_SCALES)[number]
 
 export interface XRPerformanceSample {
   actualFps: number
@@ -38,6 +45,11 @@ export interface PerformanceDiagnostics {
   sourceFps: number
   codec: string
   foveation: number | null
+  msaa: boolean
+  anisotropy: boolean
+  mipmap: boolean
+  renderScale: RenderScale
+  sharpenScale: SharpenScale
 }
 
 export function normalizeRates(values: unknown): number[] {
@@ -84,12 +96,36 @@ function saveBooleanPreference(key: string, value: boolean) {
   }
 }
 
-export const loadMsaaPreference = () => loadBooleanPreference(MSAA_PREF_KEY, true)
+export const loadMsaaPreference = () => loadBooleanPreference(MSAA_PREF_KEY, false)
 export const saveMsaaPreference = (enabled: boolean) => saveBooleanPreference(MSAA_PREF_KEY, enabled)
 export const loadFoveationPreference = () => loadBooleanPreference(FOVEATION_PREF_KEY, false)
 export const saveFoveationPreference = (enabled: boolean) => saveBooleanPreference(FOVEATION_PREF_KEY, enabled)
 export const loadAnisotropyPreference = () => loadBooleanPreference(ANISOTROPY_PREF_KEY, true)
 export const saveAnisotropyPreference = (enabled: boolean) => saveBooleanPreference(ANISOTROPY_PREF_KEY, enabled)
+export const loadMipmapPreference = () => loadBooleanPreference(MIPMAP_PREF_KEY, false)
+export const saveMipmapPreference = (enabled: boolean) => saveBooleanPreference(MIPMAP_PREF_KEY, enabled)
+
+function loadScalePreference<T extends number>(key: string, options: readonly T[]): T {
+  try {
+    const value = Number(localStorage.getItem(key))
+    return options.includes(value as T) ? (value as T) : options[0]
+  } catch {
+    return options[0]
+  }
+}
+
+function saveScalePreference(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    // private mode/storage-full: preference persistence is best-effort
+  }
+}
+
+export const loadRenderScalePreference = () => loadScalePreference(RENDER_SCALE_PREF_KEY, RENDER_SCALES)
+export const saveRenderScalePreference = (scale: RenderScale) => saveScalePreference(RENDER_SCALE_PREF_KEY, scale)
+export const loadSharpenScalePreference = () => loadScalePreference(SHARPEN_SCALE_PREF_KEY, SHARPEN_SCALES)
+export const saveSharpenScalePreference = (scale: SharpenScale) => saveScalePreference(SHARPEN_SCALE_PREF_KEY, scale)
 
 export function rateBelow(rates: number[], current: number): number | null {
   const idx = rates.findIndex((r) => Math.abs(r - current) < 0.5)
@@ -117,5 +153,10 @@ export const EMPTY_DIAGNOSTICS: PerformanceDiagnostics = {
   lastReason: '',
   sourceFps: 0,
   codec: '',
-  foveation: null
+  foveation: null,
+  msaa: false,
+  anisotropy: true,
+  mipmap: false,
+  renderScale: 1,
+  sharpenScale: 1
 }

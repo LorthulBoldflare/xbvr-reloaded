@@ -27,7 +27,8 @@ export const LAYOUT = {
   fovZoomRowH: 0.12,
   refreshRowH: 0.13,
   renderToggleRowH: 0.13,
-  diagnosticsH: 0.26,
+  qualityScaleRowH: 0.13,
+  diagnosticsH: 0.34,
 
   btn: 0.11, // square icon button
   btnIcon: 0.07, // icon plane inside a button

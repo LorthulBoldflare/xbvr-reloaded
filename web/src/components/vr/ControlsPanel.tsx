@@ -5,7 +5,7 @@ import type { VrTheme } from './theme'
 import { roundedRectSrc } from './theme'
 import { VRButton, SectionHeader, VRSeekBar, VRStars, type VRCuepoint } from './widgets'
 import { PROJECTION_OPTIONS } from './dome'
-import type { PerformanceDiagnostics, RefreshPreference } from './performance'
+import { RENDER_SCALES, SHARPEN_SCALES, type PerformanceDiagnostics, type RefreshPreference, type RenderScale, type SharpenScale } from './performance'
 
 /*
  * ControlsPanel — the world-locked 3D control panel. Pure layout: it renders
@@ -24,6 +24,9 @@ export interface PanelState {
   msaaEnabled: boolean
   foveationEnabled: boolean
   anisotropyEnabled: boolean
+  mipmapEnabled: boolean
+  renderScale: RenderScale
+  sharpenScale: SharpenScale
   performance: PerformanceDiagnostics
 }
 
@@ -42,6 +45,9 @@ export interface PanelActions {
   toggleMsaa(): void
   toggleFoveation(): void
   toggleAnisotropy(): void
+  toggleMipmap(): void
+  setRenderScale(v: RenderScale): void
+  setSharpenScale(v: SharpenScale): void
 }
 
 const CUE_PAGE = 8 // 4 x 2 grid
@@ -309,10 +315,11 @@ export function ControlsPanel({
   )
   const renderToggles = [
     { label: 'MSAA', active: state.msaaEnabled, toggle: actions.toggleMsaa, sublabel: 'next open' },
-    { label: 'FOVEATION', active: state.foveationEnabled, toggle: actions.toggleFoveation },
-    { label: 'ANISOTROPY', active: state.anisotropyEnabled, toggle: actions.toggleAnisotropy }
+    { label: 'FOVEAT', active: state.foveationEnabled, toggle: actions.toggleFoveation },
+    { label: 'ANISO', active: state.anisotropyEnabled, toggle: actions.toggleAnisotropy },
+    { label: 'MIPMAP', active: state.mipmapEnabled, toggle: actions.toggleMipmap }
   ]
-  const renderToggleW = 0.5
+  const renderToggleW = 0.41
   const renderToggleGap = 0.04
   const renderToggleTotal = renderToggles.length * renderToggleW + (renderToggles.length - 1) * renderToggleGap
   const renderToggleRow = (
@@ -333,12 +340,37 @@ export function ControlsPanel({
       ))}
     </>
   )
+  const qualityScaleRow = <T extends number>(label: string, options: readonly T[], selected: T, setValue: (scale: T) => void, digits: number) => (
+    <>
+      <a-text value={label} align="right" anchor="right" baseline="center" color={theme.muted} scale="0.24 0.24 0.24" position={`-0.56 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      {options.map((scale, i) => {
+        const active = selected === scale
+        return (
+          <VRButton
+            key={scale}
+            position={[-0.47 + i * 0.31 + 0.14, 0, LAYOUT.zWidget]}
+            width={0.28}
+            height={0.1}
+            label={`${scale.toFixed(digits)}x`}
+            active={active}
+            bg={active ? theme.accent : undefined}
+            onClick={() => setValue(scale)}
+            theme={theme}
+          />
+        )
+      })}
+    </>
+  )
+  const renderScaleRow = qualityScaleRow('RESOLUTION', RENDER_SCALES, state.renderScale, actions.setRenderScale, 1)
+  const sharpenScaleRow = qualityScaleRow('SHARPEN', SHARPEN_SCALES, state.sharpenScale, actions.setSharpenScale, 0)
   const fmt = (n: number | null | undefined, digits = 1) => (n == null || !isFinite(n) ? '—' : n.toFixed(digits))
   const diagnosticLines = [
     `XR  ${perf.preference === 'auto' ? 'Auto' : 'Manual'} · ${fmt(perf.activeRate, 0)} Hz    actual ${fmt(perf.xr?.actualFps)} fps`,
     `Frame  avg ${fmt(perf.xr?.averageFrameMs)} ms    p95 ${fmt(perf.xr?.p95FrameMs)} ms    max ${fmt(perf.xr?.worstFrameMs)} ms`,
     `Video  ${(video.current?.videoWidth || 0)}×${(video.current?.videoHeight || 0)} · ${fmt(perf.sourceFps, 0)} fps · ${perf.codec || '—'}`,
-    `Present  ${fmt(perf.video?.presentedFps)} fps    foveation ${fmt(perf.foveation)}`,
+    `Present  ${fmt(perf.video?.presentedFps)} fps`,
+    `Render  MSAA ${perf.msaa ? 'on' : 'off'} · foveation ${(perf.foveation ?? 0) > 0 ? 'on' : 'off'} · aniso ${perf.anisotropy ? 'on' : 'off'} · mipmap ${perf.mipmap ? 'on' : 'off'}`,
+    `Quality  resolution ${perf.renderScale.toFixed(1)}x · sharpening ${perf.sharpenScale.toFixed(0)}x`,
     `Decode  dropped ${perf.video?.droppedFrames ?? 0}/${perf.video?.totalFrames ?? 0} (${perf.video?.droppedRatio == null ? '—' : `${(perf.video.droppedRatio * 100).toFixed(2)}%`})`,
     `Processing  ${fmt(perf.video?.processingMs)} ms    ${perf.lastReason ? `last drop: ${perf.lastReason}` : 'stable'}`
   ]
@@ -379,6 +411,8 @@ export function ControlsPanel({
   rowDefs.push({ key: 'perf', h: LAYOUT.sectionRowH, node: perfHeader })
   if (perfOpen) {
     rowDefs.push({ key: 'render-toggles', h: LAYOUT.renderToggleRowH, node: renderToggleRow })
+    rowDefs.push({ key: 'render-scale', h: LAYOUT.qualityScaleRowH, node: renderScaleRow })
+    rowDefs.push({ key: 'sharpen-scale', h: LAYOUT.qualityScaleRowH, node: sharpenScaleRow })
     rowDefs.push({ key: 'perfdiag', h: LAYOUT.diagnosticsH, node: diagnosticsRow })
   }
 

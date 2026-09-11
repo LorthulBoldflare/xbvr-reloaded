@@ -6,7 +6,7 @@
  * globals directly.
  */
 import { LAYOUT } from './layout'
-import { loadAnisotropyPreference } from './performance'
+import { loadAnisotropyPreference, loadMipmapPreference, loadSharpenScalePreference, type SharpenScale } from './performance'
 
 export const VIDEO_ID = 'xbvr-vr-video'
 
@@ -16,6 +16,8 @@ type SharedVideoResource = {
   promoteReadyFrame: () => void
   submitStagedFrame: () => boolean
   setAnisotropy: (enabled: boolean) => void
+  setMipmap: (enabled: boolean) => void
+  setSharpen: (scale: SharpenScale) => void
   dispose: () => void
 }
 
@@ -23,6 +25,14 @@ const sceneVideoResources = new WeakMap<any, Set<SharedVideoResource>>()
 
 export function applyVideoAnisotropy(sceneEl: any, enabled: boolean) {
   sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setAnisotropy(enabled))
+}
+
+export function applyVideoMipmap(sceneEl: any, enabled: boolean) {
+  sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setMipmap(enabled))
+}
+
+export function applyVideoSharpen(sceneEl: any, scale: SharpenScale) {
+  sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setSharpen(scale))
 }
 
 /*
@@ -63,18 +73,26 @@ function registerVideoDomeComponents(AFRAME: any) {
     if (resources.size === 0) sceneVideoResources.delete(sceneEl)
   }
 
-  const configureTexture = (texture: any, anisotropy: number) => {
+  const configureTexture = (texture: any, anisotropy: number, mipmap: boolean) => {
     texture.colorSpace = THREE.SRGBColorSpace
-    texture.minFilter = THREE.LinearFilter
+    texture.minFilter = mipmap ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
     texture.magFilter = THREE.LinearFilter
     texture.wrapS = THREE.ClampToEdgeWrapping
     texture.wrapT = THREE.ClampToEdgeWrapping
-    texture.generateMipmaps = false
+    texture.generateMipmaps = mipmap
     texture.anisotropy = anisotropy
   }
 
-  const createFlatMaterial = (texture: any) =>
-    new THREE.MeshBasicMaterial({
+  const createFlatMaterial = (texture: any, video: HTMLVideoElement) => {
+    let sharpenScale = loadSharpenScalePreference()
+    const sharpenUniform = { value: (sharpenScale - 1) * 0.5 }
+    const sharpenTexelUniform = { value: new THREE.Vector2(1, 1) }
+    const updateSharpenTexel = () => {
+      sharpenTexelUniform.value.set(1 / Math.max(1, video.videoWidth), 1 / Math.max(1, video.videoHeight))
+    }
+    updateSharpenTexel()
+    video.addEventListener('loadedmetadata', updateSharpenTexel)
+    const material = new THREE.MeshBasicMaterial({
       map: texture,
       color: 0xffffff,
       side: THREE.BackSide,
@@ -82,6 +100,44 @@ function registerVideoDomeComponents(AFRAME: any) {
       toneMapped: true,
       dithering: true
     })
+    if (sharpenScale > 1) material.defines = { ...material.defines, XBVR_SHARPEN: '' }
+    material.onBeforeCompile = (shader: any) => {
+      shader.uniforms.xbvrSharpenAmount = sharpenUniform
+      shader.uniforms.xbvrSharpenTexel = sharpenTexelUniform
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform float xbvrSharpenAmount;\nuniform vec2 xbvrSharpenTexel;')
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+#ifdef XBVR_SHARPEN
+  vec3 xbvrCenter = sampledDiffuseColor.rgb;
+  vec3 xbvrNorth = texture2D(map, vMapUv + vec2(0.0, xbvrSharpenTexel.y)).rgb;
+  vec3 xbvrSouth = texture2D(map, vMapUv - vec2(0.0, xbvrSharpenTexel.y)).rgb;
+  vec3 xbvrEast = texture2D(map, vMapUv + vec2(xbvrSharpenTexel.x, 0.0)).rgb;
+  vec3 xbvrWest = texture2D(map, vMapUv - vec2(xbvrSharpenTexel.x, 0.0)).rgb;
+  #ifdef DECODE_VIDEO_TEXTURE
+    xbvrNorth = sRGBTransferEOTF(vec4(xbvrNorth, 1.0)).rgb;
+    xbvrSouth = sRGBTransferEOTF(vec4(xbvrSouth, 1.0)).rgb;
+    xbvrEast = sRGBTransferEOTF(vec4(xbvrEast, 1.0)).rgb;
+    xbvrWest = sRGBTransferEOTF(vec4(xbvrWest, 1.0)).rgb;
+  #endif
+  vec3 xbvrSharpened = xbvrCenter + xbvrSharpenAmount * (4.0 * xbvrCenter - xbvrNorth - xbvrSouth - xbvrEast - xbvrWest);
+  diffuseColor.rgb = clamp(xbvrSharpened, 0.0, 1.0);
+#endif`
+        )
+    }
+    const setSharpen = (scale: SharpenScale) => {
+      const wasEnabled = sharpenScale > 1
+      sharpenScale = scale
+      sharpenUniform.value = (scale - 1) * 0.5
+      const enabled = scale > 1
+      if (enabled === wasEnabled) return
+      if (enabled) material.defines = { ...material.defines, XBVR_SHARPEN: '' }
+      else if (material.defines) delete material.defines.XBVR_SHARPEN
+      material.needsUpdate = true
+    }
+    return { material, setSharpen, disposeSharpen: () => video.removeEventListener('loadedmetadata', updateSharpenTexel) }
+  }
 
   const acquireVideoResource = (video: HTMLVideoElement, sceneEl: any): SharedVideoResource => {
     let sceneResources = sharedVideoResources.get(sceneEl)
@@ -98,6 +154,7 @@ function registerVideoDomeComponents(AFRAME: any) {
     const renderer = sceneEl.renderer
     const gl = renderer?.getContext?.()
     let anisotropy = loadAnisotropyPreference() ? renderer?.capabilities?.getMaxAnisotropy?.() ?? 1 : 1
+    let mipmap = loadMipmapPreference()
     const canBuffer =
       typeof globalThis.VideoFrame === 'function' &&
       typeof THREE.VideoFrameTexture === 'function' &&
@@ -111,8 +168,8 @@ function registerVideoDomeComponents(AFRAME: any) {
     // projection therefore keep sampling the previous complete frame.
     if (!canBuffer) {
       const texture = new THREE.VideoTexture(video)
-      configureTexture(texture, anisotropy)
-      const material = createFlatMaterial(texture)
+      configureTexture(texture, anisotropy, mipmap)
+      const { material, setSharpen, disposeSharpen } = createFlatMaterial(texture, video)
       const resource: SharedVideoResource = {
         material,
         refs: 1,
@@ -123,7 +180,15 @@ function registerVideoDomeComponents(AFRAME: any) {
           texture.anisotropy = anisotropy
           texture.needsUpdate = true
         },
+        setMipmap: (enabled) => {
+          mipmap = enabled
+          texture.minFilter = enabled ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+          texture.generateMipmaps = enabled
+          texture.needsUpdate = true
+        },
+        setSharpen,
         dispose: () => {
+          disposeSharpen()
           material.dispose()
           texture.dispose()
         }
@@ -134,8 +199,8 @@ function registerVideoDomeComponents(AFRAME: any) {
     }
 
     const textures = [new THREE.VideoFrameTexture(), new THREE.VideoFrameTexture()]
-    textures.forEach((texture) => configureTexture(texture, anisotropy))
-    const material = createFlatMaterial(textures[0])
+    textures.forEach((texture) => configureTexture(texture, anisotropy, mipmap))
+    const { material, setSharpen, disposeSharpen } = createFlatMaterial(textures[0], video)
     let frontIndex = 0
     let staged: VideoFrame | null = null
     let pending: { index: number; sync: WebGLSync; frame: VideoFrame } | null = null
@@ -163,7 +228,7 @@ function registerVideoDomeComponents(AFRAME: any) {
       if (callbackId) video.cancelVideoFrameCallback(callbackId)
       callbackId = 0
       fallbackTexture = new THREE.VideoTexture(video)
-      configureTexture(fallbackTexture, anisotropy)
+      configureTexture(fallbackTexture, anisotropy, mipmap)
       material.map = fallbackTexture
     }
 
@@ -248,6 +313,21 @@ function registerVideoDomeComponents(AFRAME: any) {
           fallbackTexture.needsUpdate = true
         }
       },
+      setMipmap: (enabled) => {
+        mipmap = enabled
+        const minFilter = enabled ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+        textures.forEach((texture: any) => {
+          texture.minFilter = minFilter
+          texture.generateMipmaps = enabled
+          texture.needsUpdate = true
+        })
+        if (fallbackTexture) {
+          fallbackTexture.minFilter = minFilter
+          fallbackTexture.generateMipmaps = enabled
+          fallbackTexture.needsUpdate = true
+        }
+      },
+      setSharpen,
       dispose: () => {
         stopped = true
         if (callbackId) video.cancelVideoFrameCallback(callbackId)
@@ -259,6 +339,7 @@ function registerVideoDomeComponents(AFRAME: any) {
           pending.frame.close()
           pending = null
         }
+        disposeSharpen()
         material.dispose()
         textures.forEach((texture: any) => texture.dispose())
         fallbackTexture?.dispose()

@@ -225,8 +225,13 @@ All values are estimates, not a profiler trace.
   or decoder-path details needed for capacity analysis.
 - `foveation`: `renderer.xr.getFoveation()` sampled on session entry and updated
   when the Performance toggle changes. It does not measure GPU savings.
-- The Performance section persists MSAA, foveation, and anisotropy toggles.
-  MSAA applies on the next player open; foveation and anisotropy apply live.
+- The Performance section persists MSAA, foveation, anisotropy, mipmap,
+  render-scale, and sharpening controls. MSAA applies on the next player open;
+  an in-session render-scale selection applies on the next XR entry; the other
+  settings apply live. MSAA and mipmaps default off.
+- The `Render` diagnostics line reports effective settings for the current
+  context/session. It deliberately keeps showing the old MSAA or render scale
+  while a pending selection waits for the next player open or XR entry.
 - `videoWidth` and `videoHeight`: current HTML video intrinsic dimensions. Zero
   usually means metadata is not ready.
 
@@ -305,12 +310,16 @@ compositor. Stronger claims require controlled modes or external profiling.
 
 ## Rejected Or Deferred
 
-### Shader offload
+### Fisheye shader offload
 
 Deferred. Fisheye UV generation happens on build or metadata change, not every
 frame. Shader offload would not remove a current hot loop and would reintroduce
 color-pipeline risk. Reconsider only for a measured geometry problem with a
 color-equivalent material path.
+
+This does not prohibit the optional sharpening experiment. Sharpening augments
+the stock `MeshBasicMaterial` color path after video decode and leaves fisheye
+projection in geometry UVs.
 
 ### Multiview
 

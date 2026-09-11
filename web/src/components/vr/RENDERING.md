@@ -196,14 +196,14 @@ All optimized and fallback textures use:
 
 ```text
 colorSpace      = THREE.SRGBColorSpace
-minFilter       = THREE.LinearFilter
+minFilter       = THREE.LinearFilter, or LinearMipmapLinearFilter
 magFilter       = THREE.LinearFilter
 anisotropy      = maximum supported, or 1 when disabled
 wrapS, wrapT    = THREE.ClampToEdgeWrapping
-generateMipmaps = false
+generateMipmaps = opt-in (off by default)
 ```
 
-The shared material is exactly:
+The shared material starts as:
 
 ```text
 THREE.MeshBasicMaterial({
@@ -217,14 +217,31 @@ THREE.MeshBasicMaterial({
 ```
 
 White avoids tinting; linear filtering avoids blocks; anisotropy can sharpen
-oblique dome sampling; clamp wrapping avoids edge bleed; no mipmaps avoids their
-memory and generation cost. One material path keeps color behavior identical
-across projections. Anisotropy is enabled by default and can be toggled live
-from the Performance section.
+oblique dome sampling; clamp wrapping avoids edge bleed. One material path keeps
+color behavior identical across projections. Anisotropy is enabled by default
+and can be toggled live from the Performance section.
 
-MSAA is enabled by default and its persisted toggle applies the next time the
+Mipmaps remain off by default because of their GPU cost and historical Quest
+artifacts, but can be enabled live as an experiment. On the optimized path,
+mipmaps are generated while uploading the back texture; the existing GPU fence
+must complete before that texture is promoted for sampling. This keeps partial
+mipmap chains away from the visible front texture and makes anisotropic
+filtering useful during minification.
+
+MSAA is disabled by default and its persisted toggle applies the next time the
 player opens because antialiasing is fixed when the WebGL context is created.
 Foveation defaults off and can be toggled live between levels 0 and 1.
+
+XR framebuffer scale is selectable at 1.0x, 1.3x, 1.5x, or 2.0x. Three.js
+consumes it when creating the projection layer, so an in-session selection is
+persisted and applies on the next XR entry. The diagnostics report the scale
+used by the active session rather than a pending selection.
+
+Optional video sharpening augments `MeshBasicMaterial` through
+`onBeforeCompile`; it does not replace the stock material or its color pipeline.
+The four-tap Laplacian samples adjacent source-video texels and operates after
+the stock video sRGB decode. 1x disables the shader branch; 2x, 3x, and 4x
+increase its strength and apply live.
 
 ## Optimized frame pipeline
 

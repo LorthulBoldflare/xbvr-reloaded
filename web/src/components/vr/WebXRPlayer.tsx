@@ -4,7 +4,7 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
-import { applyVideoAnisotropy, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
+import { applyVideoAnisotropy, applyVideoMipmap, applyVideoSharpen, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
 import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
@@ -14,16 +14,24 @@ import {
   EMPTY_DIAGNOSTICS,
   loadAnisotropyPreference,
   loadFoveationPreference,
+  loadMipmapPreference,
   loadMsaaPreference,
+  loadRenderScalePreference,
   loadRefreshPreference,
+  loadSharpenScalePreference,
   normalizeRates,
   rateBelow,
   saveAnisotropyPreference,
   saveFoveationPreference,
+  saveMipmapPreference,
   saveMsaaPreference,
+  saveRenderScalePreference,
   saveRefreshPreference,
+  saveSharpenScalePreference,
   unhealthyReason,
   type PerformanceDiagnostics,
+  type RenderScale,
+  type SharpenScale,
   type RefreshPreference,
   type VideoPerformanceSample,
   type XRPerformanceSample
@@ -68,11 +76,19 @@ export function WebXRPlayer({
   const [msaaEnabled, setMsaaEnabled] = useState(loadMsaaPreference)
   const [foveationEnabled, setFoveationEnabled] = useState(loadFoveationPreference)
   const [anisotropyEnabled, setAnisotropyEnabled] = useState(loadAnisotropyPreference)
+  const [mipmapEnabled, setMipmapEnabled] = useState(loadMipmapPreference)
+  const [renderScale, setRenderScaleState] = useState(loadRenderScalePreference)
+  const [sharpenScale, setSharpenScaleState] = useState(loadSharpenScalePreference)
   const [perfDiagnostics, setPerformance] = useState<PerformanceDiagnostics>(() => ({
     ...EMPTY_DIAGNOSTICS,
     preference: loadRefreshPreference(),
     sourceFps: file?.video_avgfps_val ?? 0,
-    codec: file?.video_codec_name ?? ''
+    codec: file?.video_codec_name ?? '',
+    msaa: msaaEnabled,
+    anisotropy: anisotropyEnabled,
+    mipmap: mipmapEnabled,
+    renderScale,
+    sharpenScale
   }))
 
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -96,6 +112,7 @@ export function WebXRPlayer({
   })
   const unhealthyWindowsRef = useRef(0)
   const settleUntilRef = useRef(0)
+  const appliedRenderScaleRef = useRef(renderScale)
 
   const queryClient = useQueryClient()
 
@@ -163,8 +180,37 @@ export function WebXRPlayer({
       const next = !enabled
       saveAnisotropyPreference(next)
       applyVideoAnisotropy(sceneRef.current, next)
+      setPerformance((p) => ({ ...p, anisotropy: next }))
       return next
     })
+  }, [])
+
+  const toggleMipmap = useCallback(() => {
+    setMipmapEnabled((enabled) => {
+      const next = !enabled
+      saveMipmapPreference(next)
+      applyVideoMipmap(sceneRef.current, next)
+      setPerformance((p) => ({ ...p, mipmap: next }))
+      return next
+    })
+  }, [])
+
+  const setRenderScale = useCallback((scale: RenderScale) => {
+    saveRenderScalePreference(scale)
+    setRenderScaleState(scale)
+    const xr = sceneRef.current?.renderer?.xr
+    if (!xr?.isPresenting) {
+      xr?.setFramebufferScaleFactor?.(scale)
+      appliedRenderScaleRef.current = scale
+      setPerformance((p) => ({ ...p, renderScale: scale }))
+    }
+  }, [])
+
+  const setSharpenScale = useCallback((scale: SharpenScale) => {
+    saveSharpenScalePreference(scale)
+    setSharpenScaleState(scale)
+    applyVideoSharpen(sceneRef.current, scale)
+    setPerformance((p) => ({ ...p, sharpenScale: scale }))
   }, [])
 
   // ---- playback actions ----------------------------------------------------
@@ -230,6 +276,25 @@ export function WebXRPlayer({
       cancelled = true
     }
   }, [])
+
+  // Framebuffer scale is consumed when three.js creates the XR projection
+  // layer, so apply it before the session starts. A pending in-session choice
+  // is applied on exit for the next entry.
+  useEffect(() => {
+    if (!ready) return
+    const scene = sceneRef.current
+    if (!scene) return
+    const apply = () => {
+      const xr = scene.renderer?.xr
+      if (!xr || xr.isPresenting) return
+      xr.setFramebufferScaleFactor?.(renderScale)
+      appliedRenderScaleRef.current = renderScale
+      setPerformance((p) => ({ ...p, renderScale }))
+    }
+    if (scene.hasLoaded) apply()
+    else scene.addEventListener('renderstart', apply, { once: true })
+    return () => scene.removeEventListener('renderstart', apply)
+  }, [ready, renderScale])
 
   // ---- video element wiring -------------------------------------------------
   // Reload on file change (the src attribute itself is bound in JSX; same URL
@@ -362,6 +427,10 @@ export function WebXRPlayer({
           sourceFps: file?.video_avgfps_val ?? 0,
           codec: file?.video_codec_name ?? '',
           foveation: scene.renderer?.xr?.getFoveation?.() ?? (foveationEnabled ? 1 : 0),
+          renderScale: appliedRenderScaleRef.current,
+          anisotropy: anisotropyEnabled,
+          mipmap: mipmapEnabled,
+          sharpenScale,
           lastReason: ''
         }))
         if (target) void requestRefreshRate(session, target)
@@ -370,6 +439,9 @@ export function WebXRPlayer({
     const onExit = () => {
       videoRef.current?.pause()
       cursorRef.current?.setAttribute('raycaster', 'enabled', true)
+      scene.renderer?.xr?.setFramebufferScaleFactor?.(renderScale)
+      appliedRenderScaleRef.current = renderScale
+      setPerformance((p) => ({ ...p, renderScale }))
     }
     scene.addEventListener('enter-vr', onEnter)
     scene.addEventListener('exit-vr', onExit)
@@ -378,7 +450,7 @@ export function WebXRPlayer({
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
-  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, requestRefreshRate])
+  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, anisotropyEnabled, mipmapEnabled, renderScale, sharpenScale, requestRefreshRate])
 
   // Combine XR cadence samples with decode/presentation quality and run the
   // downward-only Auto policy. New sessions restart at the highest rate.
@@ -581,6 +653,9 @@ export function WebXRPlayer({
     msaaEnabled,
     foveationEnabled,
     anisotropyEnabled,
+    mipmapEnabled,
+    renderScale,
+    sharpenScale,
     performance: perfDiagnostics
   }
   const panelActions: PanelActions = {
@@ -600,7 +675,10 @@ export function WebXRPlayer({
     setRefreshPreference,
     toggleMsaa,
     toggleFoveation,
-    toggleAnisotropy
+    toggleAnisotropy,
+    toggleMipmap,
+    setRenderScale,
+    setSharpenScale
   }
 
   const raycastObjects = uiVisible ? '.interactive, .dome' : '.dome'
