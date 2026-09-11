@@ -15,33 +15,35 @@ export const LAYOUT = {
   controlOpacity: 0.88,
   tooltipOpacity: 0.88,
   countdownOpacity: 0.8,
-  pad: 0.06,
-  rowGap: 0.02,
+  pad: 0.07,
+  rowGap: 0.018,
 
   headerRowH: 0.13,
-  opacityRowH: 0.13,
+  opacityRowH: 0.09,
   seekRowH: 0.16,
-  transportRowH: 0.15,
-  sectionRowH: 0.11,
-  cueGridH: 0.28, // 2 rows of cuepoint chips
-  projGridH: 0.28, // 2 rows of projection option chips
-  fovZoomRowH: 0.12,
-  refreshRowH: 0.13,
-  renderToggleRowH: 0.13,
-  qualityScaleRowH: 0.13,
+  transportRowH: 0.11,
+  sectionRowH: 0.085,
+  cueGridH: 0.2, // 2 rows of cuepoint chips
+  projGridH: 0.2, // 2 rows of projection option chips
+  fovZoomRowH: 0.095,
+  refreshRowH: 0.09,
+  renderToggleRowH: 0.09,
+  qualityScaleRowH: 0.09,
   diagnosticsH: 0.34,
 
-  btn: 0.11, // square icon button
-  btnIcon: 0.07, // icon plane inside a button
-  textBtnW: 0.3,
-  textBtnH: 0.1,
+  // Compact controls are about half the original visual area, rather than half
+  // each dimension. This keeps WebUI-like pill labels readable in a headset.
+  btn: 0.075,
+  btnIcon: 0.045,
+  textBtnW: 0.22,
+  textBtnH: 0.07,
 
   seekW: 1.7,
   seekBgH: 0.045,
   seekHitH: 0.12, // invisible hit target is taller than the bar
 
-  chipW: 0.4,
-  chipH: 0.115,
+  chipW: 0.34,
+  chipH: 0.075,
   chipGap: 0.025,
 
   // z layering inside the panel (avoid z-fighting)

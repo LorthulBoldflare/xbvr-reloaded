@@ -78,6 +78,8 @@ export function ControlsPanel({
   const [perfOpen, setPerfOpen] = useState(false)
 
   const contentW = LAYOUT.panelWidth - 2 * LAYOUT.pad
+  const pillH = 0.07
+  const pillGap = 0.035
   const cuepoints: VRCuepoint[] = (scene?.cuepoints ?? []).map((c) => ({ name: c.name, time_start: c.time_start }))
   const cuePages = Math.max(1, Math.ceil(cuepoints.length / CUE_PAGE))
   const cuePageClamped = Math.min(cuePage, cuePages - 1)
@@ -88,9 +90,9 @@ export function ControlsPanel({
     <>
       {scene && (
         <>
-          <VRStars position={[-contentW / 2 + 0.24, 0, LAYOUT.zWidget]} rating={scene.star_rating} onRate={actions.rate} theme={theme} />
+          <VRStars position={[-contentW / 2 + 0.25, 0, LAYOUT.zWidget]} rating={scene.star_rating} onRate={actions.rate} theme={theme} />
           <VRButton
-            position={[-contentW / 2 + 0.56, 0, LAYOUT.zWidget]}
+            position={[-contentW / 2 + 0.57, 0, LAYOUT.zWidget]}
             icon="heart"
             active={scene.favourite}
             activeColor={theme.danger}
@@ -99,7 +101,7 @@ export function ControlsPanel({
             theme={theme}
           />
           <VRButton
-            position={[-contentW / 2 + 0.69, 0, LAYOUT.zWidget]}
+            position={[-contentW / 2 + 0.68, 0, LAYOUT.zWidget]}
             icon="bookmark"
             active={scene.watchlist}
             activeColor={theme.ok}
@@ -111,9 +113,10 @@ export function ControlsPanel({
       )}
       {state.isARMode && (
         <VRButton
-          position={[contentW / 2 - 0.55, 0, LAYOUT.zWidget]}
-          width={0.42}
-          label={state.transparencyEnabled ? 'TRANSPARENT ON' : 'TRANSPARENT'}
+          position={[contentW / 2 - 0.4, 0, LAYOUT.zWidget]}
+          width={0.38}
+          height={pillH}
+          label={state.transparencyEnabled ? 'TRANSPARENCY ON' : 'TRANSPARENCY'}
           active={state.transparencyEnabled}
           activeColor={theme.ok}
           onClick={actions.toggleTransparency}
@@ -121,8 +124,9 @@ export function ControlsPanel({
         />
       )}
       <VRButton
-        position={[contentW / 2 - 0.16, 0, LAYOUT.zWidget]}
-        width={0.32}
+        position={[contentW / 2 - 0.1, 0, LAYOUT.zWidget]}
+        width={0.18}
+        height={pillH}
         label="✕ EXIT"
         onClick={actions.exit}
         theme={theme}
@@ -137,20 +141,23 @@ export function ControlsPanel({
     <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} theme={theme} />
   )
 
+  const opacityPillW = 0.2
+  const opacityGroupW = AR_OPACITIES.length * opacityPillW + (AR_OPACITIES.length - 1) * pillGap
   const opacityRow = (
     <>
-      <a-text value="OPACITY" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.24 0.24 0.24" position={`-0.62 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      <a-text value="VIDEO OPACITY" align="left" anchor="left" baseline="center" color={theme.muted} scale="0.2 0.2 0.2" position={`${-contentW / 2 + 0.04} 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
       {AR_OPACITIES.map((opacity, i) => {
         const active = state.arOpacity === opacity
         return (
           <VRButton
             key={opacity}
-            position={[-0.55 + i * 0.27 + 0.125, 0, LAYOUT.zWidget]}
-            width={0.25}
-            height={0.1}
+            position={[contentW / 2 - opacityGroupW + opacityPillW / 2 + i * (opacityPillW + pillGap), 0, LAYOUT.zWidget]}
+            width={opacityPillW}
+            height={pillH}
             label={`${Math.round(opacity * 100)}%`}
             active={active}
             bg={active ? theme.accent : undefined}
+            activeColor={theme.accentFg}
             onClick={() => actions.setAROpacity(opacity)}
             theme={theme}
           />
@@ -159,17 +166,25 @@ export function ControlsPanel({
     </>
   )
 
-  // --- transport row: -10s / play-pause / +10s / recenter, play at x=0
-  // half-widths: seekBtn 0.17, playBtn 0.065, recenterBtn 0.055, gaps 0.03
-  const tb = 0.34
-  const gap = 0.03
+  // --- transport row: compact, centered WebUI-style pills
+  const tb = 0.22
+  const playSize = 0.09
+  const transportGap = 0.035
+  const transportItems = [tb, playSize, tb, LAYOUT.btn]
+  const transportW = transportItems.reduce((sum, w) => sum + w, 0) + transportGap * (transportItems.length - 1)
+  const transportCenters: number[] = []
+  let transportX = -transportW / 2
+  for (const width of transportItems) {
+    transportCenters.push(transportX + width / 2)
+    transportX += width + transportGap
+  }
   const transportRow = (
     <>
-      <VRButton position={[-(0.065 + gap + tb / 2), 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="-10s" onClick={() => actions.seekBy(-10)} theme={theme} />
+      <VRButton position={[transportCenters[0], 0, LAYOUT.zWidget]} width={tb} height={pillH} label="-10s" onClick={() => actions.seekBy(-10)} theme={theme} />
       <VRButton
-        position={[0, 0, LAYOUT.zWidget]}
-        width={0.13}
-        height={0.13}
+        position={[transportCenters[1], 0, LAYOUT.zWidget]}
+        width={playSize}
+        height={playSize}
         icon={state.playing ? 'pause' : 'play'}
         iconFilled
         iconColor={theme.accentFg}
@@ -177,8 +192,8 @@ export function ControlsPanel({
         onClick={actions.togglePlay}
         theme={theme}
       />
-      <VRButton position={[0.065 + gap + tb / 2, 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="+10s" onClick={() => actions.seekBy(10)} theme={theme} />
-      <VRButton position={[0.065 + gap + tb + gap + 0.055, 0, LAYOUT.zWidget]} icon="recenter" onClick={actions.recenter} theme={theme} />
+      <VRButton position={[transportCenters[2], 0, LAYOUT.zWidget]} width={tb} height={pillH} label="+10s" onClick={() => actions.seekBy(10)} theme={theme} />
+      <VRButton position={[transportCenters[3], 0, LAYOUT.zWidget]} icon="recenter" onClick={actions.recenter} theme={theme} />
     </>
   )
 
@@ -193,8 +208,8 @@ export function ControlsPanel({
       width={contentW}
     />
   )
-  const chipW = 0.38
-  const chipGap = 0.02
+  const chipW = 0.34
+  const chipGap = 0.035
   const gridW = 4 * chipW + 3 * chipGap
   const cueGrid = (
     <>
@@ -204,7 +219,7 @@ export function ControlsPanel({
         return (
           <VRButton
             key={cuePageClamped * CUE_PAGE + i}
-            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap) - 0.06, LAYOUT.cueGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.025), LAYOUT.zWidget]}
+            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap) - 0.06, LAYOUT.cueGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.035), LAYOUT.zWidget]}
             width={chipW}
             height={LAYOUT.chipH}
             label={c.name.length > 14 ? c.name.slice(0, 13) + '…' : c.name}
@@ -218,8 +233,8 @@ export function ControlsPanel({
         <>
           <VRButton
             position={[contentW / 2 - 0.055, LAYOUT.cueGridH / 2 - 0.055, LAYOUT.zWidget]}
-            width={0.09}
-            height={0.1}
+            width={LAYOUT.btn}
+            height={LAYOUT.btn}
             icon="up"
             disabled={cuePageClamped === 0}
             onClick={() => setCuePage((p) => Math.max(0, p - 1))}
@@ -227,8 +242,8 @@ export function ControlsPanel({
           />
           <VRButton
             position={[contentW / 2 - 0.055, -LAYOUT.cueGridH / 2 + 0.055, LAYOUT.zWidget]}
-            width={0.09}
-            height={0.1}
+            width={LAYOUT.btn}
+            height={LAYOUT.btn}
             icon="down"
             disabled={cuePageClamped >= cuePages - 1}
             onClick={() => setCuePage((p) => Math.min(cuePages - 1, p + 1))}
@@ -269,12 +284,13 @@ export function ControlsPanel({
         return (
           <VRButton
             key={opt.label}
-            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap), LAYOUT.projGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.025), LAYOUT.zWidget]}
+            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap), LAYOUT.projGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.035), LAYOUT.zWidget]}
             width={chipW}
             height={LAYOUT.chipH}
             label={opt.label}
             active={active}
             bg={active ? theme.accent : undefined}
+            activeColor={theme.accentFg}
             iconColor={active ? theme.accentFg : undefined}
             onClick={() => actions.setProjection(opt.value)}
             theme={theme}
@@ -316,20 +332,22 @@ export function ControlsPanel({
 
   const perf = state.performance
   const refreshOptions: RefreshPreference[] = ['auto', ...perf.supportedRates]
+  const refreshWidths = refreshOptions.map((rate) => (rate === 'auto' ? 0.28 : 0.2))
+  const refreshTotalW = refreshWidths.reduce((sum, width) => sum + width, 0) + pillGap * Math.max(0, refreshWidths.length - 1)
   const refreshRow = (
     <>
-      <a-text value="REFRESH" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.25 0.25 0.25" position={`-0.64 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      <a-text value="REFRESH" align="left" anchor="left" baseline="center" color={theme.muted} scale="0.2 0.2 0.2" position={`${-contentW / 2 + 0.04} 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
       {refreshOptions.map((rate, i) => {
         const selected = perf.preference === rate
         const label = rate === 'auto' ? `Auto · ${Math.round(perf.activeRate ?? 0) || '—'}` : `${rate} Hz`
-        const w = rate === 'auto' ? 0.38 : 0.25
-        const priorWidth = refreshOptions.slice(0, i).reduce<number>((sum, r) => sum + (r === 'auto' ? 0.38 : 0.25) + 0.02, 0)
+        const w = refreshWidths[i]
+        const priorWidth = refreshWidths.slice(0, i).reduce((sum, width) => sum + width + pillGap, 0)
         return (
           <VRButton
             key={String(rate)}
-            position={[-0.55 + priorWidth + w / 2, 0, LAYOUT.zWidget]}
+            position={[contentW / 2 - refreshTotalW + priorWidth + w / 2, 0, LAYOUT.zWidget]}
             width={w}
-            height={0.1}
+            height={pillH}
             label={label}
             active={selected}
             bg={selected ? theme.accent : undefined}
@@ -357,8 +375,8 @@ export function ControlsPanel({
     { label: 'ANISO', active: state.anisotropyEnabled, toggle: actions.toggleAnisotropy },
     { label: 'MIPMAP', active: state.mipmapEnabled, toggle: actions.toggleMipmap }
   ]
-  const renderToggleW = 0.41
-  const renderToggleGap = 0.04
+  const renderToggleW = 0.36
+  const renderToggleGap = 0.05
   const renderToggleTotal = renderToggles.length * renderToggleW + (renderToggles.length - 1) * renderToggleGap
   const renderToggleRow = (
     <>
@@ -367,38 +385,44 @@ export function ControlsPanel({
           key={toggle.label}
           position={[-renderToggleTotal / 2 + renderToggleW / 2 + i * (renderToggleW + renderToggleGap), 0, LAYOUT.zWidget]}
           width={renderToggleW}
-          height={0.11}
-          label={`${toggle.label} ${toggle.active ? 'ON' : 'OFF'}`}
+          height={pillH}
+          label={toggle.label}
           sublabel={toggle.sublabel}
           active={toggle.active}
-          activeColor={theme.ok}
+          activeColor={theme.accentFg}
+          bg={toggle.active ? theme.ok : undefined}
           onClick={toggle.toggle}
           theme={theme}
         />
       ))}
     </>
   )
-  const qualityScaleRow = <T extends number>(label: string, options: readonly T[], selected: T, setValue: (scale: T) => void, digits: number) => (
+  const qualityScaleRow = <T extends number>(label: string, options: readonly T[], selected: T, setValue: (scale: T) => void, digits: number) => {
+    const optionW = 0.22
+    const groupW = options.length * optionW + (options.length - 1) * pillGap
+    return (
     <>
-      <a-text value={label} align="right" anchor="right" baseline="center" color={theme.muted} scale="0.24 0.24 0.24" position={`-0.56 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      <a-text value={label} align="left" anchor="left" baseline="center" color={theme.muted} scale="0.2 0.2 0.2" position={`${-contentW / 2 + 0.04} 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
       {options.map((scale, i) => {
         const active = selected === scale
         return (
           <VRButton
             key={scale}
-            position={[-0.47 + i * 0.31 + 0.14, 0, LAYOUT.zWidget]}
-            width={0.28}
-            height={0.1}
+            position={[contentW / 2 - groupW + optionW / 2 + i * (optionW + pillGap), 0, LAYOUT.zWidget]}
+            width={optionW}
+            height={pillH}
             label={`${scale.toFixed(digits)}x`}
             active={active}
             bg={active ? theme.accent : undefined}
+            activeColor={theme.accentFg}
             onClick={() => setValue(scale)}
             theme={theme}
           />
         )
       })}
     </>
-  )
+    )
+  }
   const renderScaleRow = qualityScaleRow('RESOLUTION', RENDER_SCALES, state.renderScale, actions.setRenderScale, 1)
   const sharpenScaleRow = qualityScaleRow('SHARPEN', SHARPEN_SCALES, state.sharpenScale, actions.setSharpenScale, 0)
   const fmt = (n: number | null | undefined, digits = 1) => (n == null || !isFinite(n) ? '—' : n.toFixed(digits))
@@ -434,7 +458,7 @@ export function ControlsPanel({
   const rowDefs: { key: string; h: number; node: React.ReactNode }[] = [
     { key: 'header', h: LAYOUT.headerRowH, node: headerRow }
   ]
-  if (state.isARMode) rowDefs.push({ key: 'opacity', h: LAYOUT.opacityRowH, node: opacityRow })
+  if (state.isARMode && state.transparencyEnabled) rowDefs.push({ key: 'opacity', h: LAYOUT.opacityRowH, node: opacityRow })
   rowDefs.push(
     { key: 'seek', h: LAYOUT.seekRowH, node: seekRow },
     { key: 'transport', h: LAYOUT.transportRowH, node: transportRow }

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { LAYOUT, fmtClock } from './layout'
-import { roundedRectSrc, circleSrc, type VrTheme } from './theme'
+import { roundedRectSrc, pillSrc, circleSrc, type VrTheme } from './theme'
 import { iconSrc } from './icons'
 
 /*
@@ -43,7 +43,10 @@ export function VRButton({
   activeColor,
   disabled = false,
   width,
-  height
+  height,
+  iconSize,
+  textScale = 0.18,
+  sublabelScale = 0.13
 }: {
   position: [number, number, number]
   icon?: string
@@ -61,6 +64,9 @@ export function VRButton({
   disabled?: boolean
   width?: number
   height?: number
+  iconSize?: number
+  textScale?: number
+  sublabelScale?: number
 }) {
   const ref = useRef<any>(null)
   useEntityClick(ref, onClick, disabled)
@@ -69,7 +75,7 @@ export function VRButton({
   const h = height ?? LAYOUT.btn
   const base = disabled ? theme.surface3 : (bg ?? theme.surface3)
   const iColor = iconColor ?? (active && activeColor ? activeColor : theme.fg)
-  const matSrc = roundedRectSrc()
+  const matSrc = pillSrc(w, h)
   const matColor = primary ? theme.accent : base
 
   return (
@@ -83,8 +89,8 @@ export function VRButton({
     >
       {icon && (
         <a-plane
-          width={Math.min(LAYOUT.btnIcon, h * 0.7)}
-          height={Math.min(LAYOUT.btnIcon, h * 0.7)}
+          width={iconSize ?? Math.min(LAYOUT.btnIcon, h * 0.7)}
+          height={iconSize ?? Math.min(LAYOUT.btnIcon, h * 0.7)}
           position="0 0 0.002"
           material={`shader: flat; src: ${iconSrc(icon, iColor, iconFilled || active)}; transparent: true`}
         />
@@ -96,8 +102,8 @@ export function VRButton({
           anchor="center"
           baseline="center"
           color={active && activeColor ? activeColor : theme.fg}
-          scale="0.3 0.3 0.3"
-          position={`0 ${sublabel ? 0.024 : 0} 0.002`}
+          scale={`${textScale} ${textScale} ${textScale}`}
+          position={`0 ${sublabel ? h * 0.2 : 0} 0.002`}
           font={LAYOUT.font}
         />
       )}
@@ -108,8 +114,8 @@ export function VRButton({
           anchor="center"
           baseline="center"
           color={theme.muted}
-          scale="0.2 0.2 0.2"
-          position="0 -0.03 0.002"
+          scale={`${sublabelScale} ${sublabelScale} ${sublabelScale}`}
+          position={`0 ${-h * 0.24} 0.002`}
           font={LAYOUT.font}
         />
       )}
@@ -397,6 +403,7 @@ export function VRStars({
           position={[(i - 3) * (size + gap), 0, 0]}
           width={size}
           height={size}
+          iconSize={size * 0.7}
           icon="star"
           iconFilled={i <= Math.floor(rating)}
           iconColor={i <= Math.floor(rating) ? theme.warn : theme.muted}

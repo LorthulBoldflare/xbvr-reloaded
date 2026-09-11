@@ -83,6 +83,23 @@ export function roundedRectSrc(): string {
   })
 }
 
+// Aspect-aware capsule texture for WebUI-style rounded-full controls. A unique
+// canvas per aspect ratio preserves circular end caps instead of stretching one
+// rounded rectangle across every button shape.
+export function pillSrc(width: number, height: number): string {
+  const ratio = Math.max(1, width / height)
+  const canvasW = 256
+  const canvasH = Math.max(24, Math.round(canvasW / ratio))
+  const id = `xbvr-vr-pill-${canvasW}-${canvasH}`
+  return registerCanvas(id, canvasW, canvasH, (ctx) => {
+    const inset = 3
+    ctx.fillStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.roundRect(inset, inset, canvasW - inset * 2, canvasH - inset * 2, (canvasH - inset * 2) / 2)
+    ctx.fill()
+  })
+}
+
 // White circle texture (seekbar thumb / small dots).
 export function circleSrc(): string {
   return registerCanvas('xbvr-vr-circle-white', 64, 64, (ctx) => {

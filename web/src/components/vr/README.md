@@ -88,9 +88,16 @@ those artifacts must not be treated as solved here.
   pruning, and resume eligibility rules.
 
 AR-capable devices offer only immersive AR; otherwise VR-capable devices offer
-only immersive VR. The AR panel adds a transparency toggle and a persisted
-10/33/50/65/100% video-opacity selector. VR mode keeps the video opaque and does
-not show those controls.
+only immersive VR. The AR panel adds a transparency toggle; enabling it reveals
+a persisted 10/33/50/75% video-opacity selector. Disabling transparency hides
+the selector and restores opaque video. VR mode keeps the video opaque and does
+not show either control.
+
+Panel controls follow the WebUI's compact pill language: muted surface pills,
+purple selected values, green enabled toggles, consistent internal text scale,
+and explicit gaps between hit targets. The rating stars and seek bar retain
+their original target sizes. Other controls use approximately half their former
+visual area while retaining readable labels and non-overlapping hit targets.
 
 ## Maintenance Invariants
 
