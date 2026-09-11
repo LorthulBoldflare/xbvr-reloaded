@@ -223,8 +223,10 @@ All values are estimates, not a profiler trace.
 - `sourceFps`: average fps from XBVR file metadata, not live throughput.
 - `codec`: metadata codec name, without all profile, bit-depth, level, bitrate,
   or decoder-path details needed for capacity analysis.
-- `foveation`: `renderer.xr.getFoveation()` sampled on session entry. The scene
-  requests level 1 and disables antialiasing. It does not measure GPU savings.
+- `foveation`: `renderer.xr.getFoveation()` sampled on session entry and updated
+  when the Performance toggle changes. It does not measure GPU savings.
+- The Performance section persists MSAA, foveation, and anisotropy toggles.
+  MSAA applies on the next player open; foveation and anisotropy apply live.
 - `videoWidth` and `videoHeight`: current HTML video intrinsic dimensions. Zero
   usually means metadata is not ready.
 
@@ -284,8 +286,8 @@ black rectangles unless on-device evidence demonstrates a common cause.
 
 The high-poly raycast was a real CPU bottleneck and is fixed by the proxy. It is
 not accurate to conclude that remaining artifacts are CPU-bound. The scene has
-limited geometry, no MSAA, maximum requested foveation, shared textures, and
-reduced tessellation, but app CPU work has not been profiled away.
+limited geometry, configurable MSAA and foveation, shared textures, and reduced
+tessellation, but app CPU work has not been profiled away.
 
 A-Frame ticks, proxy raycasters, browser callbacks, and driver calls that block
 the main thread remain possible CPU contributors. GPU bandwidth, decoder

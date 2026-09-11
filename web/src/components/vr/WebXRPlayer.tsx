@@ -4,7 +4,7 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
-import { loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
+import { applyVideoAnisotropy, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
 import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
@@ -12,9 +12,15 @@ import { ControlsPanel, type PanelActions, type PanelState } from './ControlsPan
 import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
 import {
   EMPTY_DIAGNOSTICS,
+  loadAnisotropyPreference,
+  loadFoveationPreference,
+  loadMsaaPreference,
   loadRefreshPreference,
   normalizeRates,
   rateBelow,
+  saveAnisotropyPreference,
+  saveFoveationPreference,
+  saveMsaaPreference,
   saveRefreshPreference,
   unhealthyReason,
   type PerformanceDiagnostics,
@@ -59,6 +65,9 @@ export function WebXRPlayer({
   // shifted). See the rig markup below.
   const [zoomDist, setZoomDist] = useState(0)
   const [recenterCountdown, setRecenterCountdown] = useState<number | null>(null)
+  const [msaaEnabled, setMsaaEnabled] = useState(loadMsaaPreference)
+  const [foveationEnabled, setFoveationEnabled] = useState(loadFoveationPreference)
+  const [anisotropyEnabled, setAnisotropyEnabled] = useState(loadAnisotropyPreference)
   const [perfDiagnostics, setPerformance] = useState<PerformanceDiagnostics>(() => ({
     ...EMPTY_DIAGNOSTICS,
     preference: loadRefreshPreference(),
@@ -130,6 +139,33 @@ export function WebXRPlayer({
     const rate = pref === 'auto' ? rates[0] : rates.find((r) => Math.abs(r - pref) < 0.5)
     if (rate) void requestRefreshRate(session, rate, pref === 'auto' ? '' : 'manual override')
   }, [requestRefreshRate])
+
+  const toggleMsaa = useCallback(() => {
+    setMsaaEnabled((enabled) => {
+      saveMsaaPreference(!enabled)
+      return !enabled
+    })
+  }, [])
+
+  const toggleFoveation = useCallback(() => {
+    setFoveationEnabled((enabled) => {
+      const next = !enabled
+      saveFoveationPreference(next)
+      const xr = sceneRef.current?.renderer?.xr
+      xr?.setFoveation?.(next ? 1 : 0)
+      setPerformance((p) => ({ ...p, foveation: xr?.getFoveation?.() ?? (next ? 1 : 0) }))
+      return next
+    })
+  }, [])
+
+  const toggleAnisotropy = useCallback(() => {
+    setAnisotropyEnabled((enabled) => {
+      const next = !enabled
+      saveAnisotropyPreference(next)
+      applyVideoAnisotropy(sceneRef.current, next)
+      return next
+    })
+  }, [])
 
   // ---- playback actions ----------------------------------------------------
   const seekTo = useCallback((t: number) => {
@@ -325,7 +361,7 @@ export function WebXRPlayer({
           activeRate: session?.frameRate ?? target ?? null,
           sourceFps: file?.video_avgfps_val ?? 0,
           codec: file?.video_codec_name ?? '',
-          foveation: scene.renderer?.xr?.getFoveation?.() ?? 1,
+          foveation: scene.renderer?.xr?.getFoveation?.() ?? (foveationEnabled ? 1 : 0),
           lastReason: ''
         }))
         if (target) void requestRefreshRate(session, target)
@@ -342,7 +378,7 @@ export function WebXRPlayer({
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
-  }, [ready, file?.video_avgfps_val, file?.video_codec_name, requestRefreshRate])
+  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, requestRefreshRate])
 
   // Combine XR cadence samples with decode/presentation quality and run the
   // downward-only Auto policy. New sessions restart at the highest rate.
@@ -542,6 +578,9 @@ export function WebXRPlayer({
     isFisheye: cfg.kind === 'fisheye',
     fov: cfg.kind === 'fisheye' ? (effectiveFov ?? (cfg as FisheyeConfig).fov) : 0,
     zoomDist,
+    msaaEnabled,
+    foveationEnabled,
+    anisotropyEnabled,
     performance: perfDiagnostics
   }
   const panelActions: PanelActions = {
@@ -558,7 +597,10 @@ export function WebXRPlayer({
       setFov((f) => Math.min(FOV_MAX, Math.max(FOV_MIN, (f ?? (cfg as FisheyeConfig).fov) + d)))
     },
     zoomBy: (d) => setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP))),
-    setRefreshPreference
+    setRefreshPreference,
+    toggleMsaa,
+    toggleFoveation,
+    toggleAnisotropy
   }
 
   const raycastObjects = uiVisible ? '.interactive, .dome' : '.dome'
@@ -583,11 +625,17 @@ export function WebXRPlayer({
       {!ready && (
         <div className="flex h-full w-full items-center justify-center text-sm text-muted">Loading VR…</div>
       )}
-      {/* antialias false: MSAA 4x on the XR projection layer is expensive on
-          mobile GPUs and the video content doesn't benefit; foveationLevel 1
-          (max) is the default, set explicitly for documentation. */}
+      {/* MSAA is fixed at WebGL context creation. Foveation is also initialized
+          here, but can be changed live through renderer.xr.setFoveation(). */}
       {ready && (
-        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1" xbvr-performance-monitor="interval: 4000" xbvr-video-frame-scheduler>
+        <a-scene
+          ref={sceneRef}
+          embedded
+          xr-mode-ui="enabled: true"
+          renderer={`antialias: ${msaaEnabled}; foveationLevel: ${foveationEnabled ? 1 : 0}`}
+          xbvr-performance-monitor="interval: 4000"
+          xbvr-video-frame-scheduler
+        >
           <a-camera position="0 1.6 0" stereocam="eye: left">
             {/* invisible gaze cursor: keeps the desktop mouse-click raycast
                 plumbing without rendering an aiming ring. Its raycaster is

@@ -21,6 +21,9 @@ export interface PanelState {
   isFisheye: boolean
   fov: number
   zoomDist: number // virtual dolly in meters (negative = zoom out)
+  msaaEnabled: boolean
+  foveationEnabled: boolean
+  anisotropyEnabled: boolean
   performance: PerformanceDiagnostics
 }
 
@@ -36,6 +39,9 @@ export interface PanelActions {
   fovBy(d: number): void
   zoomBy(d: number): void
   setRefreshPreference(v: RefreshPreference): void
+  toggleMsaa(): void
+  toggleFoveation(): void
+  toggleAnisotropy(): void
 }
 
 const CUE_PAGE = 8 // 4 x 2 grid
@@ -301,6 +307,32 @@ export function ControlsPanel({
       width={contentW}
     />
   )
+  const renderToggles = [
+    { label: 'MSAA', active: state.msaaEnabled, toggle: actions.toggleMsaa, sublabel: 'next open' },
+    { label: 'FOVEATION', active: state.foveationEnabled, toggle: actions.toggleFoveation },
+    { label: 'ANISOTROPY', active: state.anisotropyEnabled, toggle: actions.toggleAnisotropy }
+  ]
+  const renderToggleW = 0.5
+  const renderToggleGap = 0.04
+  const renderToggleTotal = renderToggles.length * renderToggleW + (renderToggles.length - 1) * renderToggleGap
+  const renderToggleRow = (
+    <>
+      {renderToggles.map((toggle, i) => (
+        <VRButton
+          key={toggle.label}
+          position={[-renderToggleTotal / 2 + renderToggleW / 2 + i * (renderToggleW + renderToggleGap), 0, LAYOUT.zWidget]}
+          width={renderToggleW}
+          height={0.11}
+          label={`${toggle.label} ${toggle.active ? 'ON' : 'OFF'}`}
+          sublabel={toggle.sublabel}
+          active={toggle.active}
+          activeColor={theme.ok}
+          onClick={toggle.toggle}
+          theme={theme}
+        />
+      ))}
+    </>
+  )
   const fmt = (n: number | null | undefined, digits = 1) => (n == null || !isFinite(n) ? '—' : n.toFixed(digits))
   const diagnosticLines = [
     `XR  ${perf.preference === 'auto' ? 'Auto' : 'Manual'} · ${fmt(perf.activeRate, 0)} Hz    actual ${fmt(perf.xr?.actualFps)} fps`,
@@ -345,7 +377,10 @@ export function ControlsPanel({
     if (perf.supportedRates.length > 0) rowDefs.push({ key: 'refresh', h: LAYOUT.refreshRowH, node: refreshRow })
   }
   rowDefs.push({ key: 'perf', h: LAYOUT.sectionRowH, node: perfHeader })
-  if (perfOpen) rowDefs.push({ key: 'perfdiag', h: LAYOUT.diagnosticsH, node: diagnosticsRow })
+  if (perfOpen) {
+    rowDefs.push({ key: 'render-toggles', h: LAYOUT.renderToggleRowH, node: renderToggleRow })
+    rowDefs.push({ key: 'perfdiag', h: LAYOUT.diagnosticsH, node: diagnosticsRow })
+  }
 
   const rowsTotal = rowDefs.reduce((a, r) => a + r.h, 0) + LAYOUT.rowGap * (rowDefs.length - 1)
   const panelH = rowsTotal + 2 * LAYOUT.pad

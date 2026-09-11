@@ -3,6 +3,9 @@
  * React/A-Frame so the thresholds and state transitions remain easy to audit.
  */
 export const REFRESH_PREF_KEY = 'xbvr-vr-refresh-rate'
+export const MSAA_PREF_KEY = 'xbvr-vr-msaa'
+export const FOVEATION_PREF_KEY = 'xbvr-vr-foveation'
+export const ANISOTROPY_PREF_KEY = 'xbvr-vr-anisotropy'
 
 export type RefreshPreference = 'auto' | number
 
@@ -63,6 +66,30 @@ export function saveRefreshPreference(pref: RefreshPreference) {
     // private mode/storage-full: preference persistence is best-effort
   }
 }
+
+function loadBooleanPreference(key: string, defaultValue: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? defaultValue : raw === 'true'
+  } catch {
+    return defaultValue
+  }
+}
+
+function saveBooleanPreference(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    // private mode/storage-full: preference persistence is best-effort
+  }
+}
+
+export const loadMsaaPreference = () => loadBooleanPreference(MSAA_PREF_KEY, true)
+export const saveMsaaPreference = (enabled: boolean) => saveBooleanPreference(MSAA_PREF_KEY, enabled)
+export const loadFoveationPreference = () => loadBooleanPreference(FOVEATION_PREF_KEY, false)
+export const saveFoveationPreference = (enabled: boolean) => saveBooleanPreference(FOVEATION_PREF_KEY, enabled)
+export const loadAnisotropyPreference = () => loadBooleanPreference(ANISOTROPY_PREF_KEY, true)
+export const saveAnisotropyPreference = (enabled: boolean) => saveBooleanPreference(ANISOTROPY_PREF_KEY, enabled)
 
 export function rateBelow(rates: number[], current: number): number | null {
   const idx = rates.findIndex((r) => Math.abs(r - current) < 0.5)

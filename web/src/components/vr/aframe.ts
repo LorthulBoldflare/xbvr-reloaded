@@ -6,8 +6,24 @@
  * globals directly.
  */
 import { LAYOUT } from './layout'
+import { loadAnisotropyPreference } from './performance'
 
 export const VIDEO_ID = 'xbvr-vr-video'
+
+type SharedVideoResource = {
+  material: any
+  refs: number
+  promoteReadyFrame: () => void
+  submitStagedFrame: () => boolean
+  setAnisotropy: (enabled: boolean) => void
+  dispose: () => void
+}
+
+const sceneVideoResources = new WeakMap<any, Set<SharedVideoResource>>()
+
+export function applyVideoAnisotropy(sceneEl: any, enabled: boolean) {
+  sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setAnisotropy(enabled))
+}
 
 /*
  * xbvr-fisheye / xbvr-equirect — video dome geometry backed by one shared,
@@ -29,15 +45,7 @@ export const VIDEO_ID = 'xbvr-vr-video'
 function registerVideoDomeComponents(AFRAME: any) {
   const THREE = AFRAME.THREE
 
-  type SharedVideoResource = {
-    material: any
-    refs: number
-    promoteReadyFrame: () => void
-    submitStagedFrame: () => boolean
-    dispose: () => void
-  }
   const sharedVideoResources = new WeakMap<any, WeakMap<HTMLVideoElement, SharedVideoResource>>()
-  const sceneVideoResources = new WeakMap<any, Set<SharedVideoResource>>()
 
   const registerSceneResource = (sceneEl: any, resource: SharedVideoResource) => {
     let resources = sceneVideoResources.get(sceneEl)
@@ -55,13 +63,14 @@ function registerVideoDomeComponents(AFRAME: any) {
     if (resources.size === 0) sceneVideoResources.delete(sceneEl)
   }
 
-  const configureTexture = (texture: any) => {
+  const configureTexture = (texture: any, anisotropy: number) => {
     texture.colorSpace = THREE.SRGBColorSpace
     texture.minFilter = THREE.LinearFilter
     texture.magFilter = THREE.LinearFilter
     texture.wrapS = THREE.ClampToEdgeWrapping
     texture.wrapT = THREE.ClampToEdgeWrapping
     texture.generateMipmaps = false
+    texture.anisotropy = anisotropy
   }
 
   const createFlatMaterial = (texture: any) =>
@@ -88,6 +97,7 @@ function registerVideoDomeComponents(AFRAME: any) {
 
     const renderer = sceneEl.renderer
     const gl = renderer?.getContext?.()
+    let anisotropy = loadAnisotropyPreference() ? renderer?.capabilities?.getMaxAnisotropy?.() ?? 1 : 1
     const canBuffer =
       typeof globalThis.VideoFrame === 'function' &&
       typeof THREE.VideoFrameTexture === 'function' &&
@@ -101,13 +111,18 @@ function registerVideoDomeComponents(AFRAME: any) {
     // projection therefore keep sampling the previous complete frame.
     if (!canBuffer) {
       const texture = new THREE.VideoTexture(video)
-      configureTexture(texture)
+      configureTexture(texture, anisotropy)
       const material = createFlatMaterial(texture)
       const resource: SharedVideoResource = {
         material,
         refs: 1,
         promoteReadyFrame: () => {},
         submitStagedFrame: () => false,
+        setAnisotropy: (enabled) => {
+          anisotropy = enabled ? renderer?.capabilities?.getMaxAnisotropy?.() ?? 1 : 1
+          texture.anisotropy = anisotropy
+          texture.needsUpdate = true
+        },
         dispose: () => {
           material.dispose()
           texture.dispose()
@@ -119,7 +134,7 @@ function registerVideoDomeComponents(AFRAME: any) {
     }
 
     const textures = [new THREE.VideoFrameTexture(), new THREE.VideoFrameTexture()]
-    textures.forEach(configureTexture)
+    textures.forEach((texture) => configureTexture(texture, anisotropy))
     const material = createFlatMaterial(textures[0])
     let frontIndex = 0
     let staged: VideoFrame | null = null
@@ -148,7 +163,7 @@ function registerVideoDomeComponents(AFRAME: any) {
       if (callbackId) video.cancelVideoFrameCallback(callbackId)
       callbackId = 0
       fallbackTexture = new THREE.VideoTexture(video)
-      configureTexture(fallbackTexture)
+      configureTexture(fallbackTexture, anisotropy)
       material.map = fallbackTexture
     }
 
@@ -221,6 +236,17 @@ function registerVideoDomeComponents(AFRAME: any) {
           useFallback()
         }
         return true
+      },
+      setAnisotropy: (enabled) => {
+        anisotropy = enabled ? renderer?.capabilities?.getMaxAnisotropy?.() ?? 1 : 1
+        textures.forEach((texture: any) => {
+          texture.anisotropy = anisotropy
+          texture.needsUpdate = true
+        })
+        if (fallbackTexture) {
+          fallbackTexture.anisotropy = anisotropy
+          fallbackTexture.needsUpdate = true
+        }
       },
       dispose: () => {
         stopped = true

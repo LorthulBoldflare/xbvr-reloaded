@@ -198,6 +198,7 @@ All optimized and fallback textures use:
 colorSpace      = THREE.SRGBColorSpace
 minFilter       = THREE.LinearFilter
 magFilter       = THREE.LinearFilter
+anisotropy      = maximum supported, or 1 when disabled
 wrapS, wrapT    = THREE.ClampToEdgeWrapping
 generateMipmaps = false
 ```
@@ -215,9 +216,15 @@ THREE.MeshBasicMaterial({
 })
 ```
 
-White avoids tinting; linear filtering avoids blocks; clamp wrapping avoids
-edge bleed; no mipmaps avoids their memory and generation cost. One material
-path keeps color behavior identical across projections.
+White avoids tinting; linear filtering avoids blocks; anisotropy can sharpen
+oblique dome sampling; clamp wrapping avoids edge bleed; no mipmaps avoids their
+memory and generation cost. One material path keeps color behavior identical
+across projections. Anisotropy is enabled by default and can be toggled live
+from the Performance section.
+
+MSAA is enabled by default and its persisted toggle applies the next time the
+player opens because antialiasing is fixed when the WebGL context is created.
+Foveation defaults off and can be toggled live between levels 0 and 1.
 
 ## Optimized frame pipeline
 

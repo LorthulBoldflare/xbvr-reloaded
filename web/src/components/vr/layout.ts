@@ -26,6 +26,7 @@ export const LAYOUT = {
   projGridH: 0.28, // 2 rows of projection option chips
   fovZoomRowH: 0.12,
   refreshRowH: 0.13,
+  renderToggleRowH: 0.13,
   diagnosticsH: 0.26,
 
   btn: 0.11, // square icon button
