@@ -527,6 +527,41 @@ function registerSeekHoverComponent(AFRAME: any) {
   })
 }
 
+/* Actual XR render cadence, sampled from A-Frame's XR-driven tick loop. */
+function registerPerformanceMonitorComponent(AFRAME: any) {
+  if (AFRAME.components['xbvr-performance-monitor']) return
+  AFRAME.registerComponent('xbvr-performance-monitor', {
+    schema: { interval: { type: 'number', default: 4000 } },
+    init() {
+      this.startedAt = 0
+      this.deltas = [] as number[]
+    },
+    tick(time: number, delta: number) {
+      if (!this.el.is('vr-mode')) {
+        this.startedAt = 0
+        this.deltas.length = 0
+        return
+      }
+      if (!this.startedAt) this.startedAt = time
+      if (delta > 0 && delta < 500) this.deltas.push(delta)
+      const elapsed = time - this.startedAt
+      if (elapsed < this.data.interval || this.deltas.length === 0) return
+      const sorted = this.deltas.slice().sort((a: number, b: number) => a - b)
+      const sum = this.deltas.reduce((a: number, b: number) => a + b, 0)
+      this.el.emit('xbvr-performance-sample', {
+        actualFps: (this.deltas.length * 1000) / elapsed,
+        averageFrameMs: sum / this.deltas.length,
+        p95FrameMs: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+        worstFrameMs: sorted[sorted.length - 1],
+        frameCount: this.deltas.length,
+        elapsedMs: elapsed
+      })
+      this.startedAt = time
+      this.deltas.length = 0
+    }
+  })
+}
+
 // Hover highlight: swaps the entity's material color while raycast-hovered.
 function registerHoverableComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-hoverable']) return
@@ -567,6 +602,7 @@ export function loadAFrame(): Promise<any> {
       registerControllerVisibilityComponent(AFRAME)
       registerLaserDotComponent(AFRAME)
       registerSeekHoverComponent(AFRAME)
+      registerPerformanceMonitorComponent(AFRAME)
       return AFRAME
     })()
   }

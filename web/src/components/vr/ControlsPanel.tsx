@@ -5,6 +5,7 @@ import type { VrTheme } from './theme'
 import { roundedRectSrc } from './theme'
 import { VRButton, SectionHeader, VRSeekBar, VRStars, type VRCuepoint } from './widgets'
 import { PROJECTION_OPTIONS } from './dome'
+import type { PerformanceDiagnostics, RefreshPreference } from './performance'
 
 /*
  * ControlsPanel — the world-locked 3D control panel. Pure layout: it renders
@@ -20,6 +21,7 @@ export interface PanelState {
   isFisheye: boolean
   fov: number
   zoomDist: number // virtual dolly in meters (negative = zoom out)
+  performance: PerformanceDiagnostics
 }
 
 export interface PanelActions {
@@ -33,6 +35,7 @@ export interface PanelActions {
   setProjection(v: string | null): void
   fovBy(d: number): void
   zoomBy(d: number): void
+  setRefreshPreference(v: RefreshPreference): void
 }
 
 const CUE_PAGE = 8 // 4 x 2 grid
@@ -55,6 +58,7 @@ export function ControlsPanel({
   const [cueOpen, setCueOpen] = useState(false)
   const [cuePage, setCuePage] = useState(0)
   const [projOpen, setProjOpen] = useState(false)
+  const [perfOpen, setPerfOpen] = useState(false)
 
   const contentW = LAYOUT.panelWidth - 2 * LAYOUT.pad
   const cuepoints: VRCuepoint[] = (scene?.cuepoints ?? []).map((c) => ({ name: c.name, time_start: c.time_start }))
@@ -260,6 +264,70 @@ export function ControlsPanel({
     </>
   )
 
+  const perf = state.performance
+  const refreshOptions: RefreshPreference[] = ['auto', ...perf.supportedRates]
+  const refreshRow = (
+    <>
+      <a-text value="REFRESH" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.25 0.25 0.25" position={`-0.64 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      {refreshOptions.map((rate, i) => {
+        const selected = perf.preference === rate
+        const label = rate === 'auto' ? `Auto · ${Math.round(perf.activeRate ?? 0) || '—'}` : `${rate} Hz`
+        const w = rate === 'auto' ? 0.38 : 0.25
+        const priorWidth = refreshOptions.slice(0, i).reduce<number>((sum, r) => sum + (r === 'auto' ? 0.38 : 0.25) + 0.02, 0)
+        return (
+          <VRButton
+            key={String(rate)}
+            position={[-0.55 + priorWidth + w / 2, 0, LAYOUT.zWidget]}
+            width={w}
+            height={0.1}
+            label={label}
+            active={selected}
+            bg={selected ? theme.accent : undefined}
+            onClick={() => actions.setRefreshPreference(rate)}
+            theme={theme}
+          />
+        )
+      })}
+    </>
+  )
+
+  const perfHeader = (
+    <SectionHeader
+      position={[0, 0, LAYOUT.zRow]}
+      label="Performance"
+      open={perfOpen}
+      onToggle={() => setPerfOpen((o) => !o)}
+      theme={theme}
+      width={contentW}
+    />
+  )
+  const fmt = (n: number | null | undefined, digits = 1) => (n == null || !isFinite(n) ? '—' : n.toFixed(digits))
+  const diagnosticLines = [
+    `XR  ${perf.preference === 'auto' ? 'Auto' : 'Manual'} · ${fmt(perf.activeRate, 0)} Hz    actual ${fmt(perf.xr?.actualFps)} fps`,
+    `Frame  avg ${fmt(perf.xr?.averageFrameMs)} ms    p95 ${fmt(perf.xr?.p95FrameMs)} ms    max ${fmt(perf.xr?.worstFrameMs)} ms`,
+    `Video  ${(video.current?.videoWidth || 0)}×${(video.current?.videoHeight || 0)} · ${fmt(perf.sourceFps, 0)} fps · ${perf.codec || '—'}`,
+    `Present  ${fmt(perf.video?.presentedFps)} fps    foveation ${fmt(perf.foveation)}`,
+    `Decode  dropped ${perf.video?.droppedFrames ?? 0}/${perf.video?.totalFrames ?? 0} (${perf.video?.droppedRatio == null ? '—' : `${(perf.video.droppedRatio * 100).toFixed(2)}%`})`,
+    `Processing  ${fmt(perf.video?.processingMs)} ms    ${perf.lastReason ? `last drop: ${perf.lastReason}` : 'stable'}`
+  ]
+  const diagnosticsRow = (
+    <>
+      {diagnosticLines.map((line, i) => (
+        <a-text
+          key={line}
+          value={line}
+          align="left"
+          anchor="left"
+          baseline="center"
+          color={i === 0 ? theme.fg : theme.muted}
+          scale="0.22 0.22 0.22"
+          position={`${-contentW / 2 + 0.04} ${LAYOUT.diagnosticsH / 2 - 0.03 - i * 0.038} ${LAYOUT.zText}`}
+          font={LAYOUT.font}
+        />
+      ))}
+    </>
+  )
+
   // ---- assemble rows top-down ---------------------------------------------
   const rowDefs: { key: string; h: number; node: React.ReactNode }[] = [
     { key: 'header', h: LAYOUT.headerRowH, node: headerRow },
@@ -274,7 +342,10 @@ export function ControlsPanel({
   if (projOpen) {
     rowDefs.push({ key: 'projgrid', h: LAYOUT.projGridH, node: projGrid })
     rowDefs.push({ key: 'fovzoom', h: LAYOUT.fovZoomRowH, node: fovZoomRow })
+    if (perf.supportedRates.length > 0) rowDefs.push({ key: 'refresh', h: LAYOUT.refreshRowH, node: refreshRow })
   }
+  rowDefs.push({ key: 'perf', h: LAYOUT.sectionRowH, node: perfHeader })
+  if (perfOpen) rowDefs.push({ key: 'perfdiag', h: LAYOUT.diagnosticsH, node: diagnosticsRow })
 
   const rowsTotal = rowDefs.reduce((a, r) => a + r.h, 0) + LAYOUT.rowGap * (rowDefs.length - 1)
   const panelH = rowsTotal + 2 * LAYOUT.pad

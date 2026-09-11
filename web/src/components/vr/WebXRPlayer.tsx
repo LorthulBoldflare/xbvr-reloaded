@@ -10,6 +10,18 @@ import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
 import { ControlsPanel, type PanelActions, type PanelState } from './ControlsPanel'
 import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
+import {
+  EMPTY_DIAGNOSTICS,
+  loadRefreshPreference,
+  normalizeRates,
+  rateBelow,
+  saveRefreshPreference,
+  unhealthyReason,
+  type PerformanceDiagnostics,
+  type RefreshPreference,
+  type VideoPerformanceSample,
+  type XRPerformanceSample
+} from './performance'
 
 /*
  * WebXRPlayer — embedded A-Frame WebXR view of a scene file.
@@ -47,6 +59,12 @@ export function WebXRPlayer({
   // shifted). See the rig markup below.
   const [zoomDist, setZoomDist] = useState(0)
   const [recenterCountdown, setRecenterCountdown] = useState<number | null>(null)
+  const [perfDiagnostics, setPerformance] = useState<PerformanceDiagnostics>(() => ({
+    ...EMPTY_DIAGNOSTICS,
+    preference: loadRefreshPreference(),
+    sourceFps: file?.video_avgfps_val ?? 0,
+    codec: file?.video_codec_name ?? ''
+  }))
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const sceneRef = useRef<any>(null)
@@ -56,6 +74,19 @@ export function WebXRPlayer({
   const leftHandRef = useRef<any>(null)
   const cursorRef = useRef<any>(null)
   const recenterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const performanceRef = useRef(perfDiagnostics)
+  performanceRef.current = perfDiagnostics
+  const videoWindowRef = useRef({
+    qualityTotal: 0,
+    qualityDropped: 0,
+    callbackCount: 0,
+    skippedPresented: 0,
+    processingTotalMs: 0,
+    processingCount: 0,
+    startedAt: performance.now()
+  })
+  const unhealthyWindowsRef = useRef(0)
+  const settleUntilRef = useRef(0)
 
   const queryClient = useQueryClient()
 
@@ -76,6 +107,29 @@ export function WebXRPlayer({
     }
   })
   const toggle = useSceneToggle()
+
+  const requestRefreshRate = useCallback(async (session: any, rate: number, reason = '') => {
+    if (!session?.updateTargetFrameRate) return false
+    try {
+      await session.updateTargetFrameRate(rate)
+      settleUntilRef.current = performance.now() + 5000
+      unhealthyWindowsRef.current = 0
+      setPerformance((p) => ({ ...p, requestedRate: rate, activeRate: session.frameRate ?? rate, lastReason: reason || p.lastReason }))
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+
+  const setRefreshPreference = useCallback((pref: RefreshPreference) => {
+    saveRefreshPreference(pref)
+    setPerformance((p) => ({ ...p, preference: pref, lastReason: pref === 'auto' ? '' : 'manual override' }))
+    const session = sceneRef.current?.xrSession
+    if (!session) return
+    const rates = performanceRef.current.supportedRates
+    const rate = pref === 'auto' ? rates[0] : rates.find((r) => Math.abs(r - pref) < 0.5)
+    if (rate) void requestRefreshRate(session, rate, pref === 'auto' ? '' : 'manual override')
+  }, [requestRefreshRate])
 
   // ---- playback actions ----------------------------------------------------
   const seekTo = useCallback((t: number) => {
@@ -157,6 +211,35 @@ export function WebXRPlayer({
     return () => v.removeEventListener('timeupdate', cb)
   }, [onTimeUpdate])
 
+  // Observe decoded/presented video frames. Metadata collection only: no
+  // drawing or copying, so this does not add pressure to the 8K upload path.
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || !('requestVideoFrameCallback' in v)) return
+    let stopped = false
+    let id = 0
+    let lastPresented: number | null = null
+    const callback = (_now: number, metadata: VideoFrameCallbackMetadata) => {
+      if (stopped) return
+      const w = videoWindowRef.current
+      w.callbackCount += 1
+      if (lastPresented !== null && metadata.presentedFrames > lastPresented + 1) {
+        w.skippedPresented += metadata.presentedFrames - lastPresented - 1
+      }
+      lastPresented = metadata.presentedFrames
+      if (metadata.processingDuration != null) {
+        w.processingTotalMs += metadata.processingDuration * 1000
+        w.processingCount += 1
+      }
+      id = v.requestVideoFrameCallback(callback)
+    }
+    id = v.requestVideoFrameCallback(callback)
+    return () => {
+      stopped = true
+      v.cancelVideoFrameCallback(id)
+    }
+  }, [file?.id])
+
   // Playing state for the panel's play/pause icon.
   useEffect(() => {
     const v = videoRef.current
@@ -219,11 +302,33 @@ export function WebXRPlayer({
       placeTimer = setTimeout(() => {
         recenterDomeAtUser(scene, domeRigRef.current)
         placePanelAtCamera(panelRigRef.current, scene)
-        // Quest 2/3 support 120 Hz; A-Frame's own frame-rate request caps at
-        // 90 (renderer system), so override it after session start.
         const session = scene.xrSession
-        const rates = session?.supportedFrameRates
-        if (rates?.includes?.(120)) session.updateTargetFrameRate(120).catch(() => {})
+        const rates = normalizeRates(session?.supportedFrameRates)
+        const persisted = performanceRef.current.preference
+        const preference = persisted === 'auto' || rates.some((r) => Math.abs(r - persisted) < 0.5) ? persisted : 'auto'
+        const target = preference === 'auto' ? rates[0] : preference
+        const q = videoRef.current?.getVideoPlaybackQuality?.()
+        videoWindowRef.current = {
+          qualityTotal: q?.totalVideoFrames ?? 0,
+          qualityDropped: q?.droppedVideoFrames ?? 0,
+          callbackCount: 0,
+          skippedPresented: 0,
+          processingTotalMs: 0,
+          processingCount: 0,
+          startedAt: performance.now()
+        }
+        setPerformance((p) => ({
+          ...p,
+          supportedRates: rates,
+          preference,
+          requestedRate: target ?? session?.frameRate ?? null,
+          activeRate: session?.frameRate ?? target ?? null,
+          sourceFps: file?.video_avgfps_val ?? 0,
+          codec: file?.video_codec_name ?? '',
+          foveation: scene.renderer?.xr?.getFoveation?.() ?? 1,
+          lastReason: ''
+        }))
+        if (target) void requestRefreshRate(session, target)
       }, 100)
     }
     const onExit = () => {
@@ -237,7 +342,57 @@ export function WebXRPlayer({
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
-  }, [ready])
+  }, [ready, file?.video_avgfps_val, file?.video_codec_name, requestRefreshRate])
+
+  // Combine XR cadence samples with decode/presentation quality and run the
+  // downward-only Auto policy. New sessions restart at the highest rate.
+  useEffect(() => {
+    if (!ready) return
+    const scene = sceneRef.current
+    if (!scene) return
+    const onSample = (e: any) => {
+      const xr = e.detail as XRPerformanceSample
+      const v = videoRef.current
+      const w = videoWindowRef.current
+      const now = performance.now()
+      const elapsed = Math.max(1, now - w.startedAt)
+      const quality = v?.getVideoPlaybackQuality?.()
+      const totalFrames = quality ? Math.max(0, quality.totalVideoFrames - w.qualityTotal) : w.callbackCount + w.skippedPresented
+      const droppedFrames = quality ? Math.max(0, quality.droppedVideoFrames - w.qualityDropped) : w.skippedPresented
+      const videoSample: VideoPerformanceSample = {
+        presentedFps: (w.callbackCount * 1000) / elapsed,
+        skippedPresentedFrames: w.skippedPresented,
+        droppedFrames,
+        totalFrames,
+        droppedRatio: totalFrames > 0 ? droppedFrames / totalFrames : null,
+        processingMs: w.processingCount > 0 ? w.processingTotalMs / w.processingCount : null
+      }
+      videoWindowRef.current = {
+        qualityTotal: quality?.totalVideoFrames ?? 0,
+        qualityDropped: quality?.droppedVideoFrames ?? 0,
+        callbackCount: 0,
+        skippedPresented: 0,
+        processingTotalMs: 0,
+        processingCount: 0,
+        startedAt: now
+      }
+
+      const current = performanceRef.current
+      const requested = current.requestedRate ?? current.activeRate ?? 0
+      const reason = requested > 0 ? unhealthyReason(xr, videoSample, requested) : null
+      setPerformance((p) => ({ ...p, xr, video: videoSample, activeRate: scene.xrSession?.frameRate ?? p.activeRate }))
+      if (current.preference !== 'auto' || now < settleUntilRef.current || !reason || requested <= 0) {
+        if (!reason) unhealthyWindowsRef.current = 0
+        return
+      }
+      unhealthyWindowsRef.current += 1
+      if (unhealthyWindowsRef.current < 2) return
+      const lower = rateBelow(current.supportedRates, requested)
+      if (lower) void requestRefreshRate(scene.xrSession, lower, reason)
+    }
+    scene.addEventListener('xbvr-performance-sample', onSample)
+    return () => scene.removeEventListener('xbvr-performance-sample', onSample)
+  }, [ready, requestRefreshRate])
 
   // Dome click toggles the panel (drags are swallowed inside xbvr-drag).
   useEffect(() => {
@@ -386,7 +541,8 @@ export function WebXRPlayer({
     projectionLabel,
     isFisheye: cfg.kind === 'fisheye',
     fov: cfg.kind === 'fisheye' ? (effectiveFov ?? (cfg as FisheyeConfig).fov) : 0,
-    zoomDist
+    zoomDist,
+    performance: perfDiagnostics
   }
   const panelActions: PanelActions = {
     togglePlay,
@@ -401,7 +557,8 @@ export function WebXRPlayer({
       if (cfg.kind !== 'fisheye') return
       setFov((f) => Math.min(FOV_MAX, Math.max(FOV_MIN, (f ?? (cfg as FisheyeConfig).fov) + d)))
     },
-    zoomBy: (d) => setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP)))
+    zoomBy: (d) => setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP))),
+    setRefreshPreference
   }
 
   const raycaster = `objects: .interactive, .dome; far: 30`
@@ -429,7 +586,7 @@ export function WebXRPlayer({
           mobile GPUs and the video content doesn't benefit; foveationLevel 1
           (max) is the default, set explicitly for documentation. */}
       {ready && (
-        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1">
+        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1" xbvr-performance-monitor="interval: 4000">
           <a-camera position="0 1.6 0" stereocam="eye: left">
             {/* invisible gaze cursor: keeps the desktop mouse-click raycast
                 plumbing without rendering an aiming ring. Its raycaster is
