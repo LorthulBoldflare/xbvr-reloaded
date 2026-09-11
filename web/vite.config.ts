@@ -8,7 +8,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     outDir: 'dist',
-    chunkSizeWarningLimit: 1200,
+    // A-Frame is a deliberately lazy chunk (~1.32 MB, only loaded when the
+    // WebXR player first opens); raise the default so it doesn't warn.
+    chunkSizeWarningLimit: 1500,
   },
   server: {
     port: 5174,

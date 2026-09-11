@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { File } from '../api/types'
 import { getImageURL } from '../lib/image'
+import { WebXRPlayer } from './WebXRPlayer'
+import { GogglesIcon } from './icons'
 
 /*
- * ScenePlayer — flat <video> playback of a scene file.
+ * ScenePlayer — flat <video> playback of a scene file, with an optional
+ * in-component VR (WebXR) toggle that swaps the flat player for the embedded
+ * A-Frame WebXRPlayer view.
  *
  * REPLACEABLE SEAM: this component owns the actual media element. Callers
- * only pass a file + optional poster and receive time updates. To add a
- * WebXR/VR player later, swap the internals of this component (keeping the
- * props interface) — no caller changes needed.
+ * only pass a file + optional poster and receive time updates. The VR view is
+ * an internal swap (WebXRPlayer) keeping the props interface unchanged — no
+ * caller changes needed.
  */
 export function ScenePlayer({
   file,
@@ -28,6 +32,7 @@ export function ScenePlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [lastSkip, setLastSkip] = useState<number | null>(null)
+  const [vrMode, setVrMode] = useState(false)
 
   useEffect(() => {
     // Load a new source when the file changes.
@@ -55,27 +60,42 @@ export function ScenePlayer({
 
   return (
     <div className={className}>
-      <video
-        ref={videoRef}
-        controls
-        playsInline
-        poster={poster ? getImageURL(poster, '700,fit', posterContext) : undefined}
-        className="w-full rounded-xl bg-black"
-      >
-        <source src={`/api/dms/file/${file.id}?dnt=true`} />
-      </video>
+      {vrMode ? (
+        <WebXRPlayer file={file} onTimeUpdate={onTimeUpdate} />
+      ) : (
+        <video
+          ref={videoRef}
+          controls
+          playsInline
+          poster={poster ? getImageURL(poster, '700,fit', posterContext) : undefined}
+          className="w-full rounded-xl bg-black"
+        >
+          <source src={`/api/dms/file/${file.id}?dnt=true`} />
+        </video>
+      )}
       <div className="mt-1.5 flex flex-wrap justify-center gap-1">
-        {SKIPS.map((s) => (
-          <button
-            key={s}
-            onClick={() => skip(s)}
-            className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
-              lastSkip === s ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
-            }`}
-          >
-            {s > 0 ? `+${s}` : s}
-          </button>
-        ))}
+        {!vrMode &&
+          SKIPS.map((s) => (
+            <button
+              key={s}
+              onClick={() => skip(s)}
+              className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                lastSkip === s ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
+              }`}
+            >
+              {s > 0 ? `+${s}` : s}
+            </button>
+          ))}
+        <button
+          onClick={() => setVrMode((v) => !v)}
+          className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] ${
+            vrMode ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
+          }`}
+          title={vrMode ? 'Back to flat player' : 'View in VR (WebXR)'}
+        >
+          <GogglesIcon className="h-3.5 w-3.5" />
+          {vrMode ? 'Flat' : 'VR'}
+        </button>
       </div>
     </div>
   )
