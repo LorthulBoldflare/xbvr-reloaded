@@ -84,7 +84,7 @@ export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
       <a-entity
         key={eye}
         geometry="primitive: sphere; radius: 10; segmentsWidth: 8; segmentsHeight: 8"
-        material={`shader: flat; src: #${VIDEO_ID}; side: back`}
+        material={`shader: flat; src: #${VIDEO_ID}; side: back; npot: true`}
         xbvr-fisheye={`eye: ${eye}; fov: ${f}; src: #${VIDEO_ID}`}
       />
     )

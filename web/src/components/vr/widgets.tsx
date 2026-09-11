@@ -78,7 +78,7 @@ export function VRButton({
       class={disabled ? '' : 'interactive'}
       position={`${position[0]} ${position[1]} ${position[2]}`}
       geometry={`primitive: plane; width: ${w}; height: ${h}`}
-      material={`shader: flat; src: ${matSrc}; transparent: true; color: ${matColor}; opacity: ${disabled ? 0.35 : 0.95}`}
+      material={`shader: flat; src: ${matSrc}; transparent: true; color: ${matColor}; opacity: ${disabled ? 0.35 : LAYOUT.controlOpacity}`}
       xbvr-hoverable={disabled ? undefined : `color: ${matColor}; hover: ${primary ? theme.accentStrong : theme.accent}`}
     >
       {icon && (
@@ -141,7 +141,7 @@ export function SectionHeader({
       class="interactive"
       position={`${position[0]} ${position[1]} ${position[2]}`}
       geometry={`primitive: plane; width: ${width}; height: ${LAYOUT.sectionRowH}`}
-      material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface2}; opacity: 0.95`}
+      material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface2}; opacity: ${LAYOUT.controlOpacity}`}
       xbvr-hoverable={`color: ${theme.surface2}; hover: ${theme.accent}`}
     >
       <a-text value={label} align="left" anchor="left" baseline="center" color={theme.fg} scale="0.3 0.3 0.3" position={`${-width / 2 + 0.04} 0 0.002`} font={LAYOUT.font} />
@@ -177,6 +177,7 @@ export function VRSeekBar({
   const playedRef = useRef<any>(null)
   const remainRef = useRef<any>(null)
   const hoverRef = useRef<any>(null)
+  const hoverBgRef = useRef<any>(null)
   const hitRef = useRef<any>(null)
 
   // Synchronize from video events rather than window.requestAnimationFrame:
@@ -233,12 +234,12 @@ export function VRSeekBar({
     let scrubbing = false
     // Map the intersection to a fraction via LOCAL x on the hit plane —
     // intersection.uv mirrors when the ray hits the tilted plane's back face.
-    const fracAt = (e: any): number | null => {
-      const point = e.detail?.intersection?.point
+    const fracAtPoint = (point: any): number | null => {
       if (!point) return null
       const local = hit.object3D.worldToLocal(point.clone())
       return Math.max(0, Math.min(1, (local.x + W / 2) / W))
     }
+    const fracAt = (e: any): number | null => fracAtPoint(e.detail?.intersection?.point ?? e.detail?.point)
     const timeAt = (e: any): number | null => {
       const f = fracAt(e)
       if (f === null) return null
@@ -255,6 +256,10 @@ export function VRSeekBar({
       hov.object3D.position.x = -W / 2 + f * W
       hov.setAttribute('value', fmtClock(t))
       hov.setAttribute('visible', true)
+      if (hoverBgRef.current) {
+        hoverBgRef.current.object3D.position.x = -W / 2 + f * W
+        hoverBgRef.current.setAttribute('visible', true)
+      }
     }
     const onClick = (e: any) => {
       const t = timeAt(e)
@@ -276,18 +281,23 @@ export function VRSeekBar({
     const onLeave = () => {
       scrubbing = false
       hoverRef.current?.setAttribute('visible', false)
+      hoverBgRef.current?.setAttribute('visible', false)
     }
     hit.addEventListener('click', onClick)
     hit.addEventListener('mousedown', onDown)
     hit.addEventListener('mousemove', onMove)
     hit.addEventListener('mouseup', onUp)
     hit.addEventListener('mouseleave', onLeave)
+    hit.addEventListener('xbvr-seek-hover', onMove)
+    hit.addEventListener('xbvr-seek-hover-end', onLeave)
     return () => {
       hit.removeEventListener('click', onClick)
       hit.removeEventListener('mousedown', onDown)
       hit.removeEventListener('mousemove', onMove)
       hit.removeEventListener('mouseup', onUp)
       hit.removeEventListener('mouseleave', onLeave)
+      hit.removeEventListener('xbvr-seek-hover', onMove)
+      hit.removeEventListener('xbvr-seek-hover-end', onLeave)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duration, onSeekTo])
@@ -298,7 +308,7 @@ export function VRSeekBar({
       <a-plane
         width={W}
         height={H}
-        material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface3}; opacity: 0.95`}
+        material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface3}; opacity: ${LAYOUT.controlOpacity}`}
       />
       {/* progress fill, updated from the media element's time events */}
       <a-plane
@@ -327,7 +337,15 @@ export function VRSeekBar({
             material={`shader: flat; color: ${theme.warn}; opacity: 0.85; transparent: true`}
           />
         ))}
-      {/* hover time tooltip */}
+      {/* hover time tooltip (continuously driven by xbvr-seek-hover in XR) */}
+      <a-plane
+        ref={hoverBgRef}
+        visible="false"
+        width={0.26}
+        height={0.09}
+        position={`0 ${H / 2 + 0.075} 0.0025`}
+        material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface}; opacity: ${LAYOUT.tooltipOpacity}; depthWrite: false`}
+      />
       <a-text
         ref={hoverRef}
         value="--:--"
@@ -337,13 +355,14 @@ export function VRSeekBar({
         baseline="bottom"
         color={theme.fg}
         scale="0.3 0.3 0.3"
-        position={`0 ${H / 2 + 0.04} 0.003`}
+        position={`0 ${H / 2 + 0.075} 0.003`}
         font={LAYOUT.font}
       />
       {/* invisible, taller hit target (still raycastable) */}
       <a-plane
         ref={hitRef}
         class="interactive"
+        xbvr-seek-hover
         width={W}
         height={LAYOUT.seekHitH}
         position="0 0 0.004"

@@ -444,7 +444,7 @@ export function WebXRPlayer({
                 <a-plane
                   width="0.95"
                   height="0.24"
-                  material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface}; opacity: 0.92`}
+                  material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface}; opacity: ${LAYOUT.countdownOpacity}`}
                 />
                 <a-text
                   value={`Recentering in ${recenterCountdown}…`}
@@ -459,8 +459,22 @@ export function WebXRPlayer({
               </a-entity>
             )}
           </a-camera>
-          <a-entity ref={rightHandRef} laser-controls="hand: right" raycaster={laserRaycaster} xbvr-raycast-all-layers />
-          <a-entity ref={leftHandRef} laser-controls="hand: left" raycaster={laserRaycaster} xbvr-raycast-all-layers />
+          <a-entity
+            ref={rightHandRef}
+            laser-controls="hand: right"
+            raycaster={laserRaycaster}
+            xbvr-raycast-all-layers
+            xbvr-controller-visibility={`uiVisible: ${uiVisible}`}
+            xbvr-laser-dot={`color: ${theme.accentFg}`}
+          />
+          <a-entity
+            ref={leftHandRef}
+            laser-controls="hand: left"
+            raycaster={laserRaycaster}
+            xbvr-raycast-all-layers
+            xbvr-controller-visibility={`uiVisible: ${uiVisible}`}
+            xbvr-laser-dot={`color: ${theme.accentFg}`}
+          />
           {/* dome rig: position/rotation = drag/recenter/world-lock anchor */}
           <a-entity ref={domeRigRef} xbvr-drag>
             {/* Invisible low-poly hit proxy — the ONLY `.dome` raycast target.

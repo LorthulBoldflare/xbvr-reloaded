@@ -116,13 +116,32 @@ function registerFisheyeComponent(AFRAME: any) {
       mesh.geometry = geo
       mesh.frustumCulled = false
       mesh.layers.set(eye === 'right' ? 2 : eye === 'both' ? 0 : 1)
+      // Fisheye video textures must never generate mipmaps. The 8K video is
+      // updated every frame and transient invalid mip levels on Quest/Adreno
+      // can show up as black rectangular tiles. A-Frame assigns the map
+      // asynchronously, so enforce the stable video-texture settings now and
+      // again when materialvideoloadeddata fires.
+      this.stabilizeTexture = () => {
+        const map = mesh.material?.map
+        if (!map) return
+        map.generateMipmaps = false
+        map.minFilter = THREE.LinearFilter
+        map.magFilter = THREE.LinearFilter
+        map.wrapS = THREE.ClampToEdgeWrapping
+        map.wrapT = THREE.ClampToEdgeWrapping
+        map.needsUpdate = true
+      }
+      this.el.addEventListener('materialvideoloadeddata', this.stabilizeTexture)
+      this.stabilizeTexture()
     },
 
     teardown() {
       if (this.iv) clearInterval(this.iv)
       if (this.timeout) clearTimeout(this.timeout)
       if (this.applyUVs && this.video) this.video.removeEventListener('loadedmetadata', this.applyUVs)
+      if (this.stabilizeTexture) this.el.removeEventListener('materialvideoloadeddata', this.stabilizeTexture)
       this.applyUVs = null
+      this.stabilizeTexture = null
       this.video = null
       const mesh = this.el.getObject3D('mesh')
       if (mesh && this.originalGeometry) {
@@ -337,6 +356,137 @@ function registerRaycastAllLayersComponent(AFRAME: any) {
   })
 }
 
+/*
+ * xbvr-controller-visibility — model, laser, and endpoint cursor share one
+ * visibility state. They are visible while the panel is open or any button is
+ * held. tick() reapplies model visibility because Meta Touch controls may
+ * restore it during controller-presence updates.
+ */
+function registerControllerVisibilityComponent(AFRAME: any) {
+  if (AFRAME.components['xbvr-controller-visibility']) return
+  AFRAME.registerComponent('xbvr-controller-visibility', {
+    schema: { uiVisible: { type: 'boolean', default: true } },
+    init() {
+      this.pressed = new Set<number>()
+      this.onDown = (e: any) => this.pressed.add(e.detail?.id ?? -1)
+      this.onUp = (e: any) => this.pressed.delete(e.detail?.id ?? -1)
+      this.el.addEventListener('buttondown', this.onDown)
+      this.el.addEventListener('buttonup', this.onUp)
+    },
+    isVisible() {
+      return this.data.uiVisible || this.pressed.size > 0
+    },
+    tick() {
+      const visible = this.isVisible()
+      const model = this.el.getObject3D('mesh')
+      if (model) model.visible = visible
+      const line = this.el.getObject3D('line')
+      if (line) line.visible = visible
+      const dot = this.el.getObject3D('xbvr-laser-dot')
+      if (dot && !visible) dot.visible = false
+    },
+    remove() {
+      this.el.removeEventListener('buttondown', this.onDown)
+      this.el.removeEventListener('buttonup', this.onUp)
+    }
+  })
+}
+
+/*
+ * xbvr-laser-dot — a high-contrast marker at the nearest ray intersection.
+ * It is attached to the controller but positioned in controller-local space;
+ * depth testing is disabled so the marker remains readable over UI planes.
+ */
+function registerLaserDotComponent(AFRAME: any) {
+  if (AFRAME.components['xbvr-laser-dot']) return
+  const THREE = AFRAME.THREE
+  AFRAME.registerComponent('xbvr-laser-dot', {
+    schema: { color: { type: 'color', default: '#ffffff' } },
+    init() {
+      this.localPoint = new THREE.Vector3()
+      const material = new THREE.MeshBasicMaterial({
+        color: this.data.color,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false
+      })
+      this.dot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), material)
+      this.dot.visible = false
+      this.dot.renderOrder = 10000
+      this.el.setObject3D('xbvr-laser-dot', this.dot)
+    },
+    update() {
+      this.dot?.material.color.set(this.data.color)
+    },
+    tick() {
+      const visibility = this.el.components?.['xbvr-controller-visibility']
+      if (visibility && !visibility.isVisible()) {
+        this.dot.visible = false
+        return
+      }
+      const rc = this.el.components?.raycaster
+      const intersection = rc?.intersections?.[0]
+      if (!intersection) {
+        this.dot.visible = false
+        return
+      }
+      this.localPoint.copy(intersection.point)
+      this.el.object3D.worldToLocal(this.localPoint)
+      this.dot.position.copy(this.localPoint)
+      const radius = Math.max(0.012, Math.min(0.05, intersection.distance * 0.004))
+      this.dot.scale.setScalar(radius)
+      this.dot.visible = true
+    },
+    remove() {
+      this.el.removeObject3D('xbvr-laser-dot')
+      this.dot.geometry.dispose()
+      this.dot.material.dispose()
+    }
+  })
+}
+
+/*
+ * xbvr-seek-hover — controller raycasters don't emit DOM mousemove while
+ * hovering. The target receives raycaster-intersected events; this component
+ * tracks those raycasters and emits a fresh world intersection point every
+ * A-Frame tick, plus an end event once no ray remains over the seekbar.
+ */
+function registerSeekHoverComponent(AFRAME: any) {
+  if (AFRAME.components['xbvr-seek-hover']) return
+  AFRAME.registerComponent('xbvr-seek-hover', {
+    init() {
+      this.rays = new Set<any>()
+      this.wasHovering = false
+      this.onIntersected = (e: any) => {
+        if (e.detail?.el) this.rays.add(e.detail.el)
+      }
+      this.onCleared = (e: any) => {
+        if (e.detail?.el) this.rays.delete(e.detail.el)
+      }
+      this.el.addEventListener('raycaster-intersected', this.onIntersected)
+      this.el.addEventListener('raycaster-intersected-cleared', this.onCleared)
+    },
+    tick() {
+      let nearest: any = null
+      for (const rayEl of this.rays) {
+        const hit = rayEl.components?.raycaster?.getIntersection(this.el)
+        if (hit && (!nearest || hit.distance < nearest.distance)) nearest = hit
+      }
+      if (nearest) {
+        this.wasHovering = true
+        this.el.emit('xbvr-seek-hover', { point: nearest.point })
+      } else if (this.wasHovering) {
+        this.wasHovering = false
+        this.el.emit('xbvr-seek-hover-end')
+      }
+    },
+    remove() {
+      this.el.removeEventListener('raycaster-intersected', this.onIntersected)
+      this.el.removeEventListener('raycaster-intersected-cleared', this.onCleared)
+    }
+  })
+}
+
 // Hover highlight: swaps the entity's material color while raycast-hovered.
 function registerHoverableComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-hoverable']) return
@@ -374,6 +524,9 @@ export function loadAFrame(): Promise<any> {
       registerDragComponent(AFRAME)
       registerHoverableComponent(AFRAME)
       registerRaycastAllLayersComponent(AFRAME)
+      registerControllerVisibilityComponent(AFRAME)
+      registerLaserDotComponent(AFRAME)
+      registerSeekHoverComponent(AFRAME)
       return AFRAME
     })()
   }

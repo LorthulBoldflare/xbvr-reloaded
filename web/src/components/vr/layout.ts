@@ -9,7 +9,12 @@ export const LAYOUT = {
   tiltDeg: -15, // tilted up toward the eyes
 
   panelWidth: 1.9,
-  panelOpacity: 0.92,
+  // Layered translucency: video remains visible through the panel while
+  // denser controls and tooltips retain enough contrast for comfortable use.
+  panelOpacity: 0.72,
+  controlOpacity: 0.88,
+  tooltipOpacity: 0.88,
+  countdownOpacity: 0.8,
   pad: 0.06,
   rowGap: 0.02,
 
