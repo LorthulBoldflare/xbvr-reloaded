@@ -76,15 +76,12 @@ export const ZOOM_STEP = 0.5
 export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
   if (cfg.kind === 'fisheye') {
     const f = fov ?? cfg.fov
-    // The xbvr-fisheye component replaces the placeholder geometry with a
-    // fisheye-UV dome; the material stays the stock flat shader (identical
-    // color pipeline to the equirect path). Keep xbvr-fisheye LAST so
-    // geometry/material initialize first.
+    // xbvr-fisheye owns each eye's geometry/mesh while both eyes share one
+    // video texture + flat material. Keeping the entity otherwise empty also
+    // prevents A-Frame from allocating a second 8K VideoTexture per eye.
     const ent = (eye: string) => (
       <a-entity
         key={eye}
-        geometry="primitive: sphere; radius: 10; segmentsWidth: 8; segmentsHeight: 8"
-        material={`shader: flat; src: #${VIDEO_ID}; side: back; npot: true`}
         xbvr-fisheye={`eye: ${eye}; fov: ${f}; src: #${VIDEO_ID}`}
       />
     )

@@ -31,6 +31,65 @@ function registerFisheyeComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-fisheye']) return
   const THREE = AFRAME.THREE
 
+  type SharedVideoResource = {
+    texture: any
+    material: any
+    refs: number
+    onLoadedData: () => void
+  }
+  const sharedVideoResources = new WeakMap<HTMLVideoElement, SharedVideoResource>()
+
+  const acquireVideoResource = (video: HTMLVideoElement): SharedVideoResource => {
+    const existing = sharedVideoResources.get(video)
+    if (existing) {
+      existing.refs += 1
+      return existing
+    }
+
+    // Both eyes must share this exact VideoTexture. Two independent 8K
+    // textures duplicate the GPU upload and can produce eye-specific tile
+    // corruption on Quest/Adreno under memory-bandwidth pressure.
+    const texture = new THREE.VideoTexture(video)
+    texture.colorSpace = THREE.SRGBColorSpace
+    texture.minFilter = THREE.LinearFilter
+    texture.magFilter = THREE.LinearFilter
+    texture.wrapS = THREE.ClampToEdgeWrapping
+    texture.wrapT = THREE.ClampToEdgeWrapping
+    texture.generateMipmaps = false
+
+    const onLoadedData = () => {
+      // Do not force an upload before the video has a current frame.
+      if (video.readyState >= video.HAVE_CURRENT_DATA) texture.needsUpdate = true
+    }
+    video.addEventListener('loadeddata', onLoadedData)
+    onLoadedData()
+
+    // Match A-Frame's flat shader behavior while owning the resource
+    // synchronously: white modulation, sRGB video, BackSide, tone mapping,
+    // fog, and dithering. One material is safe to share because the per-eye
+    // crop is baked into each geometry's UVs, not material state.
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      color: 0xffffff,
+      side: THREE.BackSide,
+      fog: true,
+      toneMapped: true,
+      dithering: true
+    })
+    const resource = { texture, material, refs: 1, onLoadedData }
+    sharedVideoResources.set(video, resource)
+    return resource
+  }
+
+  const releaseVideoResource = (video: HTMLVideoElement, resource: SharedVideoResource) => {
+    resource.refs -= 1
+    if (resource.refs > 0) return
+    video.removeEventListener('loadeddata', resource.onLoadedData)
+    resource.material.dispose()
+    resource.texture.dispose()
+    sharedVideoResources.delete(video)
+  }
+
   AFRAME.registerComponent('xbvr-fisheye', {
     schema: {
       eye: { type: 'string', default: 'left' },
@@ -41,15 +100,14 @@ function registerFisheyeComponent(AFRAME: any) {
     init() {
       this.video = null as HTMLVideoElement | null
       this.applyUVs = null as (() => void) | null
-      this.originalGeometry = null as any
-      // The mesh/material come from the entity's geometry/material components
-      // (initialized before us — attribute order). Retry briefly in case of
-      // init-order drift; video is mounted before the scene, so it's there.
+      this.resource = null as SharedVideoResource | null
+      this.mesh = null as any
+      // The video is mounted before the A-Frame scene. Retrying is defensive
+      // for React/A-Frame custom-element initialization order only.
       const tryBuild = () => {
-        const mesh = this.el.getObject3D('mesh')
         const video = document.querySelector(this.data.src) as HTMLVideoElement | null
-        if (mesh && video) {
-          this.build(mesh, video)
+        if (video) {
+          this.build(video)
           return true
         }
         return false
@@ -65,9 +123,8 @@ function registerFisheyeComponent(AFRAME: any) {
       if (!oldData || oldData.eye === undefined) return // first post-init call
       if (oldData.eye !== this.data.eye || oldData.fov !== this.data.fov || oldData.src !== this.data.src) {
         this.teardown()
-        const mesh = this.el.getObject3D('mesh')
         const video = document.querySelector(this.data.src) as HTMLVideoElement | null
-        if (mesh && video) this.build(mesh, video)
+        if (video) this.build(video)
       }
     },
 
@@ -75,9 +132,10 @@ function registerFisheyeComponent(AFRAME: any) {
       this.teardown()
     },
 
-    build(mesh: any, video: HTMLVideoElement) {
+    build(video: HTMLVideoElement) {
       const { eye, fov } = this.data
       this.video = video
+      this.resource = acquireVideoResource(video)
 
       const fovRad = (fov * Math.PI) / 180
       // Dome centered on the -Z axis (camera forward). three.js SphereGeometry
@@ -112,44 +170,26 @@ function registerFisheyeComponent(AFRAME: any) {
       this.applyUVs()
       if (video.readyState < 1) video.addEventListener('loadedmetadata', this.applyUVs)
 
-      this.originalGeometry = mesh.geometry
-      mesh.geometry = geo
+      const mesh = new THREE.Mesh(geo, this.resource.material)
+      this.mesh = mesh
       mesh.frustumCulled = false
       mesh.layers.set(eye === 'right' ? 2 : eye === 'both' ? 0 : 1)
-      // Fisheye video textures must never generate mipmaps. The 8K video is
-      // updated every frame and transient invalid mip levels on Quest/Adreno
-      // can show up as black rectangular tiles. A-Frame assigns the map
-      // asynchronously, so enforce the stable video-texture settings now and
-      // again when materialvideoloadeddata fires.
-      this.stabilizeTexture = () => {
-        const map = mesh.material?.map
-        if (!map) return
-        map.generateMipmaps = false
-        map.minFilter = THREE.LinearFilter
-        map.magFilter = THREE.LinearFilter
-        map.wrapS = THREE.ClampToEdgeWrapping
-        map.wrapT = THREE.ClampToEdgeWrapping
-        map.needsUpdate = true
-      }
-      this.el.addEventListener('materialvideoloadeddata', this.stabilizeTexture)
-      this.stabilizeTexture()
+      this.el.setObject3D('mesh', mesh)
     },
 
     teardown() {
       if (this.iv) clearInterval(this.iv)
       if (this.timeout) clearTimeout(this.timeout)
       if (this.applyUVs && this.video) this.video.removeEventListener('loadedmetadata', this.applyUVs)
-      if (this.stabilizeTexture) this.el.removeEventListener('materialvideoloadeddata', this.stabilizeTexture)
       this.applyUVs = null
-      this.stabilizeTexture = null
-      this.video = null
-      const mesh = this.el.getObject3D('mesh')
-      if (mesh && this.originalGeometry) {
-        mesh.geometry.dispose()
-        mesh.geometry = this.originalGeometry
-        mesh.layers.set(0)
-        this.originalGeometry = null
+      if (this.mesh) {
+        this.el.removeObject3D('mesh')
+        this.mesh.geometry.dispose()
+        this.mesh = null
       }
+      if (this.video && this.resource) releaseVideoResource(this.video, this.resource)
+      this.resource = null
+      this.video = null
     }
   })
 }
