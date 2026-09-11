@@ -70,16 +70,15 @@ export function registerCanvas(id: string, w: number, h: number, draw: (ctx: Can
   return '#' + id
 }
 
-/*
- * White rounded-rect texture with transparent corners; the theme color comes
- * from the material's `color` (multiplied), so one canvas serves every button
- * and hover state. id selector for use as `src: #...`.
- */
+/* White rounded-rect texture with transparent corners. The theme color comes
+   from material.color (multiplied), so one canvas serves every button. */
 export function roundedRectSrc(): string {
-  return registerCanvas('xbvr-vr-rr-white', 256, 128, (ctx) => {
+  return registerCanvas('xbvr-vr-rounded-white-v2', 256, 128, (ctx) => {
+    // Moderate rounded corners match the page controls without the stretched
+    // capsule distortion the previous pill texture caused on wide buttons.
     ctx.fillStyle = '#ffffff'
     ctx.beginPath()
-    ctx.roundRect(2, 2, 252, 124, 28)
+    ctx.roundRect(3, 3, 250, 122, 22)
     ctx.fill()
   })
 }

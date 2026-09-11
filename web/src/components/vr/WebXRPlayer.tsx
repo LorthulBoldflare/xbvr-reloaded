@@ -4,9 +4,10 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
-import { loadAFrame, placePanelAtCamera, cameraYaw, VIDEO_ID } from './aframe'
+import { loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
-import { vrTheme } from './theme'
+import { roundedRectSrc, vrTheme } from './theme'
+import { LAYOUT } from './layout'
 import { ControlsPanel, type PanelActions, type PanelState } from './ControlsPanel'
 import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
 
@@ -16,7 +17,7 @@ import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
  * Structure: a <video> element (always mounted while VR mode is on, 1x1 and
  * near-transparent but rendered — three.js VideoTexture only receives frames
  * for elements that keep presenting to the compositor), the dome rig
- * (projection domes + drag rotation + zoom scale), and the world-locked
+ * (projection domes + drag rotation + zoom dolly), and the world-locked
  * control panel (placed relative to the headset on show/recenter, then left
  * alone in 3D space). Scene metadata (cuepoints, rating, flags) is fetched
  * via the shared scene query; resume position lives in localStorage.
@@ -41,13 +42,20 @@ export function WebXRPlayer({
   const [playing, setPlaying] = useState(false)
   const [projOverride, setProjOverride] = useState<string | null>(null)
   const [fov, setFov] = useState<number | null>(null)
-  const [zoom, setZoom] = useState(1)
+  // Zoom as virtual dolly in meters (domes translate toward the viewer —
+  // scaling an eye-centered dome is visually a no-op, only its height
+  // shifted). See the rig markup below.
+  const [zoomDist, setZoomDist] = useState(0)
+  const [recenterCountdown, setRecenterCountdown] = useState<number | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const sceneRef = useRef<any>(null)
   const domeRigRef = useRef<any>(null)
   const panelRigRef = useRef<any>(null)
   const rightHandRef = useRef<any>(null)
+  const leftHandRef = useRef<any>(null)
+  const cursorRef = useRef<any>(null)
+  const recenterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const queryClient = useQueryClient()
 
@@ -86,11 +94,32 @@ export function WebXRPlayer({
     if (v.paused) v.play().catch(() => {})
     else v.pause()
   }, [])
-  const recenter = useCallback(() => {
-    const yaw = cameraYaw(sceneRef.current)
-    domeRigRef.current?.object3D.rotation.set(0, yaw, 0)
+  const performRecenter = useCallback(() => {
+    // Cancel any in-progress/stuck drag first — its tick() would overwrite
+    // the recenter on the next frame.
+    domeRigRef.current?.emit('xbvr-drag-cancel')
+    // Re-anchor the dome to the headset's full position + orientation
+    // (yaw/pitch/roll). This aligns the video's horizon and center with the
+    // headset at the instant of recentering; both are world-locked afterwards.
+    recenterDomeAtUser(sceneRef.current, domeRigRef.current)
     placePanelAtCamera(panelRigRef.current, sceneRef.current)
   }, [])
+  const recenter = useCallback(() => {
+    if (recenterTimerRef.current) return
+    let remaining = 3
+    setRecenterCountdown(remaining)
+    recenterTimerRef.current = setInterval(() => {
+      remaining -= 1
+      if (remaining > 0) {
+        setRecenterCountdown(remaining)
+        return
+      }
+      if (recenterTimerRef.current) clearInterval(recenterTimerRef.current)
+      recenterTimerRef.current = null
+      setRecenterCountdown(null)
+      performRecenter()
+    }, 1000)
+  }, [performRecenter])
   const exit = useCallback(() => {
     const s = sceneRef.current
     try {
@@ -172,16 +201,42 @@ export function WebXRPlayer({
     }
   }, [rk])
 
-  // Autoplay when entering VR: A-Frame's goggles-button click is a user
-  // gesture, so unmuted playback is allowed in its call chain.
+  // VR session lifecycle.
   useEffect(() => {
     if (!ready) return
     const scene = sceneRef.current
-    const v = videoRef.current
-    if (!scene || !v) return
-    const onEnter = () => v.play().catch(() => {})
+    if (!scene) return
+    let placeTimer: ReturnType<typeof setTimeout> | null = null
+    const onEnter = () => {
+      // Autoplay: the goggles-button click is a user gesture, so unmuted
+      // playback is allowed in its call chain.
+      videoRef.current?.play().catch(() => {})
+      // The gaze cursor's raycast interferes with the controller lasers while
+      // presenting — disable it (re-enabled on exit for desktop mouse input).
+      cursorRef.current?.setAttribute('raycaster', 'enabled', false)
+      // (Re)anchor once the XR pose has been applied to the camera. Window
+      // rAF can be throttled during presentation, so use a plain timer.
+      placeTimer = setTimeout(() => {
+        recenterDomeAtUser(scene, domeRigRef.current)
+        placePanelAtCamera(panelRigRef.current, scene)
+        // Quest 2/3 support 120 Hz; A-Frame's own frame-rate request caps at
+        // 90 (renderer system), so override it after session start.
+        const session = scene.xrSession
+        const rates = session?.supportedFrameRates
+        if (rates?.includes?.(120)) session.updateTargetFrameRate(120).catch(() => {})
+      }, 100)
+    }
+    const onExit = () => {
+      videoRef.current?.pause()
+      cursorRef.current?.setAttribute('raycaster', 'enabled', true)
+    }
     scene.addEventListener('enter-vr', onEnter)
-    return () => scene.removeEventListener('enter-vr', onEnter)
+    scene.addEventListener('exit-vr', onExit)
+    return () => {
+      if (placeTimer) clearTimeout(placeTimer)
+      scene.removeEventListener('enter-vr', onEnter)
+      scene.removeEventListener('exit-vr', onExit)
+    }
   }, [ready])
 
   // Dome click toggles the panel (drags are swallowed inside xbvr-drag).
@@ -211,6 +266,46 @@ export function WebXRPlayer({
     el.addEventListener('thumbstickmoved', onMove)
     return () => el.removeEventListener('thumbstickmoved', onMove)
   }, [ready, seekBy])
+
+  // Start controller drag directly from trigger events when the laser is
+  // currently intersecting the low-poly dome proxy. This avoids relying on
+  // browser/profile-specific triggerdown→mousedown translation.
+  useEffect(() => {
+    if (!ready) return
+    const rig = domeRigRef.current
+    if (!rig) return
+    const cleanups: (() => void)[] = []
+    for (const el of [rightHandRef.current, leftHandRef.current]) {
+      if (!el) continue
+      const onDown = () => {
+        const hit = el.components?.cursor?.intersectedEl
+        if (hit?.classList?.contains('dome')) rig.emit('xbvr-controller-drag-start', { cursorEl: el })
+      }
+      const onUp = () => rig.emit('xbvr-controller-drag-end')
+      el.addEventListener('triggerdown', onDown)
+      el.addEventListener('triggerup', onUp)
+      cleanups.push(() => {
+        el.removeEventListener('triggerdown', onDown)
+        el.removeEventListener('triggerup', onUp)
+      })
+    }
+    return () => cleanups.forEach((f) => f())
+  }, [ready])
+
+  // Anchor the dome at the user's eye position once the camera exists
+  // (VR entry and recenter re-anchor it later; see the session handler).
+  useLayoutEffect(() => {
+    if (!ready) return
+    const scene = sceneRef.current
+    if (!scene) return
+    const place = () => recenterDomeAtUser(scene, domeRigRef.current)
+    if (scene.camera) {
+      place()
+      return
+    }
+    scene.addEventListener('loaded', place, { once: true })
+    return () => scene.removeEventListener('loaded', place)
+  }, [ready])
 
   // Panel placement: in front of the current view whenever it is shown, and
   // once when the scene becomes ready. World-locked afterwards. The camera
@@ -250,6 +345,10 @@ export function WebXRPlayer({
   // reclaimed by GC).
   useEffect(
     () => () => {
+      if (recenterTimerRef.current) {
+        clearInterval(recenterTimerRef.current)
+        recenterTimerRef.current = null
+      }
       const v = videoRef.current
       if (v) {
         saveResume(rk, v.currentTime, v.duration)
@@ -287,7 +386,7 @@ export function WebXRPlayer({
     projectionLabel,
     isFisheye: cfg.kind === 'fisheye',
     fov: cfg.kind === 'fisheye' ? (effectiveFov ?? (cfg as FisheyeConfig).fov) : 0,
-    zoom
+    zoomDist
   }
   const panelActions: PanelActions = {
     togglePlay,
@@ -302,7 +401,7 @@ export function WebXRPlayer({
       if (cfg.kind !== 'fisheye') return
       setFov((f) => Math.min(FOV_MAX, Math.max(FOV_MIN, (f ?? (cfg as FisheyeConfig).fov) + d)))
     },
-    zoomBy: (d) => setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((z + d * ZOOM_STEP) * 10) / 10)))
+    zoomBy: (d) => setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP)))
   }
 
   const raycaster = `objects: .interactive, .dome; far: 30`
@@ -326,18 +425,55 @@ export function WebXRPlayer({
       {!ready && (
         <div className="flex h-full w-full items-center justify-center text-sm text-muted">Loading VR…</div>
       )}
+      {/* antialias false: MSAA 4x on the XR projection layer is expensive on
+          mobile GPUs and the video content doesn't benefit; foveationLevel 1
+          (max) is the default, set explicitly for documentation. */}
       {ready && (
-        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: true">
+        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1">
           <a-camera position="0 1.6 0" stereocam="eye: left">
             {/* invisible gaze cursor: keeps the desktop mouse-click raycast
-                plumbing without rendering an aiming ring */}
-            <a-cursor visible="false" raycaster={raycaster} xbvr-raycast-all-layers />
+                plumbing without rendering an aiming ring. Its raycaster is
+                disabled while presenting (see the enter-vr handler) so it
+                can't fight the controller lasers. */}
+            <a-cursor ref={cursorRef} visible="false" raycaster={raycaster} xbvr-raycast-all-layers />
+            {/* Unlike the world-locked controls, the countdown is deliberately
+                camera-anchored so it remains centered while the user gets
+                into the desired recenter pose. */}
+            {recenterCountdown !== null && (
+              <a-entity position="0 0 -1.5">
+                <a-plane
+                  width="0.95"
+                  height="0.24"
+                  material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface}; opacity: 0.92`}
+                />
+                <a-text
+                  value={`Recentering in ${recenterCountdown}…`}
+                  align="center"
+                  anchor="center"
+                  baseline="center"
+                  color={theme.fg}
+                  scale="0.42 0.42 0.42"
+                  position="0 0 0.003"
+                  font={LAYOUT.font}
+                />
+              </a-entity>
+            )}
           </a-camera>
           <a-entity ref={rightHandRef} laser-controls="hand: right" raycaster={laserRaycaster} xbvr-raycast-all-layers />
-          <a-entity laser-controls="hand: left" raycaster={laserRaycaster} xbvr-raycast-all-layers />
-          {/* dome rig: rotation = drag/recenter, scale = zoom */}
-          <a-entity ref={domeRigRef} xbvr-drag scale={`${zoom} ${zoom} ${zoom}`}>
-            <a-entity key={cfgKey}>
+          <a-entity ref={leftHandRef} laser-controls="hand: left" raycaster={laserRaycaster} xbvr-raycast-all-layers />
+          {/* dome rig: position/rotation = drag/recenter/world-lock anchor */}
+          <a-entity ref={domeRigRef} xbvr-drag>
+            {/* Invisible low-poly hit proxy — the ONLY `.dome` raycast target.
+                A-Frame raycasters test every triangle of every matching mesh
+                each frame in JS; against the real domes (tens of thousands of
+                tris) that crushed the frame rate on Quest-class hardware. */}
+            <a-entity
+              class="dome"
+              geometry="primitive: sphere; radius: 10; segmentsWidth: 24; segmentsHeight: 12"
+              material="shader: flat; side: back; opacity: 0; transparent: true; depthWrite: false"
+            />
+            {/* zoom = virtual dolly toward the viewer (+Z in rig space) */}
+            <a-entity key={cfgKey} position={`0 0 ${zoomDist}`}>
               <VrDome cfg={cfg} fov={effectiveFov} />
             </a-entity>
           </a-entity>

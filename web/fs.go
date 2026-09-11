@@ -38,16 +38,33 @@ func GetHandler(useOS bool) http.Handler {
 		// hand the route to the SPA.
 		p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if p == "" || p == "index.html" {
+			setCacheControl(w, false)
 			r.URL.Path = "/"
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 		if f, err := fsys.Open(p); err == nil {
 			_ = f.Close()
+			setCacheControl(w, strings.HasPrefix(p, "assets/"))
 			fileServer.ServeHTTP(w, r)
 			return
 		}
+		setCacheControl(w, false)
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
 	})
+}
+
+// setCacheControl implements the cache-busting contract for the whole React
+// frontend. Vite content-hashes everything under assets/, so those files are
+// immutable and safe to cache for a week. index.html, history-mode SPA
+// fallbacks, and files copied verbatim from public/ have stable URLs; forcing
+// revalidation there ensures every deployment loads the latest hashed asset
+// graph (including the lazy WebXR/A-Frame chunk).
+func setCacheControl(w http.ResponseWriter, immutable bool) {
+	if immutable {
+		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
 }

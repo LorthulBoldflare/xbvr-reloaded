@@ -62,17 +62,36 @@ export const PROJECTION_OPTIONS: { value: string | null; label: string }[] = [
 export const FOV_MIN = 150
 export const FOV_MAX = 230
 export const FOV_STEP = 10
-export const ZOOM_MIN = 0.6
-export const ZOOM_MAX = 1.6
-export const ZOOM_STEP = 0.1
+// Zoom is a virtual dolly in meters (the domes translate toward the viewer);
+// the dome radius is fixed at 10, so this range keeps the viewer inside.
+export const ZOOM_MIN = -10
+export const ZOOM_MAX = 7
+export const ZOOM_STEP = 0.5
+
+/* NOTE: the video dome entities deliberately do NOT carry the `.dome` class.
+   Raycast targets live on a separate invisible low-poly proxy sphere inside
+   the rig (see WebXRPlayer) — raycasting these high-triangle domes every
+   frame in JS crushed the frame rate on Quest-class hardware. */
 
 export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
   if (cfg.kind === 'fisheye') {
     const f = fov ?? cfg.fov
+    // The xbvr-fisheye component replaces the placeholder geometry with a
+    // fisheye-UV dome; the material stays the stock flat shader (identical
+    // color pipeline to the equirect path). Keep xbvr-fisheye LAST so
+    // geometry/material initialize first.
+    const ent = (eye: string) => (
+      <a-entity
+        key={eye}
+        geometry="primitive: sphere; radius: 10; segmentsWidth: 8; segmentsHeight: 8"
+        material={`shader: flat; src: #${VIDEO_ID}; side: back`}
+        xbvr-fisheye={`eye: ${eye}; fov: ${f}; src: #${VIDEO_ID}`}
+      />
+    )
     return (
       <>
-        <a-entity class="dome" xbvr-fisheye={`eye: left; fov: ${f}; src: #${VIDEO_ID}`} />
-        <a-entity class="dome" xbvr-fisheye={`eye: right; fov: ${f}; src: #${VIDEO_ID}`} />
+        {ent('left')}
+        {ent('right')}
       </>
     )
   }
@@ -84,7 +103,6 @@ export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
     const ent = (eye: string) => (
       <a-entity
         key={eye}
-        class="dome"
         geometry="primitive: sphere; radius: 10; segmentsWidth: 64; segmentsHeight: 64"
         material={`shader: flat; src: #${VIDEO_ID}; side: back`}
         scale="-1 1 1"
@@ -103,7 +121,6 @@ export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
   // dome on -Z without any entity rotation.
   return (
     <a-entity
-      class="dome"
       geometry={`primitive: sphere; radius: 10; segmentsWidth: 64; segmentsHeight: 64${cfg.mode === 'half' ? '; phiStart: -180; phiLength: 180' : ''}`}
       material={`shader: flat; src: #${VIDEO_ID}; side: back`}
       scale="-1 1 1"

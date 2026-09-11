@@ -38,6 +38,7 @@ export function VRButton({
   onClick,
   theme,
   bg,
+  primary = false,
   active = false,
   activeColor,
   disabled = false,
@@ -53,6 +54,8 @@ export function VRButton({
   onClick?: VRAction
   theme: VrTheme
   bg?: string
+  // Primary action: WebUI .btn-gradient styling (purple gradient, white icon)
+  primary?: boolean
   active?: boolean
   activeColor?: string
   disabled?: boolean
@@ -66,6 +69,8 @@ export function VRButton({
   const h = height ?? LAYOUT.btn
   const base = disabled ? theme.surface3 : (bg ?? theme.surface3)
   const iColor = iconColor ?? (active && activeColor ? activeColor : theme.fg)
+  const matSrc = roundedRectSrc()
+  const matColor = primary ? theme.accent : base
 
   return (
     <a-entity
@@ -73,8 +78,8 @@ export function VRButton({
       class={disabled ? '' : 'interactive'}
       position={`${position[0]} ${position[1]} ${position[2]}`}
       geometry={`primitive: plane; width: ${w}; height: ${h}`}
-      material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${base}; opacity: ${disabled ? 0.35 : 0.95}`}
-      xbvr-hoverable={disabled ? undefined : `color: ${base}; hover: ${theme.accent}`}
+      material={`shader: flat; src: ${matSrc}; transparent: true; color: ${matColor}; opacity: ${disabled ? 0.35 : 0.95}`}
+      xbvr-hoverable={disabled ? undefined : `color: ${matColor}; hover: ${primary ? theme.accentStrong : theme.accent}`}
     >
       {icon && (
         <a-plane
@@ -174,20 +179,22 @@ export function VRSeekBar({
   const hoverRef = useRef<any>(null)
   const hitRef = useRef<any>(null)
 
-  // Per-frame sync: fill + thumb + time labels (change-guarded, no React).
+  // Synchronize from video events rather than window.requestAnimationFrame:
+  // window rAF is commonly throttled/stopped while an immersive XRSession is
+  // presenting, which froze the bar after its initial display on Quest.
   useEffect(() => {
-    let raf = 0
     let lastPlayed = ''
     let lastRemain = ''
-    const loop = () => {
-      raf = requestAnimationFrame(loop)
+    const sync = () => {
       const v = video.current
       const dur = v && isFinite(v.duration) && v.duration > 0 ? v.duration : duration
       if (!v || !(dur > 0)) return
       const p = Math.max(0, Math.min(1, v.currentTime / dur))
       const fill = fillRef.current
       if (fill) {
-        fill.object3D.scale.x = Math.max(p, 1e-4)
+        // Width + center are explicit, avoiding hierarchical scale state that
+        // A-Frame could overwrite during component updates.
+        fill.setAttribute('geometry', 'width', Math.max(W * p, 0.0001))
         fill.object3D.position.x = -W / 2 + (W * p) / 2
       }
       thumbRef.current?.object3D.position.setX(-W / 2 + W * p)
@@ -202,30 +209,50 @@ export function VRSeekBar({
         lastRemain = remain
       }
     }
-    raf = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(raf)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [duration])
+    const v = video.current
+    if (!v) return
+    sync()
+    v.addEventListener('timeupdate', sync)
+    v.addEventListener('seeking', sync)
+    v.addEventListener('seeked', sync)
+    v.addEventListener('durationchange', sync)
+    v.addEventListener('loadedmetadata', sync)
+    return () => {
+      v.removeEventListener('timeupdate', sync)
+      v.removeEventListener('seeking', sync)
+      v.removeEventListener('seeked', sync)
+      v.removeEventListener('durationchange', sync)
+      v.removeEventListener('loadedmetadata', sync)
+    }
+  }, [duration, video])
 
   // Hover tooltip + click/drag scrubbing on the invisible hit plane.
   useEffect(() => {
     const hit = hitRef.current
     if (!hit) return
     let scrubbing = false
+    // Map the intersection to a fraction via LOCAL x on the hit plane —
+    // intersection.uv mirrors when the ray hits the tilted plane's back face.
+    const fracAt = (e: any): number | null => {
+      const point = e.detail?.intersection?.point
+      if (!point) return null
+      const local = hit.object3D.worldToLocal(point.clone())
+      return Math.max(0, Math.min(1, (local.x + W / 2) / W))
+    }
     const timeAt = (e: any): number | null => {
-      const uv = e.detail?.intersection?.uv
-      if (!uv) return null
+      const f = fracAt(e)
+      if (f === null) return null
       const v = video.current
       const dur = v && isFinite(v.duration) && v.duration > 0 ? v.duration : duration
       if (!(dur > 0)) return null
-      return Math.max(0, Math.min(1, uv.x)) * dur
+      return f * dur
     }
     const showHover = (e: any) => {
-      const t = timeAt(e)
+      const f = fracAt(e)
+      const t = f === null ? null : timeAt(e)
       const hov = hoverRef.current
-      if (t === null || !hov) return
-      const uv = e.detail.intersection.uv
-      hov.object3D.position.x = -W / 2 + uv.x * W
+      if (f === null || t === null || !hov) return
+      hov.object3D.position.x = -W / 2 + f * W
       hov.setAttribute('value', fmtClock(t))
       hov.setAttribute('visible', true)
     }
@@ -273,13 +300,13 @@ export function VRSeekBar({
         height={H}
         material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface3}; opacity: 0.95`}
       />
-      {/* progress fill (driven imperatively) */}
+      {/* progress fill, updated from the media element's time events */}
       <a-plane
         ref={fillRef}
-        width={W}
+        width={0.0001}
         height={H}
         position={`${-W / 2} 0 0.001`}
-        material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.accent}`}
+        material={`shader: flat; color: ${theme.accent}`}
       />
       {/* thumb dot */}
       <a-plane

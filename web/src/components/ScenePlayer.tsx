@@ -38,6 +38,19 @@ export function ScenePlayer({
   const [lastSkip, setLastSkip] = useState<number | null>(null)
   const [vrMode, setVrMode] = useState(false)
 
+  // On WebXR-capable devices (headset browsers), open the embedded VR view
+  // directly — exactly what the VR button does: no session, no fullscreen,
+  // no autoplay. Desktop browsers report immersive-vr unsupported.
+  useEffect(() => {
+    const xr = (navigator as any).xr
+    if (!xr?.isSessionSupported) return
+    xr.isSessionSupported('immersive-vr')
+      .then((ok: boolean) => {
+        if (ok) setVrMode(true)
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     // Load a new source when the file changes.
     videoRef.current?.load()

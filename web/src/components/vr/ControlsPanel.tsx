@@ -19,7 +19,7 @@ export interface PanelState {
   projectionLabel: string // effective projection, for the section header
   isFisheye: boolean
   fov: number
-  zoom: number
+  zoomDist: number // virtual dolly in meters (negative = zoom out)
 }
 
 export interface PanelActions {
@@ -105,25 +105,26 @@ export function ControlsPanel({
     <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} theme={theme} />
   )
 
-  // --- transport row: seek -10, play/pause, seek +10, recenter
+  // --- transport row: -10s / play-pause / +10s / recenter, play at x=0
+  // half-widths: seekBtn 0.17, playBtn 0.065, recenterBtn 0.055, gaps 0.03
   const tb = 0.34
   const gap = 0.03
   const transportRow = (
     <>
-      <VRButton position={[-(1.5 * gap + 0.11 + tb), 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="-10s" onClick={() => actions.seekBy(-10)} theme={theme} />
+      <VRButton position={[-(0.065 + gap + tb / 2), 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="-10s" onClick={() => actions.seekBy(-10)} theme={theme} />
       <VRButton
-        position={[-(0.5 * gap + 0.11) - 0, 0, LAYOUT.zWidget]}
+        position={[0, 0, LAYOUT.zWidget]}
         width={0.13}
         height={0.13}
         icon={state.playing ? 'pause' : 'play'}
         iconFilled
         iconColor={theme.accentFg}
-        bg={theme.accent}
+        primary
         onClick={actions.togglePlay}
         theme={theme}
       />
-      <VRButton position={[0.5 * gap + 0.11, 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="+10s" onClick={() => actions.seekBy(10)} theme={theme} />
-      <VRButton position={[1.5 * gap + 0.11 + tb, 0, LAYOUT.zWidget]} icon="recenter" onClick={actions.recenter} theme={theme} />
+      <VRButton position={[0.065 + gap + tb / 2, 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="+10s" onClick={() => actions.seekBy(10)} theme={theme} />
+      <VRButton position={[0.065 + gap + tb + gap + 0.055, 0, LAYOUT.zWidget]} icon="recenter" onClick={actions.recenter} theme={theme} />
     </>
   )
 
@@ -246,7 +247,7 @@ export function ControlsPanel({
       <a-text value="ZOOM" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.26 0.26 0.26" position={`0.14 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
       <VRButton position={[0.27, 0, LAYOUT.zWidget]} icon="minus" onClick={() => actions.zoomBy(-1)} theme={theme} />
       <a-text
-        value={`${state.zoom.toFixed(1)}×`}
+        value={`×${(10 / (10 - state.zoomDist)).toFixed(1)}`}
         align="center"
         anchor="center"
         baseline="center"

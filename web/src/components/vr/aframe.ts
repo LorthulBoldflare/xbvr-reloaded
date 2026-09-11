@@ -15,12 +15,17 @@ export const VIDEO_ID = 'xbvr-vr-video'
  * XBVR's fisheye formats (fisheye/fisheye190/rf52/mkx200/mkx220/vrca220) are
  * side-by-side: each eye's frame holds a circular fisheye image centered in
  * its half, diameter = frame height. Equirect domes can't display these, so
- * this builds a dome spanning the lens FOV and samples it with an equidistant
- * fisheye shader (radius in the image circle ∝ angle from the view axis).
- * Uses the same three.js layers mechanism as aframe-stereo-component
- * (layer 1 = left eye, 2 = right eye), so it works in the flat preview and
- * in the WebXR session. If the image ever appears horizontally mirrored, the
- * fix is flipping the sign of circ.x in the fragment shader below.
+ * this component builds a dome spanning the lens FOV and bakes the
+ * equidistant-fisheye mapping into the geometry's UVs (radius in the image
+ * circle ∝ angle from the view axis). The entity must also carry `geometry`
+ * and `material` attributes: the material stays A-Frame's stock flat shader
+ * with its own video texture, so color handling is BY CONSTRUCTION identical
+ * to the equirect (stereo component) path — do not reintroduce a custom
+ * ShaderMaterial here.
+ * Per-eye layering matches aframe-stereo-component (layer 1 = left eye,
+ * 2 = right eye), so it works in the flat preview and in the WebXR session.
+ * If the image ever appears horizontally mirrored, flip the sign of the
+ * `px *` term in the UV loop below.
  */
 function registerFisheyeComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-fisheye']) return
@@ -35,15 +40,34 @@ function registerFisheyeComponent(AFRAME: any) {
 
     init() {
       this.video = null as HTMLVideoElement | null
-      this.onMeta = null as (() => void) | null
-      this.build()
+      this.applyUVs = null as (() => void) | null
+      this.originalGeometry = null as any
+      // The mesh/material come from the entity's geometry/material components
+      // (initialized before us — attribute order). Retry briefly in case of
+      // init-order drift; video is mounted before the scene, so it's there.
+      const tryBuild = () => {
+        const mesh = this.el.getObject3D('mesh')
+        const video = document.querySelector(this.data.src) as HTMLVideoElement | null
+        if (mesh && video) {
+          this.build(mesh, video)
+          return true
+        }
+        return false
+      }
+      if (tryBuild()) return
+      this.iv = setInterval(() => {
+        if (tryBuild()) clearInterval(this.iv)
+      }, 100)
+      this.timeout = setTimeout(() => clearInterval(this.iv), 5000)
     },
 
     update(oldData: any) {
       if (!oldData || oldData.eye === undefined) return // first post-init call
       if (oldData.eye !== this.data.eye || oldData.fov !== this.data.fov || oldData.src !== this.data.src) {
         this.teardown()
-        this.build()
+        const mesh = this.el.getObject3D('mesh')
+        const video = document.querySelector(this.data.src) as HTMLVideoElement | null
+        if (mesh && video) this.build(mesh, video)
       }
     },
 
@@ -51,84 +75,61 @@ function registerFisheyeComponent(AFRAME: any) {
       this.teardown()
     },
 
-    build() {
-      const { eye, fov, src } = this.data
-      const video = document.querySelector(src) as HTMLVideoElement | null
-      if (!video) return
+    build(mesh: any, video: HTMLVideoElement) {
+      const { eye, fov } = this.data
       this.video = video
 
       const fovRad = (fov * Math.PI) / 180
       // Dome centered on the -Z axis (camera forward). three.js SphereGeometry
-      // phi mapping: phi = -PI/2 → -Z, so azimuth spans -PI/2 ± fov/2. Elevation
-      // is capped at 180° (a sphere segment cannot wrap past the poles).
+      // phi mapping: phi = -PI/2 → -Z, so azimuth spans -PI/2 ± fov/2.
+      // Elevation is capped at 180° (a sphere segment cannot wrap past the
+      // poles); vertices beyond the lens FOV clamp to the circle edge.
       const vert = Math.min(fovRad, Math.PI)
-      const geo = new THREE.SphereGeometry(10, 128, 64, -Math.PI / 2 - fovRad / 2, fovRad, Math.PI / 2 - vert / 2, vert)
+      const geo = new THREE.SphereGeometry(10, 192, 96, -Math.PI / 2 - fovRad / 2, fovRad, Math.PI / 2 - vert / 2, vert)
 
-      const tex = new THREE.VideoTexture(video)
-      tex.colorSpace = THREE.SRGBColorSpace
-      tex.minFilter = THREE.LinearFilter
-      tex.generateMipmaps = false
-
-      const material = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        uniforms: {
-          map: { value: tex },
-          maxTheta: { value: fovRad / 2 },
-          // SBS frame: per-eye circle centered at x=0.25 (left) / 0.75 (right);
-          // UV-x radius = (H/2)/W = aspect/2, so the x term is circ.x * aspect.
-          eyeOffsetX: { value: eye === 'right' ? 0.75 : eye === 'both' ? 0.5 : 0.25 },
-          aspect: { value: 0.5 }
-        },
-        vertexShader: `
-          varying vec3 vDir;
-          void main() {
-            vDir = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform sampler2D map;
-          uniform float maxTheta;
-          uniform float eyeOffsetX;
-          uniform float aspect;
-          varying vec3 vDir;
-          void main() {
-            vec3 d = normalize(vDir);
-            float theta = acos(clamp(-d.z, -1.0, 1.0));   // angle from -Z (dome axis)
-            if (theta > maxTheta) discard;               // circular fisheye vignette
-            vec2 p = d.xy / max(length(d.xy), 1e-6);     // unit direction in the circle
-            float r = theta / maxTheta;                  // equidistant: radius ∝ θ
-            vec2 circ = p * r * 0.5;
-            vec2 uv = vec2(eyeOffsetX + circ.x * aspect, 0.5 + circ.y);
-            gl_FragColor = texture2D(map, uv);
-            #include <colorspace_fragment>
-          }
-        `
-      })
-
-      const onMeta = () => {
-        material.uniforms.aspect.value = video.videoHeight / video.videoWidth
+      const maxTheta = fovRad / 2
+      const eyeOffsetX = eye === 'right' ? 0.75 : eye === 'both' ? 0.5 : 0.25
+      this.applyUVs = () => {
+        // SBS frame: per-eye circle centered at x=0.25/0.75, diameter = frame
+        // height → UV-x radius = (H/2)/W = aspect/2.
+        const aspect = video.videoWidth > 0 ? video.videoHeight / video.videoWidth : 0.5
+        const pos = geo.attributes.position
+        const uv = geo.attributes.uv
+        for (let i = 0; i < pos.count; i++) {
+          const inv = 1 / (Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)) || 1)
+          const x = pos.getX(i) * inv
+          const y = pos.getY(i) * inv
+          const z = pos.getZ(i) * inv
+          const theta = Math.acos(Math.max(-1, Math.min(1, -z))) // angle from -Z (dome axis)
+          const r = Math.min(1, theta / maxTheta) // equidistant: radius ∝ θ
+          const len = Math.hypot(x, y)
+          const px = len > 1e-9 ? x / len : 0
+          const py = len > 1e-9 ? y / len : 0
+          uv.setXY(i, eyeOffsetX + px * r * 0.5 * aspect, 0.5 + py * r * 0.5)
+        }
+        uv.needsUpdate = true
       }
-      this.onMeta = onMeta
-      if (video.readyState >= 1) onMeta()
-      else video.addEventListener('loadedmetadata', onMeta)
+      this.applyUVs()
+      if (video.readyState < 1) video.addEventListener('loadedmetadata', this.applyUVs)
 
-      const mesh = new THREE.Mesh(geo, material)
+      this.originalGeometry = mesh.geometry
+      mesh.geometry = geo
       mesh.frustumCulled = false
       mesh.layers.set(eye === 'right' ? 2 : eye === 'both' ? 0 : 1)
-      this.el.setObject3D('mesh', mesh)
     },
 
     teardown() {
-      if (this.onMeta && this.video) this.video.removeEventListener('loadedmetadata', this.onMeta)
-      this.onMeta = null
+      if (this.iv) clearInterval(this.iv)
+      if (this.timeout) clearTimeout(this.timeout)
+      if (this.applyUVs && this.video) this.video.removeEventListener('loadedmetadata', this.applyUVs)
+      this.applyUVs = null
       this.video = null
       const mesh = this.el.getObject3D('mesh')
-      if (mesh) {
-        this.el.removeObject3D('mesh')
+      if (mesh && this.originalGeometry) {
         mesh.geometry.dispose()
-        mesh.material.uniforms.map.value.dispose()
-        mesh.material.dispose()
+        mesh.geometry = this.originalGeometry
+        mesh.layers.set(0)
+        this.originalGeometry = null
       }
     }
   })
@@ -142,25 +143,37 @@ function registerFisheyeComponent(AFRAME: any) {
  * are a non-issue). A-Frame's cursor maps mouse AND controller trigger to
  * mousedown/mouseup/click on raycasted entities, so one path covers both.
  *
- * - mousedown on a `.dome` entity starts a drag, tracking the cursor's ray
- *   direction; tick() applies yaw/pitch deltas to the rig rotation.
- * - mouseup/triggerup anywhere ends the drag (window-level listeners).
- * - A drag that moved suppresses the following click; a genuine click on a
- *   dome emits `domeclick` on the rig (the React side toggles the UI).
+ * Drag modes:
+ * - Controller (laser-controls): full quaternion transfer — the rig gets the
+ *   controller's world-space rotation delta, so yaw, pitch AND ROLL of the
+ *   controller rotate the video (roll the controller left → video rolls
+ *   left). Rotation pivots about the rig origin, which is anchored at the
+ *   user's eye position (see placeDomeAtUser).
+ * - Mouse (gaze cursor): ray-direction yaw/pitch deltas (a ray has no roll
+ *   axis); pitch is clamped.
+ *
+ * mouseup/triggerup anywhere ends the drag (window-level listeners). A drag
+ * that moved suppresses the following click; a genuine click on a dome emits
+ * `domeclick` on the rig (the React side toggles the UI).
  */
 function registerDragComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-drag']) return
+  const THREE = AFRAME.THREE
 
   AFRAME.registerComponent('xbvr-drag', {
     schema: {
-      // Radians of ray movement before a press counts as a drag (not a click).
+      // Radians of movement before a press counts as a drag (not a click).
       threshold: { type: 'number', default: 0.03 },
-      maxPitch: { type: 'number', default: 0.6 }
+      maxPitch: { type: 'number', default: 0.6 } // mouse path only
     },
 
     init() {
       this.drag = null as any
       this.suppressClick = false
+      // scratch objects for the quaternion path (no per-tick allocation)
+      this._q = new THREE.Quaternion()
+      this._delta = new THREE.Quaternion()
+      this._target = new THREE.Quaternion()
 
       const rayDir = (cursorEl: any): [number, number] | null => {
         const raycaster = cursorEl?.components?.raycaster?.raycaster
@@ -170,19 +183,34 @@ function registerDragComponent(AFRAME: any) {
       }
       this.rayDir = rayDir
 
-      this.onDown = (e: any) => {
+      const startDrag = (e: any) => {
+        if (this.drag) return
         const t = e.target
         if (!t || !t.classList || !t.classList.contains('dome')) return
         const cursorEl = e.detail?.cursorEl
-        const yp = rayDir(cursorEl)
-        if (!yp) return
-        this.drag = {
-          cursorEl,
-          startYaw: yp[0],
-          startPitch: yp[1],
-          startRotY: this.el.object3D.rotation.y,
-          startRotX: this.el.object3D.rotation.x,
-          moved: false
+        if (!cursorEl) return
+        if (cursorEl.hasAttribute('laser-controls')) {
+          // Controller: full-axis quaternion drag.
+          this.drag = {
+            cursorEl,
+            quat: true,
+            q0: cursorEl.object3D.getWorldQuaternion(new THREE.Quaternion()),
+            r0: this.el.object3D.quaternion.clone(),
+            moved: false
+          }
+        } else {
+          // Mouse: ray-direction yaw/pitch.
+          const yp = rayDir(cursorEl)
+          if (!yp) return
+          this.drag = {
+            cursorEl,
+            quat: false,
+            startYaw: yp[0],
+            startPitch: yp[1],
+            startRotY: this.el.object3D.rotation.y,
+            startRotX: this.el.object3D.rotation.x,
+            moved: false
+          }
         }
         // End the drag even if the pointer/controller leaves the dome.
         const end = () => {
@@ -192,6 +220,23 @@ function registerDragComponent(AFRAME: any) {
         this.endDrag = end
         window.addEventListener('mouseup', end, { once: true })
         cursorEl.addEventListener('triggerup', end, { once: true })
+      }
+      this.onDown = startDrag
+      this.onTriggerDown = startDrag
+      this.onControllerStart = (e: any) => {
+        const cursorEl = e.detail?.cursorEl
+        if (!cursorEl || this.drag) return
+        this.drag = {
+          cursorEl,
+          quat: true,
+          q0: cursorEl.object3D.getWorldQuaternion(new THREE.Quaternion()),
+          r0: this.el.object3D.quaternion.clone(),
+          moved: false
+        }
+      }
+      this.onControllerEnd = () => {
+        if (this.drag?.moved) this.suppressClick = true
+        this.drag = null
       }
 
       // Click handling on the rig (capture phase): swallow post-drag clicks,
@@ -209,24 +254,47 @@ function registerDragComponent(AFRAME: any) {
       }
 
       this.el.addEventListener('mousedown', this.onDown)
+      this.el.addEventListener('triggerdown', this.onTriggerDown)
+      this.el.addEventListener('xbvr-controller-drag-start', this.onControllerStart)
+      this.el.addEventListener('xbvr-controller-drag-end', this.onControllerEnd)
       this.el.addEventListener('click', this.onClick, true)
+      // Recenter emits this so an in-progress (or stuck) drag can't override
+      // the recenter on the next tick.
+      this.onCancel = () => {
+        this.drag = null
+      }
+      this.el.addEventListener('xbvr-drag-cancel', this.onCancel)
     },
 
     tick() {
       const d = this.drag
       if (!d) return
-      const yp = this.rayDir(d.cursorEl)
-      if (!yp) return
-      const dy = yp[0] - d.startYaw
-      const dp = yp[1] - d.startPitch
-      if (Math.abs(dy) + Math.abs(dp) > this.data.threshold) d.moved = true
-      this.el.object3D.rotation.y = d.startRotY + dy
-      this.el.object3D.rotation.x = Math.max(-this.data.maxPitch, Math.min(this.data.maxPitch, d.startRotX + dp))
+      if (d.quat) {
+        // delta = q * q0⁻¹ (world-space controller rotation since grab)
+        d.cursorEl.object3D.getWorldQuaternion(this._q)
+        this._delta.copy(d.q0).invert().premultiply(this._q)
+        const angle = 2 * Math.acos(Math.min(1, Math.abs(this._delta.w)))
+        if (angle > this.data.threshold) d.moved = true
+        // rig = delta * r0
+        this.el.object3D.quaternion.copy(this._target.copy(this._delta).multiply(d.r0))
+      } else {
+        const yp = this.rayDir(d.cursorEl)
+        if (!yp) return
+        const dy = yp[0] - d.startYaw
+        const dp = yp[1] - d.startPitch
+        if (Math.abs(dy) + Math.abs(dp) > this.data.threshold) d.moved = true
+        this.el.object3D.rotation.y = d.startRotY + dy
+        this.el.object3D.rotation.x = Math.max(-this.data.maxPitch, Math.min(this.data.maxPitch, d.startRotX + dp))
+      }
     },
 
     remove() {
       this.el.removeEventListener('mousedown', this.onDown)
+      this.el.removeEventListener('triggerdown', this.onTriggerDown)
+      this.el.removeEventListener('xbvr-controller-drag-start', this.onControllerStart)
+      this.el.removeEventListener('xbvr-controller-drag-end', this.onControllerEnd)
       this.el.removeEventListener('click', this.onClick, true)
+      this.el.removeEventListener('xbvr-drag-cancel', this.onCancel)
       if (this.endDrag) {
         window.removeEventListener('mouseup', this.endDrag)
       }
@@ -321,19 +389,37 @@ export function loadAFrame(): Promise<any> {
  * position = (e12,e13,e14), forward = -(e8,e9,e10). Works for the WebXR
  * pose-driven camera and the desktop look-controls camera alike.
  */
-export function cameraYaw(sceneEl: any): number {
-  const cam = sceneEl?.camera
-  if (!cam) return 0
-  const e = cam.matrixWorld.elements
-  const dx = -e[8]
-  const dz = -e[10]
-  return Math.atan2(-dx, -dz)
+// In immersive mode the XR ArrayCamera is the authoritative headset pose.
+// A-Frame's regular camera hierarchy is synchronized during rendering, but
+// can differ for tilted poses at input-event time (yaw looked correct while
+// pitch/roll did not). Outside XR, use the normal active camera.
+function activePoseCamera(sceneEl: any): any {
+  const xr = sceneEl?.renderer?.xr
+  if (xr?.isPresenting) return xr.getCamera()
+  return sceneEl?.camera
+}
+
+function camWorldElements(sceneEl: any): number[] | null {
+  const cam = activePoseCamera(sceneEl)
+  if (!cam) return null
+  // The XR camera matrix is supplied by WebXRManager and must not be rebuilt
+  // from the non-XR hierarchy. The desktop camera does need an explicit world
+  // update because placement can run before the first render.
+  if (!sceneEl?.renderer?.xr?.isPresenting) cam.updateWorldMatrix(true, false)
+  return cam.matrixWorld.elements
+}
+
+function activePoseMatrix(sceneEl: any): any | null {
+  const cam = activePoseCamera(sceneEl)
+  if (!cam) return null
+  if (!sceneEl?.renderer?.xr?.isPresenting) cam.updateWorldMatrix(true, false)
+  return cam.matrixWorld
 }
 
 export function placePanelAtCamera(panelEl: any, sceneEl: any) {
-  const cam = sceneEl?.camera
-  if (!cam || !panelEl) return
-  const e = cam.matrixWorld.elements
+  if (!panelEl) return
+  const e = camWorldElements(sceneEl)
+  if (!e) return
   const px = e[12]
   const py = e[13]
   const pz = e[14]
@@ -345,4 +431,28 @@ export function placePanelAtCamera(panelEl: any, sceneEl: any) {
   const yaw = Math.atan2(-dx, -dz)
   panelEl.object3D.position.set(px + dx * LAYOUT.distance, py - LAYOUT.drop, pz + dz * LAYOUT.distance)
   panelEl.object3D.rotation.set((LAYOUT.tiltDeg * Math.PI) / 180, yaw, 0)
+}
+
+/*
+ * World-lock anchor for the video dome: moves the dome rig to the camera's
+ * current position (x/y/z — EYE height, so the dome is centered on the eyes
+ * and zoom/drag pivot about the view point; anchoring at floor level would
+ * make rig scaling move the dome vertically instead of zooming). The rig is
+ * left there afterwards — the camera then translates relative to a fixed
+ * dome (lean forward = get closer to the video). Called on scene load, on
+ * VR entry, and on recenter. Caveats: stereo pairing is only correct near
+ * the dome center (inherent to 180° domes), and the approach effect is
+ * stronger at higher zoom (smaller effective radius).
+ */
+export function recenterDomeAtUser(sceneEl: any, rigEl: any) {
+  if (!rigEl) return
+  const matrix = activePoseMatrix(sceneEl)
+  if (!matrix) return
+  // Decompose the authoritative pose matrix directly. This preserves the
+  // complete headset orientation (especially large roll angles); rebuilding
+  // a quaternion from a matrix-like wrapper could under-report roll on the XR
+  // ArrayCamera. The dome's native forward is -Z, matching the camera.
+  matrix.decompose(rigEl.object3D.position, rigEl.object3D.quaternion, rigEl.object3D.scale)
+  // Zoom is a child translation, so the rig itself must stay unit scale.
+  rigEl.object3D.scale.set(1, 1, 1)
 }

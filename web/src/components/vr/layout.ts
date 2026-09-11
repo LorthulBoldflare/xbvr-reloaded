@@ -4,8 +4,8 @@
  */
 export const LAYOUT = {
   // Panel placement relative to the headset, applied on show + recenter.
-  distance: 1.5, // horizontal distance from the camera
-  drop: 0.4, // below eye level
+  distance: 2.0, // horizontal distance from the camera
+  drop: 0.5, // below eye level
   tiltDeg: -15, // tilted up toward the eyes
 
   panelWidth: 1.9,
