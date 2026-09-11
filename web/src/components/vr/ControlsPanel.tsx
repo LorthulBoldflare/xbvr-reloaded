@@ -1,0 +1,306 @@
+import { useState } from 'react'
+import type { Scene } from '../../api/types'
+import { LAYOUT, fmtClock } from './layout'
+import type { VrTheme } from './theme'
+import { roundedRectSrc } from './theme'
+import { VRButton, SectionHeader, VRSeekBar, VRStars, type VRCuepoint } from './widgets'
+import { PROJECTION_OPTIONS } from './dome'
+
+/*
+ * ControlsPanel — the world-locked 3D control panel. Pure layout: it renders
+ * rows top-down from LAYOUT constants and computes its own backdrop height
+ * from the visible rows (collapsible sections change it). All behavior lives
+ * in the `actions` callbacks supplied by WebXRPlayer.
+ */
+
+export interface PanelState {
+  playing: boolean
+  projOverride: string | null
+  projectionLabel: string // effective projection, for the section header
+  isFisheye: boolean
+  fov: number
+  zoom: number
+}
+
+export interface PanelActions {
+  togglePlay(): void
+  seekBy(d: number): void
+  seekTo(t: number): void
+  recenter(): void
+  exit(): void
+  rate(n: number): void
+  toggleFlag(list: 'favourite' | 'watchlist'): void
+  setProjection(v: string | null): void
+  fovBy(d: number): void
+  zoomBy(d: number): void
+}
+
+const CUE_PAGE = 8 // 4 x 2 grid
+
+export function ControlsPanel({
+  video,
+  scene,
+  duration,
+  state,
+  actions,
+  theme
+}: {
+  video: React.RefObject<HTMLVideoElement | null>
+  scene: Scene | null
+  duration: number
+  state: PanelState
+  actions: PanelActions
+  theme: VrTheme
+}) {
+  const [cueOpen, setCueOpen] = useState(false)
+  const [cuePage, setCuePage] = useState(0)
+  const [projOpen, setProjOpen] = useState(false)
+
+  const contentW = LAYOUT.panelWidth - 2 * LAYOUT.pad
+  const cuepoints: VRCuepoint[] = (scene?.cuepoints ?? []).map((c) => ({ name: c.name, time_start: c.time_start }))
+  const cuePages = Math.max(1, Math.ceil(cuepoints.length / CUE_PAGE))
+  const cuePageClamped = Math.min(cuePage, cuePages - 1)
+  const visibleCues = cuepoints.slice(cuePageClamped * CUE_PAGE, cuePageClamped * CUE_PAGE + CUE_PAGE)
+
+  // --- header row: stars + flags left, EXIT right
+  const headerRow = (
+    <>
+      {scene && (
+        <>
+          <VRStars position={[-contentW / 2 + 0.24, 0, LAYOUT.zWidget]} rating={scene.star_rating} onRate={actions.rate} theme={theme} />
+          <VRButton
+            position={[-contentW / 2 + 0.56, 0, LAYOUT.zWidget]}
+            icon="heart"
+            active={scene.favourite}
+            activeColor={theme.danger}
+            iconColor={theme.muted}
+            onClick={() => actions.toggleFlag('favourite')}
+            theme={theme}
+          />
+          <VRButton
+            position={[-contentW / 2 + 0.69, 0, LAYOUT.zWidget]}
+            icon="bookmark"
+            active={scene.watchlist}
+            activeColor={theme.ok}
+            iconColor={theme.muted}
+            onClick={() => actions.toggleFlag('watchlist')}
+            theme={theme}
+          />
+        </>
+      )}
+      <VRButton
+        position={[contentW / 2 - 0.16, 0, LAYOUT.zWidget]}
+        width={0.32}
+        label="✕ EXIT"
+        onClick={actions.exit}
+        theme={theme}
+        bg={theme.surface2}
+        activeColor={theme.danger}
+      />
+    </>
+  )
+
+  // --- seek bar row
+  const seekRow = (
+    <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} theme={theme} />
+  )
+
+  // --- transport row: seek -10, play/pause, seek +10, recenter
+  const tb = 0.34
+  const gap = 0.03
+  const transportRow = (
+    <>
+      <VRButton position={[-(1.5 * gap + 0.11 + tb), 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="-10s" onClick={() => actions.seekBy(-10)} theme={theme} />
+      <VRButton
+        position={[-(0.5 * gap + 0.11) - 0, 0, LAYOUT.zWidget]}
+        width={0.13}
+        height={0.13}
+        icon={state.playing ? 'pause' : 'play'}
+        iconFilled
+        iconColor={theme.accentFg}
+        bg={theme.accent}
+        onClick={actions.togglePlay}
+        theme={theme}
+      />
+      <VRButton position={[0.5 * gap + 0.11, 0, LAYOUT.zWidget]} width={tb} height={LAYOUT.btn} label="+10s" onClick={() => actions.seekBy(10)} theme={theme} />
+      <VRButton position={[1.5 * gap + 0.11 + tb, 0, LAYOUT.zWidget]} icon="recenter" onClick={actions.recenter} theme={theme} />
+    </>
+  )
+
+  // --- cuepoints section (collapsible, paged 4x2)
+  const cueHeader = (
+    <SectionHeader
+      position={[0, 0, LAYOUT.zRow]}
+      label={`Cuepoints (${cuepoints.length})`}
+      open={cueOpen}
+      onToggle={() => setCueOpen((o) => !o)}
+      theme={theme}
+      width={contentW}
+    />
+  )
+  const chipW = 0.38
+  const chipGap = 0.02
+  const gridW = 4 * chipW + 3 * chipGap
+  const cueGrid = (
+    <>
+      {visibleCues.map((c, i) => {
+        const col = i % 4
+        const row = Math.floor(i / 4)
+        return (
+          <VRButton
+            key={cuePageClamped * CUE_PAGE + i}
+            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap) - 0.06, LAYOUT.cueGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.025), LAYOUT.zWidget]}
+            width={chipW}
+            height={LAYOUT.chipH}
+            label={c.name.length > 14 ? c.name.slice(0, 13) + '…' : c.name}
+            sublabel={fmtClock(c.time_start)}
+            onClick={() => actions.seekTo(c.time_start)}
+            theme={theme}
+          />
+        )
+      })}
+      {cuePages > 1 && (
+        <>
+          <VRButton
+            position={[contentW / 2 - 0.055, LAYOUT.cueGridH / 2 - 0.055, LAYOUT.zWidget]}
+            width={0.09}
+            height={0.1}
+            icon="up"
+            disabled={cuePageClamped === 0}
+            onClick={() => setCuePage((p) => Math.max(0, p - 1))}
+            theme={theme}
+          />
+          <VRButton
+            position={[contentW / 2 - 0.055, -LAYOUT.cueGridH / 2 + 0.055, LAYOUT.zWidget]}
+            width={0.09}
+            height={0.1}
+            icon="down"
+            disabled={cuePageClamped >= cuePages - 1}
+            onClick={() => setCuePage((p) => Math.min(cuePages - 1, p + 1))}
+            theme={theme}
+          />
+          <a-text
+            value={`${cuePageClamped + 1}/${cuePages}`}
+            align="center"
+            anchor="center"
+            baseline="center"
+            color={theme.muted}
+            scale="0.22 0.22 0.22"
+            position={`${contentW / 2 - 0.055} 0 ${LAYOUT.zText}`}
+            font={LAYOUT.font}
+          />
+        </>
+      )}
+    </>
+  )
+
+  // --- projection section (collapsible)
+  const projHeader = (
+    <SectionHeader
+      position={[0, 0, LAYOUT.zRow]}
+      label={`Projection: ${state.projectionLabel}`}
+      open={projOpen}
+      onToggle={() => setProjOpen((o) => !o)}
+      theme={theme}
+      width={contentW}
+    />
+  )
+  const projGrid = (
+    <>
+      {PROJECTION_OPTIONS.map((opt, i) => {
+        const col = i % 4
+        const row = Math.floor(i / 4)
+        const active = state.projOverride === opt.value
+        return (
+          <VRButton
+            key={opt.label}
+            position={[-gridW / 2 + chipW / 2 + col * (chipW + chipGap), LAYOUT.projGridH / 2 - LAYOUT.chipH / 2 - row * (LAYOUT.chipH + 0.025), LAYOUT.zWidget]}
+            width={chipW}
+            height={LAYOUT.chipH}
+            label={opt.label}
+            active={active}
+            bg={active ? theme.accent : undefined}
+            iconColor={active ? theme.accentFg : undefined}
+            onClick={() => actions.setProjection(opt.value)}
+            theme={theme}
+          />
+        )
+      })}
+    </>
+  )
+  const fovZoomRow = (
+    <>
+      <a-text value="FOV" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.26 0.26 0.26" position={`-0.63 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      <VRButton position={[-0.5, 0, LAYOUT.zWidget]} icon="minus" disabled={!state.isFisheye} onClick={() => actions.fovBy(-10)} theme={theme} />
+      <a-text
+        value={state.isFisheye ? `${Math.round(state.fov)}°` : '—'}
+        align="center"
+        anchor="center"
+        baseline="center"
+        color={theme.fg}
+        scale="0.28 0.28 0.28"
+        position={`-0.32 0 ${LAYOUT.zText}`}
+        font={LAYOUT.font}
+      />
+      <VRButton position={[-0.14, 0, LAYOUT.zWidget]} icon="plus" disabled={!state.isFisheye} onClick={() => actions.fovBy(10)} theme={theme} />
+      <a-text value="ZOOM" align="right" anchor="right" baseline="center" color={theme.muted} scale="0.26 0.26 0.26" position={`0.14 0 ${LAYOUT.zText}`} font={LAYOUT.font} />
+      <VRButton position={[0.27, 0, LAYOUT.zWidget]} icon="minus" onClick={() => actions.zoomBy(-1)} theme={theme} />
+      <a-text
+        value={`${state.zoom.toFixed(1)}×`}
+        align="center"
+        anchor="center"
+        baseline="center"
+        color={theme.fg}
+        scale="0.28 0.28 0.28"
+        position={`0.45 0 ${LAYOUT.zText}`}
+        font={LAYOUT.font}
+      />
+      <VRButton position={[0.63, 0, LAYOUT.zWidget]} icon="plus" onClick={() => actions.zoomBy(1)} theme={theme} />
+    </>
+  )
+
+  // ---- assemble rows top-down ---------------------------------------------
+  const rowDefs: { key: string; h: number; node: React.ReactNode }[] = [
+    { key: 'header', h: LAYOUT.headerRowH, node: headerRow },
+    { key: 'seek', h: LAYOUT.seekRowH, node: seekRow },
+    { key: 'transport', h: LAYOUT.transportRowH, node: transportRow }
+  ]
+  if (cuepoints.length > 0) {
+    rowDefs.push({ key: 'cue', h: LAYOUT.sectionRowH, node: cueHeader })
+    if (cueOpen) rowDefs.push({ key: 'cuegrid', h: LAYOUT.cueGridH, node: cueGrid })
+  }
+  rowDefs.push({ key: 'proj', h: LAYOUT.sectionRowH, node: projHeader })
+  if (projOpen) {
+    rowDefs.push({ key: 'projgrid', h: LAYOUT.projGridH, node: projGrid })
+    rowDefs.push({ key: 'fovzoom', h: LAYOUT.fovZoomRowH, node: fovZoomRow })
+  }
+
+  const rowsTotal = rowDefs.reduce((a, r) => a + r.h, 0) + LAYOUT.rowGap * (rowDefs.length - 1)
+  const panelH = rowsTotal + 2 * LAYOUT.pad
+
+  let y = panelH / 2 - LAYOUT.pad
+  const rendered = rowDefs.map((r) => {
+    const cy = y - r.h / 2
+    y -= r.h + LAYOUT.rowGap
+    return (
+      <a-entity key={r.key} position={`0 ${cy} 0`}>
+        {r.node}
+      </a-entity>
+    )
+  })
+
+  return (
+    <a-entity>
+      {/* backdrop — interactive so clicks on the panel don't fall through to
+          the dome behind it (dome clicks toggle the UI) */}
+      <a-plane
+        class="interactive"
+        width={LAYOUT.panelWidth}
+        height={panelH}
+        position="0 0 -0.002"
+        material={`shader: flat; src: ${roundedRectSrc()}; transparent: true; color: ${theme.surface}; opacity: ${LAYOUT.panelOpacity}`}
+      />
+      {rendered}
+    </a-entity>
+  )
+}

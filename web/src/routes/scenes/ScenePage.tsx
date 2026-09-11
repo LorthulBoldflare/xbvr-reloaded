@@ -286,7 +286,7 @@ export function ScenePage() {
         <div>
           {videos.length > 0 && (
             <div ref={playerRef} className="mb-4">
-              <ScenePlayer file={activeFile} poster={scene.cover_url} posterContext={sceneContext(scene.scene_id)} onTimeUpdate={(t) => (playerTime.current = t)} />
+              <ScenePlayer file={activeFile} poster={scene.cover_url} posterContext={sceneContext(scene.scene_id)} sceneId={scene.scene_id} onTimeUpdate={(t) => (playerTime.current = t)} />
               {scene.has_preview && (
                 <div className="mt-1.5 text-center">
                   <button

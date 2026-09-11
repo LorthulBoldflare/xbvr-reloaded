@@ -1,0 +1,55 @@
+/*
+ * World-space measurements for the VR player UI (meters / degrees).
+ * Single source of truth — tweak here, not in the components.
+ */
+export const LAYOUT = {
+  // Panel placement relative to the headset, applied on show + recenter.
+  distance: 1.5, // horizontal distance from the camera
+  drop: 0.4, // below eye level
+  tiltDeg: -15, // tilted up toward the eyes
+
+  panelWidth: 1.9,
+  panelOpacity: 0.92,
+  pad: 0.06,
+  rowGap: 0.02,
+
+  headerRowH: 0.13,
+  seekRowH: 0.16,
+  transportRowH: 0.15,
+  sectionRowH: 0.11,
+  cueGridH: 0.28, // 2 rows of cuepoint chips
+  projGridH: 0.28, // 2 rows of projection option chips
+  fovZoomRowH: 0.12,
+
+  btn: 0.11, // square icon button
+  btnIcon: 0.07, // icon plane inside a button
+  textBtnW: 0.3,
+  textBtnH: 0.1,
+
+  seekW: 1.7,
+  seekBgH: 0.045,
+  seekHitH: 0.12, // invisible hit target is taller than the bar
+
+  chipW: 0.4,
+  chipH: 0.115,
+  chipGap: 0.025,
+
+  // z layering inside the panel (avoid z-fighting)
+  zBg: 0,
+  zRow: 0.004,
+  zWidget: 0.006,
+  zText: 0.008,
+
+  font: '/web/fonts/Roboto-msdf.json'
+} as const
+
+// mm:ss (or h:mm:ss) clock formatting for the seekbar / cuepoints.
+export function fmtClock(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return '--:--'
+  const s = Math.floor(seconds)
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  const mm = h > 0 ? String(m) : String(m).padStart(2, '0')
+  return (h > 0 ? `${h}:` : '') + `${mm}:${String(r).padStart(2, '0')}`
+}

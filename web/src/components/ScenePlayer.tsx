@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { File } from '../api/types'
 import { getImageURL } from '../lib/image'
-import { WebXRPlayer } from './WebXRPlayer'
+import { WebXRPlayer } from './vr/WebXRPlayer'
 import { GogglesIcon } from './icons'
 
 /*
@@ -19,7 +19,8 @@ export function ScenePlayer({
   poster,
   posterContext = 'scene-0',
   onTimeUpdate,
-  className = ''
+  className = '',
+  sceneId
 }: {
   file: File | null
   poster?: string
@@ -29,6 +30,9 @@ export function ScenePlayer({
   // Called with the current playback position (seconds); used by the
   // cuepoint editor's "current time" button.
   onTimeUpdate?: (t: number) => void
+  // String scene_id — enables scene-bound VR controls (cuepoints, rating,
+  // flags) and scene-keyed resume. Omit on the file page (unmatched files).
+  sceneId?: string
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [lastSkip, setLastSkip] = useState<number | null>(null)
@@ -61,7 +65,7 @@ export function ScenePlayer({
   return (
     <div className={className}>
       {vrMode ? (
-        <WebXRPlayer file={file} onTimeUpdate={onTimeUpdate} />
+        <WebXRPlayer file={file} sceneId={sceneId} onTimeUpdate={onTimeUpdate} onExitVRMode={() => setVrMode(false)} />
       ) : (
         <video
           ref={videoRef}
