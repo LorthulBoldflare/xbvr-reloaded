@@ -561,8 +561,9 @@ export function WebXRPlayer({
     setRefreshPreference
   }
 
-  const raycaster = `objects: .interactive, .dome; far: 30`
-  const laserRaycaster = `objects: .interactive, .dome; far: 30; showLine: true; lineColor: ${theme.accent}; lineOpacity: 0.5`
+  const raycastObjects = uiVisible ? '.interactive, .dome' : '.dome'
+  const raycaster = `objects: ${raycastObjects}; far: 30`
+  const laserRaycaster = `objects: ${raycastObjects}; far: 30; showLine: true; lineColor: ${theme.accent}; lineOpacity: 0.5`
 
   return (
     <div className={`relative aspect-video w-full overflow-hidden rounded-xl bg-black ${className}`}>
@@ -586,7 +587,7 @@ export function WebXRPlayer({
           mobile GPUs and the video content doesn't benefit; foveationLevel 1
           (max) is the default, set explicitly for documentation. */}
       {ready && (
-        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1" xbvr-performance-monitor="interval: 4000">
+        <a-scene ref={sceneRef} embedded xr-mode-ui="enabled: true" renderer="antialias: false; foveationLevel: 1" xbvr-performance-monitor="interval: 4000" xbvr-video-frame-scheduler>
           <a-camera position="0 1.6 0" stereocam="eye: left">
             {/* invisible gaze cursor: keeps the desktop mouse-click raycast
                 plumbing without rendering an aiming ring. Its raycaster is

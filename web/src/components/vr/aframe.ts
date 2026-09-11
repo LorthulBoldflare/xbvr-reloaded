@@ -27,16 +27,33 @@ export const VIDEO_ID = 'xbvr-vr-video'
  * `px *` term in the UV loop below.
  */
 function registerVideoDomeComponents(AFRAME: any) {
-  if (AFRAME.components['xbvr-fisheye'] && AFRAME.components['xbvr-equirect']) return
   const THREE = AFRAME.THREE
 
   type SharedVideoResource = {
     material: any
     refs: number
     promoteReadyFrame: () => void
+    submitStagedFrame: () => boolean
     dispose: () => void
   }
-  const sharedVideoResources = new WeakMap<HTMLVideoElement, SharedVideoResource>()
+  const sharedVideoResources = new WeakMap<any, WeakMap<HTMLVideoElement, SharedVideoResource>>()
+  const sceneVideoResources = new WeakMap<any, Set<SharedVideoResource>>()
+
+  const registerSceneResource = (sceneEl: any, resource: SharedVideoResource) => {
+    let resources = sceneVideoResources.get(sceneEl)
+    if (!resources) {
+      resources = new Set()
+      sceneVideoResources.set(sceneEl, resources)
+    }
+    resources.add(resource)
+  }
+
+  const unregisterSceneResource = (sceneEl: any, resource: SharedVideoResource) => {
+    const resources = sceneVideoResources.get(sceneEl)
+    if (!resources) return
+    resources.delete(resource)
+    if (resources.size === 0) sceneVideoResources.delete(sceneEl)
+  }
 
   const configureTexture = (texture: any) => {
     texture.colorSpace = THREE.SRGBColorSpace
@@ -57,13 +74,19 @@ function registerVideoDomeComponents(AFRAME: any) {
       dithering: true
     })
 
-  const acquireVideoResource = (video: HTMLVideoElement, renderer: any): SharedVideoResource => {
-    const existing = sharedVideoResources.get(video)
+  const acquireVideoResource = (video: HTMLVideoElement, sceneEl: any): SharedVideoResource => {
+    let sceneResources = sharedVideoResources.get(sceneEl)
+    if (!sceneResources) {
+      sceneResources = new WeakMap()
+      sharedVideoResources.set(sceneEl, sceneResources)
+    }
+    const existing = sceneResources.get(video)
     if (existing) {
       existing.refs += 1
       return existing
     }
 
+    const renderer = sceneEl.renderer
     const gl = renderer?.getContext?.()
     const canBuffer =
       typeof globalThis.VideoFrame === 'function' &&
@@ -73,9 +96,9 @@ function registerVideoDomeComponents(AFRAME: any) {
       typeof gl?.clientWaitSync === 'function'
 
     // The regular VideoTexture remains the compatibility path. The WebGL2
-    // path stages immutable VideoFrames into the hidden texture, fences the
-    // upload, and swaps only once the GPU reports it complete. Both eyes and
-    // every projection therefore keep sampling the previous complete frame.
+    // path retains the newest immutable VideoFrame, uploads it after render,
+    // and swaps only once the GPU reports it complete. Both eyes and every
+    // projection therefore keep sampling the previous complete frame.
     if (!canBuffer) {
       const texture = new THREE.VideoTexture(video)
       configureTexture(texture)
@@ -84,12 +107,14 @@ function registerVideoDomeComponents(AFRAME: any) {
         material,
         refs: 1,
         promoteReadyFrame: () => {},
+        submitStagedFrame: () => false,
         dispose: () => {
           material.dispose()
           texture.dispose()
         }
       }
-      sharedVideoResources.set(video, resource)
+      sceneResources.set(video, resource)
+      registerSceneResource(sceneEl, resource)
       return resource
     }
 
@@ -97,7 +122,8 @@ function registerVideoDomeComponents(AFRAME: any) {
     textures.forEach(configureTexture)
     const material = createFlatMaterial(textures[0])
     let frontIndex = 0
-    let pending: { index: number; sync: WebGLSync } | null = null
+    let staged: VideoFrame | null = null
+    let pending: { index: number; sync: WebGLSync; frame: VideoFrame } | null = null
     let callbackId = 0
     let stopped = false
     let fallbackTexture: any = null
@@ -109,11 +135,18 @@ function registerVideoDomeComponents(AFRAME: any) {
 
     const useFallback = () => {
       if (fallbackTexture || stopped) return
+      staged?.close()
+      staged = null
       if (pending) {
+        // Defensive for Quest's hardware-decoder import path: keep the source
+        // alive until its upload fence completes, or finish before releasing it.
+        if (!gl.isContextLost()) gl.finish()
         gl.deleteSync(pending.sync)
+        pending.frame.close()
         pending = null
       }
       if (callbackId) video.cancelVideoFrameCallback(callbackId)
+      callbackId = 0
       fallbackTexture = new THREE.VideoTexture(video)
       configureTexture(fallbackTexture)
       material.map = fallbackTexture
@@ -123,23 +156,13 @@ function registerVideoDomeComponents(AFRAME: any) {
       callbackId = video.requestVideoFrameCallback(() => {
         callbackId = 0
         if (stopped || fallbackTexture) return
-        // Keep displaying the front texture until the prior upload completes.
-        // Decoder frames arriving meanwhile are deliberately dropped.
-        if (!pending && video.readyState >= video.HAVE_CURRENT_DATA) {
+        if (video.readyState >= video.HAVE_CURRENT_DATA) {
           let frame: VideoFrame | null = null
           try {
             frame = new VideoFrame(video)
-            const index = frontIndex === 0 ? 1 : 0
-            textures[index].setFrame(frame)
-            renderer.initTexture(textures[index])
-            checkGLError()
-            // texImage2D has consumed the TexImageSource. The WebGL command and
-            // fence retain everything needed after this VideoFrame is closed.
-            textures[index].image = null
-            const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-            if (!sync) throw new Error('Unable to fence video texture upload')
-            gl.flush()
-            pending = { index, sync }
+            staged?.close()
+            staged = frame
+            frame = null
           } catch {
             useFallback()
           } finally {
@@ -158,36 +181,91 @@ function registerVideoDomeComponents(AFRAME: any) {
         if (!pending || fallbackTexture) return
         const status = gl.clientWaitSync(pending.sync, 0, 0)
         if (status === gl.WAIT_FAILED) {
+          if (!gl.isContextLost()) gl.finish()
           gl.deleteSync(pending.sync)
+          pending.frame.close()
           pending = null
           useFallback()
           return
         }
         if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) return
         gl.deleteSync(pending.sync)
+        pending.frame.close()
         frontIndex = pending.index
         pending = null
         material.map = textures[frontIndex]
       },
+      submitStagedFrame: () => {
+        if (!staged || pending || fallbackTexture || stopped) return false
+        const frame = staged
+        staged = null
+        const index = frontIndex === 0 ? 1 : 0
+        let uploadStarted = false
+        let sync: WebGLSync | null = null
+        try {
+          textures[index].setFrame(frame)
+          uploadStarted = true
+          renderer.initTexture(textures[index])
+          textures[index].image = null
+          checkGLError()
+          sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+          if (!sync) throw new Error('Unable to fence video texture upload')
+          gl.flush()
+          pending = { index, sync, frame }
+          sync = null
+        } catch {
+          textures[index].image = null
+          if (uploadStarted && !gl.isContextLost()) gl.finish()
+          if (sync) gl.deleteSync(sync)
+          frame.close()
+          useFallback()
+        }
+        return true
+      },
       dispose: () => {
         stopped = true
         if (callbackId) video.cancelVideoFrameCallback(callbackId)
-        if (pending) gl.deleteSync(pending.sync)
+        staged?.close()
+        staged = null
+        if (pending) {
+          if (!gl.isContextLost()) gl.finish()
+          gl.deleteSync(pending.sync)
+          pending.frame.close()
+          pending = null
+        }
         material.dispose()
         textures.forEach((texture: any) => texture.dispose())
         fallbackTexture?.dispose()
       }
     }
-    sharedVideoResources.set(video, resource)
+    sceneResources.set(video, resource)
+    registerSceneResource(sceneEl, resource)
     return resource
   }
 
-  const releaseVideoResource = (video: HTMLVideoElement, resource: SharedVideoResource) => {
+  const releaseVideoResource = (video: HTMLVideoElement, sceneEl: any, resource: SharedVideoResource) => {
     resource.refs -= 1
     if (resource.refs > 0) return
     resource.dispose()
-    sharedVideoResources.delete(video)
+    sharedVideoResources.get(sceneEl)?.delete(video)
+    unregisterSceneResource(sceneEl, resource)
   }
+
+  if (!AFRAME.components['xbvr-video-frame-scheduler']) AFRAME.registerComponent('xbvr-video-frame-scheduler', {
+    tick() {
+      const resources = sceneVideoResources.get(this.el)
+      if (!resources) return
+      resources.forEach((resource) => resource.promoteReadyFrame())
+    },
+
+    tock() {
+      const resources = sceneVideoResources.get(this.el)
+      if (!resources) return
+      for (const resource of resources) {
+        if (resource.submitStagedFrame()) break
+      }
+    }
+  })
 
   if (!AFRAME.components['xbvr-fisheye']) AFRAME.registerComponent('xbvr-fisheye', {
     schema: {
@@ -234,7 +312,7 @@ function registerVideoDomeComponents(AFRAME: any) {
     build(video: HTMLVideoElement) {
       const { eye, fov } = this.data
       this.video = video
-      this.resource = acquireVideoResource(video, this.el.sceneEl.renderer)
+      this.resource = acquireVideoResource(video, this.el.sceneEl)
 
       const fovRad = (fov * Math.PI) / 180
       // Dome centered on the -Z axis (camera forward). three.js SphereGeometry
@@ -242,7 +320,7 @@ function registerVideoDomeComponents(AFRAME: any) {
       // Elevation is capped at 180° (a sphere segment cannot wrap past the
       // poles); vertices beyond the lens FOV clamp to the circle edge.
       const vert = Math.min(fovRad, Math.PI)
-      const geo = new THREE.SphereGeometry(10, 192, 96, -Math.PI / 2 - fovRad / 2, fovRad, Math.PI / 2 - vert / 2, vert)
+      const geo = new THREE.SphereGeometry(10, 128, 64, -Math.PI / 2 - fovRad / 2, fovRad, Math.PI / 2 - vert / 2, vert)
 
       const maxTheta = fovRad / 2
       const eyeOffsetX = eye === 'right' ? 0.75 : eye === 'both' ? 0.5 : 0.25
@@ -276,10 +354,6 @@ function registerVideoDomeComponents(AFRAME: any) {
       this.el.setObject3D('mesh', mesh)
     },
 
-    tick() {
-      this.resource?.promoteReadyFrame()
-    },
-
     teardown() {
       if (this.iv) clearInterval(this.iv)
       if (this.timeout) clearTimeout(this.timeout)
@@ -290,7 +364,7 @@ function registerVideoDomeComponents(AFRAME: any) {
         this.mesh.geometry.dispose()
         this.mesh = null
       }
-      if (this.video && this.resource) releaseVideoResource(this.video, this.resource)
+      if (this.video && this.resource) releaseVideoResource(this.video, this.el.sceneEl, this.resource)
       this.resource = null
       this.video = null
     }
@@ -339,7 +413,7 @@ function registerVideoDomeComponents(AFRAME: any) {
     build(video: HTMLVideoElement) {
       const { eye, mode, split } = this.data
       this.video = video
-      this.resource = acquireVideoResource(video, this.el.sceneEl.renderer)
+      this.resource = acquireVideoResource(video, this.el.sceneEl)
 
       let geo
       const stereo = eye !== 'both'
@@ -369,10 +443,6 @@ function registerVideoDomeComponents(AFRAME: any) {
       this.el.setObject3D('mesh', mesh)
     },
 
-    tick() {
-      this.resource?.promoteReadyFrame()
-    },
-
     teardown() {
       if (this.iv) clearInterval(this.iv)
       if (this.timeout) clearTimeout(this.timeout)
@@ -381,7 +451,7 @@ function registerVideoDomeComponents(AFRAME: any) {
         this.mesh.geometry.dispose()
         this.mesh = null
       }
-      if (this.video && this.resource) releaseVideoResource(this.video, this.resource)
+      if (this.video && this.resource) releaseVideoResource(this.video, this.el.sceneEl, this.resource)
       this.resource = null
       this.video = null
     }
