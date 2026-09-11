@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/xbapps/xbvr/pkg/config"
-	"go.opentelemetry.io/otel/codes"
 )
 
 type DeoPacket struct {
@@ -35,9 +34,13 @@ const maxDeoPacketSize = 1 << 20 // 1 MiB
 var DeoPlayerHost = ""
 var DeoRequestHost = ""
 
+// deoDialWarnedAt throttles "cannot reach the DeoVR remote" warnings to one
+// per minute; the dial itself retries every second. deoLoop runs on a single
+// goroutine (DeoRemote), so no synchronization is needed.
+var deoDialWarnedAt time.Time
+
 // DeoRemote reconnects to the DeoVR player forever; it is an infinite loop,
-// so it carries no span of its own — each connection attempt is traced by
-// session.deoLoop.
+// so it carries no span of its own.
 func DeoRemote(ctx context.Context) {
 	for {
 		deoLoop(ctx)
@@ -46,20 +49,22 @@ func DeoRemote(ctx context.Context) {
 	}
 }
 
-func deoLoop(ctx context.Context) (retErr error) {
-	ctx, span := XBVRTrace.Start(ctx, "session.deoLoop")
-	defer span.End()
-	defer func() {
-		if retErr != nil {
-			span.RecordError(retErr)
-			span.SetStatus(codes.Error, "error")
-		}
-	}()
+// deoLoop drives one DeoVR remote-control connection, returning the first
+// error that aborts it (the caller's reconnect loop handles retry). It is
+// intentionally not traced: it runs on a tight reconnect cadence and, with the
+// remote disabled or unconfigured, would otherwise emit an empty span every
+// second. The per-packet work units (TrackSessionFromRemote, encodePacket,
+// decodePacket) keep their own spans.
+func deoLoop(ctx context.Context) error {
 	if DeoPlayerHost == "" || !config.Config.Interfaces.DeoVR.RemoteEnabled {
 		return nil
 	}
 	conn, err := net.Dial("tcp", DeoPlayerHost+":23554")
 	if err != nil {
+		if time.Since(deoDialWarnedAt) > time.Minute {
+			deoDialWarnedAt = time.Now()
+			slog.WarnContext(ctx, "Cannot connect to DeoVR remote, will keep retrying", "host", DeoPlayerHost, "error", err)
+		}
 		return err
 	}
 
