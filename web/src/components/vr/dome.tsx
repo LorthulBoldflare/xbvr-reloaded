@@ -5,10 +5,9 @@ import { VIDEO_ID } from './aframe'
  * WebXRPlayer (the rig owns drag rotation, zoom scale and recenter; these
  * entities are pure projection).
  *
- * Equirect projections go through aframe-stereo-component (stereo/stereocam);
- * fisheye projections through the custom xbvr-fisheye shader component.
- * Changing projection re-keys the wrapper in WebXRPlayer so the stereo
- * component re-initializes (its UV split happens in init()).
+ * Equirect and fisheye projections use custom geometry components backed by
+ * the same shared, double-buffered video material. Changing projection re-keys
+ * the wrapper in WebXRPlayer so geometry and UV splitting reinitialize.
  * FOV changes for fisheye are NOT keyed — xbvr-fisheye rebuilds on update().
  */
 
@@ -94,16 +93,11 @@ export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
   }
 
   if (cfg.stereo) {
-    // aframe-stereo-component pattern: it rebuilds the dome geometry from the
-    // `geometry` attribute (mode: half = 180° azimuth dome) and rotates the
-    // mesh to face -Z; the entity-level scale=-1 un-mirrors the backside view.
     const ent = (eye: string) => (
       <a-entity
         key={eye}
-        geometry="primitive: sphere; radius: 10; segmentsWidth: 64; segmentsHeight: 64"
-        material={`shader: flat; src: #${VIDEO_ID}; side: back`}
         scale="-1 1 1"
-        stereo={`eye: ${eye}; split: ${cfg.split}; mode: ${cfg.mode}`}
+        xbvr-equirect={`eye: ${eye}; split: ${cfg.split}; mode: ${cfg.mode}; src: #${VIDEO_ID}`}
       />
     )
     return (
@@ -114,13 +108,11 @@ export function VrDome({ cfg, fov }: { cfg: VrConfig; fov?: number }) {
     )
   }
 
-  // Mono: single dome on layer 0 (both eyes). phiStart -180 centers the half
-  // dome on -Z without any entity rotation.
+  // Mono: single dome on layer 0 (both eyes).
   return (
     <a-entity
-      geometry={`primitive: sphere; radius: 10; segmentsWidth: 64; segmentsHeight: 64${cfg.mode === 'half' ? '; phiStart: -180; phiLength: 180' : ''}`}
-      material={`shader: flat; src: #${VIDEO_ID}; side: back`}
       scale="-1 1 1"
+      xbvr-equirect={`eye: both; split: ${cfg.split}; mode: ${cfg.mode}; src: #${VIDEO_ID}`}
     />
   )
 }

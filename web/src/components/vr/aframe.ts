@@ -1,6 +1,6 @@
 /*
  * All A-Frame framework code for the VR player lives in this file:
- * the lazy loader, the custom fisheye-dome shader component, the
+ * the lazy loader, the custom video-dome components, the
  * drag/click component for the dome rig, hover highlighting, and the
  * camera-relative placement helper. React components never talk to AFRAME
  * globals directly.
@@ -10,65 +10,45 @@ import { LAYOUT } from './layout'
 export const VIDEO_ID = 'xbvr-vr-video'
 
 /*
- * xbvr-fisheye — stereoscopic fisheye dome.
+ * xbvr-fisheye / xbvr-equirect — video dome geometry backed by one shared,
+ * double-buffered video resource.
  *
  * XBVR's fisheye formats (fisheye/fisheye190/rf52/mkx200/mkx220/vrca220) are
  * side-by-side: each eye's frame holds a circular fisheye image centered in
  * its half, diameter = frame height. Equirect domes can't display these, so
  * this component builds a dome spanning the lens FOV and bakes the
  * equidistant-fisheye mapping into the geometry's UVs (radius in the image
- * circle ∝ angle from the view axis). The entity must also carry `geometry`
- * and `material` attributes: the material stays A-Frame's stock flat shader
- * with its own video texture, so color handling is BY CONSTRUCTION identical
- * to the equirect (stereo component) path — do not reintroduce a custom
- * ShaderMaterial here.
+ * circle ∝ angle from the view axis). The shared material matches A-Frame's
+ * stock flat shader, so both projections
+ * keep identical color handling — do not reintroduce a custom ShaderMaterial.
  * Per-eye layering matches aframe-stereo-component (layer 1 = left eye,
  * 2 = right eye), so it works in the flat preview and in the WebXR session.
  * If the image ever appears horizontally mirrored, flip the sign of the
  * `px *` term in the UV loop below.
  */
-function registerFisheyeComponent(AFRAME: any) {
-  if (AFRAME.components['xbvr-fisheye']) return
+function registerVideoDomeComponents(AFRAME: any) {
+  if (AFRAME.components['xbvr-fisheye'] && AFRAME.components['xbvr-equirect']) return
   const THREE = AFRAME.THREE
 
   type SharedVideoResource = {
-    texture: any
     material: any
     refs: number
-    onLoadedData: () => void
+    promoteReadyFrame: () => void
+    dispose: () => void
   }
   const sharedVideoResources = new WeakMap<HTMLVideoElement, SharedVideoResource>()
 
-  const acquireVideoResource = (video: HTMLVideoElement): SharedVideoResource => {
-    const existing = sharedVideoResources.get(video)
-    if (existing) {
-      existing.refs += 1
-      return existing
-    }
-
-    // Both eyes must share this exact VideoTexture. Two independent 8K
-    // textures duplicate the GPU upload and can produce eye-specific tile
-    // corruption on Quest/Adreno under memory-bandwidth pressure.
-    const texture = new THREE.VideoTexture(video)
+  const configureTexture = (texture: any) => {
     texture.colorSpace = THREE.SRGBColorSpace
     texture.minFilter = THREE.LinearFilter
     texture.magFilter = THREE.LinearFilter
     texture.wrapS = THREE.ClampToEdgeWrapping
     texture.wrapT = THREE.ClampToEdgeWrapping
     texture.generateMipmaps = false
+  }
 
-    const onLoadedData = () => {
-      // Do not force an upload before the video has a current frame.
-      if (video.readyState >= video.HAVE_CURRENT_DATA) texture.needsUpdate = true
-    }
-    video.addEventListener('loadeddata', onLoadedData)
-    onLoadedData()
-
-    // Match A-Frame's flat shader behavior while owning the resource
-    // synchronously: white modulation, sRGB video, BackSide, tone mapping,
-    // fog, and dithering. One material is safe to share because the per-eye
-    // crop is baked into each geometry's UVs, not material state.
-    const material = new THREE.MeshBasicMaterial({
+  const createFlatMaterial = (texture: any) =>
+    new THREE.MeshBasicMaterial({
       map: texture,
       color: 0xffffff,
       side: THREE.BackSide,
@@ -76,7 +56,128 @@ function registerFisheyeComponent(AFRAME: any) {
       toneMapped: true,
       dithering: true
     })
-    const resource = { texture, material, refs: 1, onLoadedData }
+
+  const acquireVideoResource = (video: HTMLVideoElement, renderer: any): SharedVideoResource => {
+    const existing = sharedVideoResources.get(video)
+    if (existing) {
+      existing.refs += 1
+      return existing
+    }
+
+    const gl = renderer?.getContext?.()
+    const canBuffer =
+      typeof globalThis.VideoFrame === 'function' &&
+      typeof THREE.VideoFrameTexture === 'function' &&
+      typeof video.requestVideoFrameCallback === 'function' &&
+      typeof gl?.fenceSync === 'function' &&
+      typeof gl?.clientWaitSync === 'function'
+
+    // The regular VideoTexture remains the compatibility path. The WebGL2
+    // path stages immutable VideoFrames into the hidden texture, fences the
+    // upload, and swaps only once the GPU reports it complete. Both eyes and
+    // every projection therefore keep sampling the previous complete frame.
+    if (!canBuffer) {
+      const texture = new THREE.VideoTexture(video)
+      configureTexture(texture)
+      const material = createFlatMaterial(texture)
+      const resource: SharedVideoResource = {
+        material,
+        refs: 1,
+        promoteReadyFrame: () => {},
+        dispose: () => {
+          material.dispose()
+          texture.dispose()
+        }
+      }
+      sharedVideoResources.set(video, resource)
+      return resource
+    }
+
+    const textures = [new THREE.VideoFrameTexture(), new THREE.VideoFrameTexture()]
+    textures.forEach(configureTexture)
+    const material = createFlatMaterial(textures[0])
+    let frontIndex = 0
+    let pending: { index: number; sync: WebGLSync } | null = null
+    let callbackId = 0
+    let stopped = false
+    let fallbackTexture: any = null
+
+    const checkGLError = () => {
+      const error = gl.getError()
+      if (error !== gl.NO_ERROR) throw new Error(`Video texture upload failed: WebGL error ${error}`)
+    }
+
+    const useFallback = () => {
+      if (fallbackTexture || stopped) return
+      if (pending) {
+        gl.deleteSync(pending.sync)
+        pending = null
+      }
+      if (callbackId) video.cancelVideoFrameCallback(callbackId)
+      fallbackTexture = new THREE.VideoTexture(video)
+      configureTexture(fallbackTexture)
+      material.map = fallbackTexture
+    }
+
+    const queueNext = () => {
+      callbackId = video.requestVideoFrameCallback(() => {
+        callbackId = 0
+        if (stopped || fallbackTexture) return
+        // Keep displaying the front texture until the prior upload completes.
+        // Decoder frames arriving meanwhile are deliberately dropped.
+        if (!pending && video.readyState >= video.HAVE_CURRENT_DATA) {
+          let frame: VideoFrame | null = null
+          try {
+            frame = new VideoFrame(video)
+            const index = frontIndex === 0 ? 1 : 0
+            textures[index].setFrame(frame)
+            renderer.initTexture(textures[index])
+            checkGLError()
+            // texImage2D has consumed the TexImageSource. The WebGL command and
+            // fence retain everything needed after this VideoFrame is closed.
+            textures[index].image = null
+            const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+            if (!sync) throw new Error('Unable to fence video texture upload')
+            gl.flush()
+            pending = { index, sync }
+          } catch {
+            useFallback()
+          } finally {
+            frame?.close()
+          }
+        }
+        if (!fallbackTexture) queueNext()
+      })
+    }
+    queueNext()
+
+    const resource: SharedVideoResource = {
+      material,
+      refs: 1,
+      promoteReadyFrame: () => {
+        if (!pending || fallbackTexture) return
+        const status = gl.clientWaitSync(pending.sync, 0, 0)
+        if (status === gl.WAIT_FAILED) {
+          gl.deleteSync(pending.sync)
+          pending = null
+          useFallback()
+          return
+        }
+        if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) return
+        gl.deleteSync(pending.sync)
+        frontIndex = pending.index
+        pending = null
+        material.map = textures[frontIndex]
+      },
+      dispose: () => {
+        stopped = true
+        if (callbackId) video.cancelVideoFrameCallback(callbackId)
+        if (pending) gl.deleteSync(pending.sync)
+        material.dispose()
+        textures.forEach((texture: any) => texture.dispose())
+        fallbackTexture?.dispose()
+      }
+    }
     sharedVideoResources.set(video, resource)
     return resource
   }
@@ -84,13 +185,11 @@ function registerFisheyeComponent(AFRAME: any) {
   const releaseVideoResource = (video: HTMLVideoElement, resource: SharedVideoResource) => {
     resource.refs -= 1
     if (resource.refs > 0) return
-    video.removeEventListener('loadeddata', resource.onLoadedData)
-    resource.material.dispose()
-    resource.texture.dispose()
+    resource.dispose()
     sharedVideoResources.delete(video)
   }
 
-  AFRAME.registerComponent('xbvr-fisheye', {
+  if (!AFRAME.components['xbvr-fisheye']) AFRAME.registerComponent('xbvr-fisheye', {
     schema: {
       eye: { type: 'string', default: 'left' },
       fov: { type: 'number', default: 190 },
@@ -135,7 +234,7 @@ function registerFisheyeComponent(AFRAME: any) {
     build(video: HTMLVideoElement) {
       const { eye, fov } = this.data
       this.video = video
-      this.resource = acquireVideoResource(video)
+      this.resource = acquireVideoResource(video, this.el.sceneEl.renderer)
 
       const fovRad = (fov * Math.PI) / 180
       // Dome centered on the -Z axis (camera forward). three.js SphereGeometry
@@ -177,11 +276,106 @@ function registerFisheyeComponent(AFRAME: any) {
       this.el.setObject3D('mesh', mesh)
     },
 
+    tick() {
+      this.resource?.promoteReadyFrame()
+    },
+
     teardown() {
       if (this.iv) clearInterval(this.iv)
       if (this.timeout) clearTimeout(this.timeout)
       if (this.applyUVs && this.video) this.video.removeEventListener('loadedmetadata', this.applyUVs)
       this.applyUVs = null
+      if (this.mesh) {
+        this.el.removeObject3D('mesh')
+        this.mesh.geometry.dispose()
+        this.mesh = null
+      }
+      if (this.video && this.resource) releaseVideoResource(this.video, this.resource)
+      this.resource = null
+      this.video = null
+    }
+  })
+
+  if (!AFRAME.components['xbvr-equirect']) AFRAME.registerComponent('xbvr-equirect', {
+    schema: {
+      eye: { type: 'string', default: 'both' },
+      mode: { type: 'string', default: 'half' },
+      split: { type: 'string', default: 'horizontal' },
+      src: { type: 'string', default: `#${VIDEO_ID}` }
+    },
+
+    init() {
+      this.video = null as HTMLVideoElement | null
+      this.resource = null as SharedVideoResource | null
+      this.mesh = null as any
+      const tryBuild = () => {
+        const video = document.querySelector(this.data.src) as HTMLVideoElement | null
+        if (video) {
+          this.build(video)
+          return true
+        }
+        return false
+      }
+      if (tryBuild()) return
+      this.iv = setInterval(() => {
+        if (tryBuild()) clearInterval(this.iv)
+      }, 100)
+      this.timeout = setTimeout(() => clearInterval(this.iv), 5000)
+    },
+
+    update(oldData: any) {
+      if (!oldData || oldData.eye === undefined) return
+      if (oldData.eye !== this.data.eye || oldData.mode !== this.data.mode || oldData.split !== this.data.split || oldData.src !== this.data.src) {
+        this.teardown()
+        const video = document.querySelector(this.data.src) as HTMLVideoElement | null
+        if (video) this.build(video)
+      }
+    },
+
+    remove() {
+      this.teardown()
+    },
+
+    build(video: HTMLVideoElement) {
+      const { eye, mode, split } = this.data
+      this.video = video
+      this.resource = acquireVideoResource(video, this.el.sceneEl.renderer)
+
+      let geo
+      const stereo = eye !== 'both'
+      if (stereo) {
+        geo = mode === 'half'
+          ? new THREE.SphereGeometry(10, 64, 64, Math.PI / 2, Math.PI, 0, Math.PI)
+          : new THREE.SphereGeometry(10, 64, 64)
+        const uv = geo.attributes.uv
+        const horizontal = split === 'horizontal'
+        const offsetX = horizontal && eye === 'right' ? 0.5 : 0
+        const offsetY = !horizontal && eye === 'left' ? 0.5 : 0
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) * (horizontal ? 0.5 : 1) + offsetX, uv.getY(i) * (horizontal ? 1 : 0.5) + offsetY)
+        }
+        uv.needsUpdate = true
+      } else {
+        geo = mode === 'half'
+          ? new THREE.SphereGeometry(10, 64, 64, -Math.PI, Math.PI)
+          : new THREE.SphereGeometry(10, 64, 64)
+      }
+
+      const mesh = new THREE.Mesh(geo, this.resource.material)
+      this.mesh = mesh
+      mesh.frustumCulled = false
+      if (stereo) mesh.rotation.y = Math.PI / 2
+      mesh.layers.set(eye === 'right' ? 2 : eye === 'left' ? 1 : 0)
+      this.el.setObject3D('mesh', mesh)
+    },
+
+    tick() {
+      this.resource?.promoteReadyFrame()
+    },
+
+    teardown() {
+      if (this.iv) clearInterval(this.iv)
+      if (this.timeout) clearTimeout(this.timeout)
       if (this.mesh) {
         this.el.removeObject3D('mesh')
         this.mesh.geometry.dispose()
@@ -595,7 +789,7 @@ export function loadAFrame(): Promise<any> {
       const comps = stereoMod.default ?? stereoMod
       if (!AFRAME.components.stereo) AFRAME.registerComponent('stereo', comps.stereo_component)
       if (!AFRAME.components.stereocam) AFRAME.registerComponent('stereocam', comps.stereocam_component)
-      registerFisheyeComponent(AFRAME)
+      registerVideoDomeComponents(AFRAME)
       registerDragComponent(AFRAME)
       registerHoverableComponent(AFRAME)
       registerRaycastAllLayersComponent(AFRAME)
