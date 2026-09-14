@@ -130,7 +130,10 @@ decomposed directly.
 
 The dome and panel are world-locked after placement; they do not follow the
 headset continuously. Leaning therefore moves relative to the fixed scene.
-Recenter explicitly chooses a new anchor.
+Recenter explicitly chooses a new anchor. Panel placement keeps its fixed
+readability tilt and horizon-relative yaw, but copies the headset's roll so the
+controls remain aligned with a reclined or sideways view instead of being
+forced level with the horizon.
 
 Before recenter, React emits `xbvr-drag-cancel`; otherwise a stale drag tick
 could immediately overwrite the new pose. A three-second camera-anchored

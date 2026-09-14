@@ -975,7 +975,8 @@ export function loadAFrame(): Promise<any> {
 /*
  * Camera-relative placement (used on UI show and on recenter): puts `el`
  * LAYOUT.distance ahead of the camera, LAYOUT.drop below eye level, tilted up
- * toward the eyes, yaw-facing the user. World-locked afterwards.
+ * toward the eyes, yaw-facing the user, and aligned to the headset's roll.
+ * World-locked afterwards.
  *
  * Reads the camera's matrixWorld directly (no THREE import needed):
  * position = (e12,e13,e14), forward = -(e8,e9,e10). Works for the WebXR
@@ -991,16 +992,6 @@ function activePoseCamera(sceneEl: any): any {
   return sceneEl?.camera
 }
 
-function camWorldElements(sceneEl: any): number[] | null {
-  const cam = activePoseCamera(sceneEl)
-  if (!cam) return null
-  // The XR camera matrix is supplied by WebXRManager and must not be rebuilt
-  // from the non-XR hierarchy. The desktop camera does need an explicit world
-  // update because placement can run before the first render.
-  if (!sceneEl?.renderer?.xr?.isPresenting) cam.updateWorldMatrix(true, false)
-  return cam.matrixWorld.elements
-}
-
 function activePoseMatrix(sceneEl: any): any | null {
   const cam = activePoseCamera(sceneEl)
   if (!cam) return null
@@ -1010,8 +1001,9 @@ function activePoseMatrix(sceneEl: any): any | null {
 
 export function placePanelAtCamera(panelEl: any, sceneEl: any) {
   if (!panelEl) return
-  const e = camWorldElements(sceneEl)
-  if (!e) return
+  const matrix = activePoseMatrix(sceneEl)
+  if (!matrix) return
+  const e = matrix.elements
   const px = e[12]
   const py = e[13]
   const pz = e[14]
@@ -1021,8 +1013,13 @@ export function placePanelAtCamera(panelEl: any, sceneEl: any) {
   dx /= len
   dz /= len
   const yaw = Math.atan2(-dx, -dz)
+  // YXZ isolates camera roll while preserving the panel's established
+  // horizon-relative yaw and fixed readability tilt. Copying the full camera
+  // quaternion would also make the panel follow head pitch.
+  panelEl.object3D.rotation.setFromRotationMatrix(matrix, 'YXZ')
+  const roll = panelEl.object3D.rotation.z
   panelEl.object3D.position.set(px + dx * LAYOUT.distance, py - LAYOUT.drop, pz + dz * LAYOUT.distance)
-  panelEl.object3D.rotation.set((LAYOUT.tiltDeg * Math.PI) / 180, yaw, 0)
+  panelEl.object3D.rotation.set((LAYOUT.tiltDeg * Math.PI) / 180, yaw, roll, 'YXZ')
 }
 
 /*
