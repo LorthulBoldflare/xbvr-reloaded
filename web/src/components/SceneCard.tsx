@@ -7,7 +7,7 @@ import { getImageURL, altSourceIconContext, sceneContext } from '../lib/image'
 import { formatDate, safeHref } from '../lib/format'
 import { SceneFlagButtons, useSceneToggle } from './SceneFlagButtons'
 import {
-  BookmarkIcon, ClockIcon, CloudOffIcon, CuepointIcon, EyeIcon, FileIcon, GogglesIcon, HeartIcon, LinkIcon, PulseIcon, StarIcon, StorageOffIcon, SubtitlesIcon
+  BookmarkIcon, ClockIcon, CloudOffIcon, CuepointIcon, EyeIcon, FileIcon, GogglesIcon, HeartIcon, LinkIcon, PlayIcon, PulseIcon, StarIcon, StorageOffIcon, SubtitlesIcon
 } from './icons'
 
 const AUTO_PREVIEW_ALLOWED =
@@ -63,11 +63,13 @@ export const SceneCard = memo(function SceneCard({
   scene,
   web,
   onOpen,
+  onOpenXR,
   enablePreview = true
 }: {
   scene: Scene
   web?: WebOptions
   onOpen?: (scene: Scene) => void
+  onOpenXR?: (scene: Scene, file: import('../api/types').File) => void
   enablePreview?: boolean
 }) {
   const navigate = useNavigate()
@@ -108,6 +110,7 @@ export const SceneCard = memo(function SceneCard({
 
   const files = scene.file ?? []
   const videoCount = files.filter((f) => f.type === 'video').length
+  const videoFile = files.find((f) => f.type === 'video')
   const scriptFiles = files.filter((f) => f.type === 'script')
   const hspCount = files.filter((f) => f.type === 'hsp').length
   const subCount = files.filter((f) => f.type === 'subtitles').length
@@ -194,6 +197,22 @@ export const SceneCard = memo(function SceneCard({
           </div>
         )}
 
+        {onOpenXR && scene.is_accessible && videoFile && (
+          <button
+            type="button"
+            title="Play in WebXR"
+            aria-label="Play in WebXR"
+            onClick={(e) => {
+              e.stopPropagation()
+              setHover(false)
+              onOpenXR(scene, videoFile)
+            }}
+            className="absolute bottom-2 left-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-fg shadow-lg ring-1 ring-accent-fg/30 transition-transform hover:scale-110"
+          >
+            <PlayIcon className="h-5 w-5" />
+          </button>
+        )}
+
         {/* top-left: duration, then cuepoints */}
         <div className="pointer-events-none absolute left-1.5 top-1.5 flex gap-1">
           {scene.duration > 0 && (
@@ -262,7 +281,7 @@ export const SceneCard = memo(function SceneCard({
         </div>
 
         {/* gradient scrim with title + meta overlaid on the artwork */}
-        <div className="scrim pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end p-2.5 pt-10">
+        <div className={`scrim pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end p-2.5 pt-10 ${onOpenXR && scene.is_accessible && videoFile ? 'pl-12' : ''}`}>
           {heatmaps.length > 0 && (
             <div className="mb-1.5 space-y-0.5">
               {heatmaps.map((f) => (

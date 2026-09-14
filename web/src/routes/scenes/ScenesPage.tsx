@@ -14,6 +14,8 @@ import { decodeJsonBase64, encodeJsonBase64 } from '../../lib/base64'
 import { SCENE_SORTS } from '../../api/sorts'
 import { useWebOptions } from '../../api/hooks'
 import { SceneCard } from '../../components/SceneCard'
+import { WebXRPlayer } from '../../components/vr/WebXRPlayer'
+import { usePreferredImmersiveMode } from '../../components/vr/capability'
 import { FileCard } from '../../components/FileCard'
 import { Popover } from '../../components/Popover'
 import { FiltersPopoverContent } from './FiltersPopover'
@@ -38,7 +40,9 @@ export function ScenesPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { filters, setFilters, patch } = useSceneFilterStore()
   const web = useWebOptions()
+  const immersiveMode = usePreferredImmersiveMode()
   const [autoLoad, setAutoLoad] = useState(true)
+  const [xrPlayer, setXRPlayer] = useState<{ scene: Scene; file: File } | null>(null)
 
   // ---- URL → store (on mount / external nav), store → URL (on change)
   const lastQ = useRef<string | null>(null)
@@ -263,7 +267,12 @@ export function ScenesPage() {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
         {items.map((item) =>
           item.kind === 'scene' ? (
-            <SceneCard key={`s${item.scene.id}`} scene={item.scene} web={web} />
+            <SceneCard
+              key={`s${item.scene.id}`}
+              scene={item.scene}
+              web={web}
+              onOpenXR={immersiveMode ? (scene, file) => setXRPlayer({ scene, file }) : undefined}
+            />
           ) : (
             <FileCard key={`f${item.file.id}`} file={item.file} />
           )
@@ -283,6 +292,19 @@ export function ScenesPage() {
           >
             Load more
           </button>
+        </div>
+      )}
+      {xrPlayer && immersiveMode && (
+        <div className="fixed inset-0 z-[110] bg-black">
+          <WebXRPlayer
+            file={xrPlayer.file}
+            sceneId={xrPlayer.scene.scene_id}
+            immersiveMode={immersiveMode}
+            autoEnter
+            unmountOnSessionExit
+            onExitVRMode={() => setXRPlayer(null)}
+            className="h-full !aspect-auto !rounded-none"
+          />
         </div>
       )}
     </div>

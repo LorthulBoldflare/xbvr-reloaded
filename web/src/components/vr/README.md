@@ -93,6 +93,12 @@ a persisted 10/33/50/75% video-opacity selector. Disabling transparency hides
 the selector and restores opaque video. VR mode keeps the video opaque and does
 not show either control.
 
+Scene cards show a lower-left immersive play button only when WebXR is
+supported and an accessible video file is present. It mounts a full-viewport
+`WebXRPlayer`, immediately requests the preferred AR-or-VR session, and unmounts
+the player as soon as that session exits. Capability detection is shared and
+cached by `capability.ts` so the grid does not probe once per card.
+
 Panel controls follow the WebUI's compact pill language: muted surface pills,
 purple selected values, green enabled toggles, consistent internal text scale,
 and explicit gaps between hit targets. The rating stars and seek bar retain

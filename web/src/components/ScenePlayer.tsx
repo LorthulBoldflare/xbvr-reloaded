@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { File } from '../api/types'
 import { getImageURL } from '../lib/image'
 import { WebXRPlayer } from './vr/WebXRPlayer'
+import { usePreferredImmersiveMode } from './vr/capability'
 import { GogglesIcon } from './icons'
 
 /*
@@ -36,29 +37,15 @@ export function ScenePlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [lastSkip, setLastSkip] = useState<number | null>(null)
-  const [immersiveMode, setImmersiveMode] = useState<'ar' | 'vr' | null>(null)
+  const immersiveMode = usePreferredImmersiveMode()
   const [immersivePlayer, setImmersivePlayer] = useState(false)
 
   // Prefer camera passthrough when available. A device gets exactly one entry
   // mode: AR if supported, otherwise VR. Either immersive capability opens the
   // embedded XR player instead of the flat player on scene load.
   useEffect(() => {
-    const xr = (navigator as any).xr
-    if (!xr?.isSessionSupported) return
-    let cancelled = false
-    Promise.all([
-      xr.isSessionSupported('immersive-ar').catch(() => false),
-      xr.isSessionSupported('immersive-vr').catch(() => false)
-    ]).then(([ar, vr]: boolean[]) => {
-      if (cancelled) return
-      const mode = ar ? 'ar' : vr ? 'vr' : null
-      setImmersiveMode(mode)
-      if (mode) setImmersivePlayer(true)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    if (immersiveMode) setImmersivePlayer(true)
+  }, [immersiveMode])
 
   useEffect(() => {
     // Load a new source when the file changes.
@@ -112,17 +99,18 @@ export function ScenePlayer({
               {s > 0 ? `+${s}` : s}
             </button>
           ))}
-        <button
-          onClick={() => immersiveMode && setImmersivePlayer((v) => !v)}
-          disabled={!immersiveMode}
-          className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] ${
-            immersivePlayer ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
-          }`}
-          title={immersivePlayer ? 'Back to flat player' : immersiveMode ? `View in ${immersiveMode.toUpperCase()} (WebXR)` : 'WebXR unavailable'}
-        >
-          <GogglesIcon className="h-3.5 w-3.5" />
-          {immersivePlayer ? 'Flat' : immersiveMode?.toUpperCase() ?? 'XR'}
-        </button>
+        {immersiveMode && (
+          <button
+            onClick={() => setImmersivePlayer((v) => !v)}
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] ${
+              immersivePlayer ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
+            }`}
+            title={immersivePlayer ? 'Back to flat player' : `View in ${immersiveMode.toUpperCase()} (WebXR)`}
+          >
+            <GogglesIcon className="h-3.5 w-3.5" />
+            {immersivePlayer ? 'Flat' : immersiveMode.toUpperCase()}
+          </button>
+        )}
       </div>
     </div>
   )

@@ -58,6 +58,8 @@ export function WebXRPlayer({
   sceneId,
   className = '',
   immersiveMode,
+  autoEnter = false,
+  unmountOnSessionExit = false,
   onTimeUpdate,
   onExitVRMode
 }: {
@@ -65,6 +67,8 @@ export function WebXRPlayer({
   sceneId?: string
   className?: string
   immersiveMode: 'ar' | 'vr'
+  autoEnter?: boolean
+  unmountOnSessionExit?: boolean
   onTimeUpdate?: (t: number) => void
   onExitVRMode?: () => void
 }) {
@@ -106,6 +110,8 @@ export function WebXRPlayer({
   const rightHandRef = useRef<any>(null)
   const leftHandRef = useRef<any>(null)
   const cursorRef = useRef<any>(null)
+  const autoEnterRequestedRef = useRef(false)
+  const enteredSessionRef = useRef(false)
   const recenterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const performanceRef = useRef(perfDiagnostics)
   performanceRef.current = perfDiagnostics
@@ -318,6 +324,21 @@ export function WebXRPlayer({
     return () => scene.removeEventListener('renderstart', apply)
   }, [ready, renderScale])
 
+  useEffect(() => {
+    if (!ready || !autoEnter || autoEnterRequestedRef.current) return
+    const scene = sceneRef.current
+    if (!scene) return
+    const enter = () => {
+      if (autoEnterRequestedRef.current) return
+      autoEnterRequestedRef.current = true
+      const useOfferSession = typeof (navigator as any).xr?.offerSession === 'function'
+      Promise.resolve(scene.enterVR?.(immersiveMode === 'ar', useOfferSession)).catch(() => onExitVRMode?.())
+    }
+    if (scene.hasLoaded && scene.renderer) enter()
+    else scene.addEventListener('renderstart', enter, { once: true })
+    return () => scene.removeEventListener('renderstart', enter)
+  }, [ready, autoEnter, immersiveMode, onExitVRMode])
+
   // ---- video element wiring -------------------------------------------------
   // Reload on file change (the src attribute itself is bound in JSX; same URL
   // as the flat player).
@@ -414,6 +435,7 @@ export function WebXRPlayer({
     if (!scene) return
     let placeTimer: ReturnType<typeof setTimeout> | null = null
     const onEnter = () => {
+      enteredSessionRef.current = true
       // Autoplay: the goggles-button click is a user gesture, so unmuted
       // playback is allowed in its call chain.
       videoRef.current?.play().catch(() => {})
@@ -471,6 +493,7 @@ export function WebXRPlayer({
       setIsARMode(false)
       setTransparencyEnabled(false)
       applyVideoOpacity(scene, 1)
+      if (unmountOnSessionExit && enteredSessionRef.current) onExitVRMode?.()
     }
     scene.addEventListener('enter-vr', onEnter)
     scene.addEventListener('exit-vr', onExit)
@@ -479,7 +502,7 @@ export function WebXRPlayer({
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
-  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, anisotropyEnabled, mipmapEnabled, renderScale, sharpenScale, requestRefreshRate])
+  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, anisotropyEnabled, mipmapEnabled, renderScale, sharpenScale, requestRefreshRate, unmountOnSessionExit, onExitVRMode])
 
   // Combine XR cadence samples with decode/presentation quality and run the
   // downward-only Auto policy. New sessions restart at the highest rate.
@@ -743,7 +766,7 @@ export function WebXRPlayer({
         <a-scene
           ref={sceneRef}
           embedded
-          xr-mode-ui={`enabled: true; XRMode: ${immersiveMode}`}
+          xr-mode-ui={`enabled: ${!autoEnter}; XRMode: ${immersiveMode}`}
           renderer={`antialias: ${msaaEnabled}; foveationLevel: ${foveationEnabled ? 1 : 0}`}
           xbvr-performance-monitor="interval: 4000"
           xbvr-video-frame-scheduler
