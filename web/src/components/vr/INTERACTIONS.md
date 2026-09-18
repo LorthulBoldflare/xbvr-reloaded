@@ -19,7 +19,9 @@ Normally `ScenePlayer` renders a flat browser `video`. Its VR button changes
 local state and swaps that element for `WebXRPlayer` without changing the
 caller's API. On browsers reporting `immersive-vr` support, it selects the
 embedded view automatically. That does not enter XR, force fullscreen, or
-autoplay; A-Frame's XR control still owns session entry.
+autoplay. XBVR's explicit enter button requests the session in its click stack
+and the mounted A-Frame scene adopts it. A-Frame's `xr-mode-ui` stays disabled
+because its automatic `offerSession()` prompt can outlive a route unmount.
 
 First-open order is significant:
 
@@ -300,7 +302,10 @@ must never block playback.
 
 Effects remove every media, scene, controller, window, and custom listener.
 They cancel placement timers, recenter intervals, video callbacks, and retry
-timers. Unmount saves resume, pauses video, and attempts session exit.
+timers. Route unmount captures the initialized scene before React clears its
+ref, then pauses playback and the A-Frame scene, stops the renderer animation
+loop, releases the media decoder and video resources, and ends any active XR
+session before DOM removal.
 
 A-Frame component removal disposes geometry, shared resource references,
 textures, retained `VideoFrame`s, laser-dot resources, and timers.

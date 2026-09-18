@@ -24,3 +24,4 @@ mise.local.toml
 .mise-tasks/*-local
 /bin/
 /devnotes.md
+/.playwright-mcp

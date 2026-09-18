@@ -4,8 +4,9 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
+import { GogglesIcon } from '../icons'
 import { adoptXRSession, applyVideoAnisotropy, applyVideoMipmap, applyVideoOpacity, applyVideoSharpen, disposeSceneVideoResources, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
-import type { ImmersiveMode } from './capability'
+import { requestImmersiveSession, type ImmersiveMode } from './capability'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
 import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
@@ -89,6 +90,7 @@ export function WebXRPlayer({
   const [foveationEnabled, setFoveationEnabled] = useState(loadFoveationPreference)
   const [anisotropyEnabled, setAnisotropyEnabled] = useState(loadAnisotropyPreference)
   const [mipmapEnabled, setMipmapEnabled] = useState(loadMipmapPreference)
+  const [presenting, setPresenting] = useState(false)
   const [isARMode, setIsARMode] = useState(false)
   const [transparencyEnabled, setTransparencyEnabled] = useState(false)
   const [arOpacity, setAROpacityState] = useState(loadAROpacityPreference)
@@ -330,33 +332,55 @@ export function WebXRPlayer({
   }, [ready, renderScale])
 
   useEffect(() => {
-    if (!ready || !autoEnter || !sessionPromise || autoEnterRequestedRef.current) return
+    if (!ready || !autoEnter || !sessionPromise) return
     const scene = sceneRef.current
     if (!scene) return
     let cancelled = false
-    const enter = async () => {
+    const enter = async (requestedSession: Promise<any>) => {
       if (autoEnterRequestedRef.current) return
       autoEnterRequestedRef.current = true
       let session: any = null
       try {
-        session = await sessionPromise
-        if (cancelled) {
+        session = await requestedSession
+        if (cancelled || !scene.isConnected) {
           await session.end().catch(() => {})
           return
         }
         await adoptXRSession(scene, session, immersiveMode)
       } catch {
         if (session) await session.end().catch(() => {})
-        if (!cancelled) onExitVRMode?.()
+        autoEnterRequestedRef.current = false
+        if (!cancelled && autoEnter) onExitVRMode?.()
       }
     }
-    if (scene.hasLoaded && scene.renderer) void enter()
-    else scene.addEventListener('renderstart', enter, { once: true })
+    const enterRequestedSession = () => void enter(sessionPromise)
+    if (scene.hasLoaded && scene.renderer) enterRequestedSession()
+    else scene.addEventListener('renderstart', enterRequestedSession, { once: true })
     return () => {
       cancelled = true
-      scene.removeEventListener('renderstart', enter)
+      scene.removeEventListener('renderstart', enterRequestedSession)
     }
   }, [ready, autoEnter, immersiveMode, sessionPromise, onExitVRMode])
+
+  const enterImmersive = useCallback(() => {
+    const scene = sceneRef.current
+    if (!scene?.renderer || autoEnterRequestedRef.current) return
+    autoEnterRequestedRef.current = true
+    let session: any = null
+    void requestImmersiveSession(immersiveMode)
+      .then(async (requestedSession) => {
+        session = requestedSession
+        if (!scene.isConnected) {
+          await session.end().catch(() => {})
+          return
+        }
+        await adoptXRSession(scene, session, immersiveMode)
+      })
+      .catch(async () => {
+        if (session) await session.end().catch(() => {})
+        autoEnterRequestedRef.current = false
+      })
+  }, [immersiveMode])
 
   // ---- video element wiring -------------------------------------------------
   // Reload on file change (the src attribute itself is bound in JSX; same URL
@@ -420,6 +444,8 @@ export function WebXRPlayer({
   // Resume position: restore once metadata is known; save while playing,
   // on pause, and on unmount.
   const rk = resumeKey(sceneId, file?.id ?? 0)
+  const resumeKeyRef = useRef(rk)
+  resumeKeyRef.current = rk
   useEffect(() => {
     const v = videoRef.current
     if (!v) return
@@ -460,6 +486,7 @@ export function WebXRPlayer({
     scene.renderer?.xr?.addEventListener('sessionend', onSessionEnd)
     const onEnter = () => {
       enteredSessionRef.current = true
+      setPresenting(true)
       // Autoplay: the goggles-button click is a user gesture, so unmuted
       // playback is allowed in its call chain.
       videoRef.current?.play().catch(() => {})
@@ -509,6 +536,8 @@ export function WebXRPlayer({
       }, 100)
     }
     const onExit = () => {
+      setPresenting(false)
+      autoEnterRequestedRef.current = false
       cursorRef.current?.setAttribute('raycaster', 'enabled', true)
       scene.renderer?.xr?.setFramebufferScaleFactor?.(renderScale)
       appliedRenderScaleRef.current = renderScale
@@ -701,32 +730,53 @@ export function WebXRPlayer({
     }
   }, [ready])
 
-  // Cleanup on unmount: pause + save position + exit any active session.
-  // Deliberately does NOT dispose the renderer (React 18 StrictMode keeps the
-  // scene element alive across the dev double-mount; detached canvases are
-  // reclaimed by GC).
-  useEffect(
-    () => () => {
+  // Capture the initialized scene so teardown does not depend on React refs,
+  // which are cleared while the A-Frame DOM is being detached. This effect is
+  // installed only after the async A-Frame load, outside StrictMode's initial
+  // effect replay, and its layout cleanup runs before route DOM removal.
+  useLayoutEffect(() => {
+    if (!ready) return
+    const scene = sceneRef.current
+    const video = videoRef.current
+    if (!scene) return
+
+    return () => {
       if (recenterTimerRef.current) {
         clearInterval(recenterTimerRef.current)
         recenterTimerRef.current = null
       }
-      const v = videoRef.current
-      if (v) {
-        saveResume(rk, v.currentTime, v.duration)
-        v.pause()
+
+      if (video) {
+        saveResume(resumeKeyRef.current, video.currentTime, video.duration)
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
       }
-      if (!unmountOnSessionExit) {
-        try {
-          sceneRef.current?.exitVR?.()
-        } catch {
-          // best-effort
-        }
+
+      scene.pause?.()
+      scene.renderer?.setAnimationLoop?.(null)
+      disposeSceneVideoResources(scene)
+
+      // A-Frame registers an anonymous global `sessiongranted` listener that
+      // cannot be removed. Make any grant delivered after this route unmounts
+      // harmless instead of allowing it to enter the detached scene.
+      scene.enterVR = () => Promise.resolve()
+      scene.enterAR = () => Promise.resolve()
+
+      const session = scene.xrSession
+      if (session) {
+        // Prevent A-Frame's native end handler from resizing a renderer that
+        // React is about to detach and dispose. Three.js keeps its own listener
+        // and still completes WebXRManager session cleanup.
+        session.removeEventListener?.('end', scene.exitVRBound)
+        scene.xrSession = undefined
+        void session.end().catch(() => {})
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  )
+      scene.removeState?.('vr-mode')
+      scene.removeState?.('ar-mode')
+      scene.removeFullScreenStyles?.()
+    }
+  }, [ready])
 
   if (!file) return null
 
@@ -815,7 +865,7 @@ export function WebXRPlayer({
         <a-scene
           ref={sceneRef}
           embedded
-          xr-mode-ui={`enabled: ${!autoEnter}; XRMode: ${immersiveMode}`}
+          xr-mode-ui="enabled: false"
           renderer={`antialias: ${msaaEnabled}; foveationLevel: ${foveationEnabled ? 1 : 0}`}
           xbvr-performance-monitor="interval: 4000"
           xbvr-video-frame-scheduler
@@ -886,6 +936,16 @@ export function WebXRPlayer({
             {uiVisible && <ControlsPanel video={videoRef} scene={scene} duration={file.duration || 0} state={panelState} actions={panelActions} theme={theme} />}
           </a-entity>
         </a-scene>
+      )}
+      {ready && !autoEnter && !presenting && (
+        <button
+          type="button"
+          onClick={enterImmersive}
+          className="absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-full bg-surface-2/90 px-4 py-2 text-sm font-semibold text-fg shadow-lg ring-1 ring-line-strong backdrop-blur hover:bg-surface-3"
+        >
+          <GogglesIcon className="h-5 w-5" />
+          Enter {immersiveMode.toUpperCase()}
+        </button>
       )}
     </div>
   )

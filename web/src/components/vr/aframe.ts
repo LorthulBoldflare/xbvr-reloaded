@@ -89,6 +89,7 @@ export async function adoptXRSession(sceneEl: any, session: any, mode: Immersive
     sceneEl.removeState('ar-mode')
     if (sceneEl.isMobile && screen.orientation && screen.orientation.unlock) screen.orientation.unlock()
     if (sceneEl.hasAttribute('embedded')) sceneEl.removeFullScreenStyles()
+    if (!sceneEl.isConnected) return
     sceneEl.resize()
     sceneEl.emit('exit-vr', { target: sceneEl })
   }, { once: true })
