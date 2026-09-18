@@ -66,6 +66,15 @@ export async function adoptXRSession(sceneEl: any, session: any, mode: Immersive
   xr.setFoveation(rendererSettings.foveationLevel)
   sceneEl.xrSession = session
   sceneEl.systems.renderer.setWebXRFrameRate(session)
+  const resize = sceneEl.resize.bind(sceneEl)
+  // Quest's runtime dispatches a window resize while ending an immersive
+  // session. A-Frame's anonymous window handler calls scene.resize() before
+  // Three has cleared isPresenting, which then calls the forbidden setSize().
+  // Guard every resize entry point for this throwaway adopted scene.
+  sceneEl.resize = (...args: any[]) => {
+    if (xr.isPresenting) return
+    return resize(...args)
+  }
   // A-Frame installs this global listener during scene initialization. On
   // Quest it can run before Three has cleared `xr.isPresenting`, so resize()
   // calls renderer.setSize() against a live XR target. Adopted temporary scenes
@@ -80,6 +89,7 @@ export async function adoptXRSession(sceneEl: any, session: any, mode: Immersive
     sceneEl.removeState('ar-mode')
     if (sceneEl.isMobile && screen.orientation && screen.orientation.unlock) screen.orientation.unlock()
     if (sceneEl.hasAttribute('embedded')) sceneEl.removeFullScreenStyles()
+    sceneEl.resize()
     sceneEl.emit('exit-vr', { target: sceneEl })
   }, { once: true })
   sceneEl.addState(mode === 'ar' ? 'ar-mode' : 'vr-mode')
