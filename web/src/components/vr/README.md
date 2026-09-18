@@ -170,7 +170,6 @@ script, for example `mise x -- yarn dev` from `web/`.
 
 Before merging VR changes, verify:
 
-- The TypeScript build and Vite production build pass.
 - TypeScript checking and the Vite production build pass.
 - The flat player still plays the same file source.
 - Desktop preview loads, plays, pauses, seeks, drags, and changes projection.

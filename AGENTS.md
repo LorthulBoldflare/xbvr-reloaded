@@ -1,6 +1,6 @@
 # XBVR — Agent Guide
 
-XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving two embedded web UIs plus player/DLNA APIs.
+XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving the embedded React UI, an optional legacy Vue UI, and player/DLNA APIs.
 
 ## External File Loading
 
@@ -16,12 +16,12 @@ Instructions:
 
 - `pkg/` — Go backend. `pkg/api` REST resources (gin), `pkg/server` static/media serving + auth, `pkg/models` GORM models + query builders, `pkg/config` config/state (envconfig defaults, KV store), `pkg/tasks` background jobs/cron, `pkg/scrape` scrapers.
 - `ui/` — **old UI** (Vue 2 + Buefy + vue-cli). Feature-complete; kept for reference/back-compat. Do not extend unless asked; do not break it. Fully self-contained: `ui/package.json` + `ui/yarn.lock` + `ui/eslint.config.js` live inside `ui/` (install with `cd ui && yarn install --ignore-engines`). The project root holds no npm/yarn files; all installs use yarn.
-- `web/` — **new UI** (React 18 + TypeScript strict + Vite + Tailwind v4, `@tanstack/react-query`, `zustand`, `wampy`), served at `/web/` via `web/fs.go` (embeds `web/dist`, SPA history-mode fallback). This is where new UI work happens.
+- `web/` — **new UI** (React 18 + TypeScript strict + Vite + Tailwind v4, `@tanstack/react-query`, `zustand`), served at `/web/` via `web/fs.go` (embeds `web/dist`, SPA history-mode fallback). This is where new UI work happens.
 
 ## Build & test
 
 - Tasks live as file tasks in `.mise-tasks/`. `mise run web` — install + build the new UI (`cd web && yarn install && yarn build`); `mise run dev` — dev watchers (air + both UIs).
-- `mise run ui` / `mise run build` — old UI / full local binary (embeds both UIs; `go build` requires both `ui/dist` and `web/dist` to exist). Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds the worktree; `build` injects `main.version/commit/branch/date` from git via ldflags (version = current short commit, not the `CURRENT` default) and writes the binary to `bin/xbvr`.
+- `mise run ui` builds the optional classic Vue UI. `mise run build` depends on the React `web` task, embeds `web/dist`, injects `main.version/commit/branch/date` from git via ldflags (version = current short commit, not the `CURRENT` default), and writes `bin/xbvr`. Classic assets are included only when `ui/dist` exists and Go is compiled with `-tags=legacy_ui`. Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds that worktree.
 - `cd web && yarn build` runs `tsc --noEmit` + `vite build` — must stay clean.
 - `go build ./...`, `go vet ./...`, `go test ./pkg/...` — must stay clean (no `json1` tag needed; the bundled sqlite ≥3.38 has JSON built into core). Add Go tests for new server behavior (see `pkg/models/model_scene_filesort_test.go` for the in-memory sqlite pattern).
 
@@ -152,4 +152,4 @@ The HTTP layer is **gin v1.12** (`github.com/gin-gonic/gin`) as the single top-l
 - **Catch-all trap:** gin panics when a catch-all's parent node gains a `/` child. `/api/dms/file/:file-id` therefore has **no** slash twin — its `*filename` catch-all already serves `/file/<id>/…`. `RR` skips `*` paths automatically; never hand-add the twin.
 - **Middleware layout:** `detachRequestCancelMiddleware` is the first middleware (strips client-disconnect cancellation from the request context — net/http cancels it when the connection dies, which would abort in-flight SQL and post-serve work; serving still stops on write errors), then `otelgin.Middleware("xbvr")` (roots every request's span tree; handler spans nest under it), then `requestHeaderAttributesMiddleware` (records every request header as a `http.request.header.*` attribute — lowercase, hyphens→underscores — on the root span; `Authorization` and `Cookie` values are masked to a 12-char prefix, cookie names stay visible), then `recoveryMiddleware`. `apiAuthMiddleware` guards `/api` (self-exempts `/api/dms/` and accepts the deeplink `?token=`); `/api/dms` is a separate group so streams skip gzip; `/deovr` + `/heresphere` sit outside `/api` with their own player-auth middleware; `/ui` + `/web` use `uiAuthMiddleware`; media (`/img`, `/imghm`, `/download`, `/myfiles`) intentionally have no auth. CORS is the hand-rolled outer `corsWrapper` (rs/cors `Default()` wire parity: preflight 204, allow headers only for GET/POST/HEAD).
 - **Handler shape:** `func (i XResource) RegisterRoutes(g *gin.RouterGroup)` + handlers `func(c *gin.Context)` using `c.Param`/`c.Query`/`c.ShouldBindJSON`/`c.JSON`/`c.Status`; errors go through `api.APIError(c, status, err)` (plain-text body — both UIs read it with `res.text()`). `HandleMethodNotAllowed=true` keeps 405 parity.
-- The root `/` redirect stays on `/ui/`; old UI remains functional at all times.
+- The root `/` redirects to `/login`; a valid existing session or successful login continues to `/web/`. `/ui/` serves the optional classic UI only when classic assets were included with the `legacy_ui` build tag.

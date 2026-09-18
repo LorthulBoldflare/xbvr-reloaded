@@ -302,9 +302,10 @@ pending upload may consume a decoder surface, it calls `gl.finish()` unless the
 context is lost, then closes the frame. This blocking finish
 is deliberately restricted to failure/disposal safety paths.
 
-On final release, cleanup cancels rVFC, closes staged, safely finishes and closes
-pending, and disposes the material, both frame textures, and
-fallback texture. Components remove listeners/timers and dispose geometry.
+On final release, cleanup cancels rVFC, closes staged and pending frames, and
+disposes the material, both frame textures, and fallback texture. A synchronous
+`gl.finish()` is reserved for failure/fallback paths where queued GPU work may
+still reference a frame. Components remove listeners/timers and dispose geometry.
 
 ## 8192x4096 memory and bandwidth
 

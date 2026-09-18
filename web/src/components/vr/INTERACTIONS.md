@@ -303,8 +303,7 @@ They cancel placement timers, recenter intervals, video callbacks, and retry
 timers. Unmount saves resume, pauses video, and attempts session exit.
 
 A-Frame component removal disposes geometry, shared resource references,
-textures, retained `VideoFrame`s, WebGL sync objects, laser-dot resources, and
-timers.
+textures, retained `VideoFrame`s, laser-dot resources, and timers.
 
 React cleanup deliberately does not dispose the A-Frame renderer. StrictMode's
 development mount-cleanup-remount cycle may reuse the scene element, and early
