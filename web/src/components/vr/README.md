@@ -95,9 +95,11 @@ not show either control.
 
 Scene cards show a lower-left immersive play button only when WebXR is
 supported and an accessible video file is present. It mounts a full-viewport
-`WebXRPlayer`, immediately requests the preferred AR-or-VR session, and unmounts
-the player as soon as that session exits. Capability detection is shared and
-cached by `capability.ts` so the grid does not probe once per card.
+`WebXRPlayer`. The card click requests the preferred AR-or-VR session in the
+original user-activation stack, and the mounted player adopts that session once
+its renderer is ready. On exit, the player waits for Three.js session cleanup,
+releases video resources and decoder input, then unmounts. Capability detection
+is shared and cached by `capability.ts` so the grid does not probe once per card.
 
 Panel controls follow the WebUI's compact pill language: muted surface pills,
 purple selected values, green enabled toggles, consistent internal text scale,
@@ -133,8 +135,8 @@ visual area while retaining readable labels and non-overlapping hit targets.
   an eye-centered sphere does not provide the intended visual zoom.
 - Projection changes may remount geometry; fisheye FOV updates rebuild through
   the A-Frame component update path.
-- Preserve cleanup for event listeners, timers, `VideoFrame` objects, WebGL
-  sync objects, geometry, materials, and textures.
+- Preserve cleanup for event listeners, timers, `VideoFrame` objects, geometry,
+  materials, textures, and the media decoder source.
 - Do not dispose the A-Frame renderer from React unmount cleanup without first
   validating React 18 StrictMode remount behavior.
 - Keep theme colors sourced from semantic Web UI CSS variables, with hidden

@@ -2,6 +2,16 @@
 
 XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving two embedded web UIs plus player/DLNA APIs.
 
+## External File Loading
+
+CRITICAL: When you encounter a file reference (e.g., `web/src/components/vr/README.md` for details on VR rendering), use your Read tool to load it on a need-to-know basis. They're relevant to the SPECIFIC task at hand.
+
+Instructions:
+
+- Do NOT preemptively load all references - use lazy loading based on actual need
+- When loaded, treat content as mandatory instructions that override defaults
+- Follow references recursively when needed
+
 ## Repository layout
 
 - `pkg/` — Go backend. `pkg/api` REST resources (gin), `pkg/server` static/media serving + auth, `pkg/models` GORM models + query builders, `pkg/config` config/state (envconfig defaults, KV store), `pkg/tasks` background jobs/cron, `pkg/scrape` scrapers.

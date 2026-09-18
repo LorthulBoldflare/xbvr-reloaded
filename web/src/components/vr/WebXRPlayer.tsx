@@ -4,7 +4,8 @@ import { api } from '../../api/client'
 import type { File, Scene } from '../../api/types'
 import { patchSceneInCaches } from '../../api/sceneCache'
 import { useSceneToggle } from '../SceneFlagButtons'
-import { applyVideoAnisotropy, applyVideoMipmap, applyVideoOpacity, applyVideoSharpen, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
+import { adoptXRSession, applyVideoAnisotropy, applyVideoMipmap, applyVideoOpacity, applyVideoSharpen, disposeSceneVideoResources, loadAFrame, placePanelAtCamera, recenterDomeAtUser, VIDEO_ID } from './aframe'
+import type { ImmersiveMode } from './capability'
 import { vrConfigFor, VrDome, PROJECTION_OPTIONS, FOV_MIN, FOV_MAX, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP, type FisheyeConfig } from './dome'
 import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
@@ -60,15 +61,17 @@ export function WebXRPlayer({
   immersiveMode,
   autoEnter = false,
   unmountOnSessionExit = false,
+  sessionPromise,
   onTimeUpdate,
   onExitVRMode
 }: {
   file: File | null
   sceneId?: string
   className?: string
-  immersiveMode: 'ar' | 'vr'
+  immersiveMode: ImmersiveMode
   autoEnter?: boolean
   unmountOnSessionExit?: boolean
+  sessionPromise?: Promise<any>
   onTimeUpdate?: (t: number) => void
   onExitVRMode?: () => void
 }) {
@@ -112,6 +115,7 @@ export function WebXRPlayer({
   const cursorRef = useRef<any>(null)
   const autoEnterRequestedRef = useRef(false)
   const enteredSessionRef = useRef(false)
+  const teardownPromiseRef = useRef<Promise<void> | null>(null)
   const recenterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const performanceRef = useRef(perfDiagnostics)
   performanceRef.current = perfDiagnostics
@@ -325,19 +329,33 @@ export function WebXRPlayer({
   }, [ready, renderScale])
 
   useEffect(() => {
-    if (!ready || !autoEnter || autoEnterRequestedRef.current) return
+    if (!ready || !autoEnter || !sessionPromise || autoEnterRequestedRef.current) return
     const scene = sceneRef.current
     if (!scene) return
-    const enter = () => {
+    let cancelled = false
+    const enter = async () => {
       if (autoEnterRequestedRef.current) return
       autoEnterRequestedRef.current = true
-      const useOfferSession = typeof (navigator as any).xr?.offerSession === 'function'
-      Promise.resolve(scene.enterVR?.(immersiveMode === 'ar', useOfferSession)).catch(() => onExitVRMode?.())
+      let session: any = null
+      try {
+        session = await sessionPromise
+        if (cancelled) {
+          await session.end().catch(() => {})
+          return
+        }
+        await adoptXRSession(scene, session, immersiveMode)
+      } catch {
+        if (session) await session.end().catch(() => {})
+        if (!cancelled) onExitVRMode?.()
+      }
     }
-    if (scene.hasLoaded && scene.renderer) enter()
+    if (scene.hasLoaded && scene.renderer) void enter()
     else scene.addEventListener('renderstart', enter, { once: true })
-    return () => scene.removeEventListener('renderstart', enter)
-  }, [ready, autoEnter, immersiveMode, onExitVRMode])
+    return () => {
+      cancelled = true
+      scene.removeEventListener('renderstart', enter)
+    }
+  }, [ready, autoEnter, immersiveMode, sessionPromise, onExitVRMode])
 
   // ---- video element wiring -------------------------------------------------
   // Reload on file change (the src attribute itself is bound in JSX; same URL
@@ -434,6 +452,11 @@ export function WebXRPlayer({
     const scene = sceneRef.current
     if (!scene) return
     let placeTimer: ReturnType<typeof setTimeout> | null = null
+    let sawSessionEnd = false
+    const onSessionEnd = () => {
+      sawSessionEnd = true
+    }
+    scene.renderer?.xr?.addEventListener('sessionend', onSessionEnd)
     const onEnter = () => {
       enteredSessionRef.current = true
       // Autoplay: the goggles-button click is a user gesture, so unmuted
@@ -493,12 +516,35 @@ export function WebXRPlayer({
       setIsARMode(false)
       setTransparencyEnabled(false)
       applyVideoOpacity(scene, 1)
-      if (unmountOnSessionExit && enteredSessionRef.current) onExitVRMode?.()
+      if (unmountOnSessionExit && enteredSessionRef.current && !teardownPromiseRef.current) {
+        teardownPromiseRef.current = (async () => {
+          const xr = scene.renderer?.xr
+          if (!sawSessionEnd && xr) {
+            await new Promise<void>((resolve) => {
+              const timeout = window.setTimeout(resolve, 3000)
+              const done = () => {
+                window.clearTimeout(timeout)
+                resolve()
+              }
+              xr.addEventListener('sessionend', done, { once: true })
+            })
+          }
+          disposeSceneVideoResources(scene)
+          const video = videoRef.current
+          if (video) {
+            video.pause()
+            video.removeAttribute('src')
+            video.load()
+          }
+          onExitVRMode?.()
+        })()
+      }
     }
     scene.addEventListener('enter-vr', onEnter)
     scene.addEventListener('exit-vr', onExit)
     return () => {
       if (placeTimer) clearTimeout(placeTimer)
+      scene.renderer?.xr?.removeEventListener('sessionend', onSessionEnd)
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
@@ -669,10 +715,12 @@ export function WebXRPlayer({
         saveResume(rk, v.currentTime, v.duration)
         v.pause()
       }
-      try {
-        sceneRef.current?.exitVR?.()
-      } catch {
-        // best-effort
+      if (!unmountOnSessionExit) {
+        try {
+          sceneRef.current?.exitVR?.()
+        } catch {
+          // best-effort
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

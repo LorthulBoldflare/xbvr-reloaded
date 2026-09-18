@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react'
 
 export type ImmersiveMode = 'ar' | 'vr'
 
+export const XR_SESSION_INIT = {
+  requiredFeatures: ['local-floor'],
+  optionalFeatures: ['bounded-floor']
+}
+
 let preferredModePromise: Promise<ImmersiveMode | null> | null = null
 
 export function preferredImmersiveMode(): Promise<ImmersiveMode | null> {
@@ -31,4 +36,8 @@ export function usePreferredImmersiveMode(): ImmersiveMode | null {
   }, [])
 
   return mode
+}
+
+export function requestImmersiveSession(mode: ImmersiveMode): Promise<any> {
+  return (navigator as any).xr.requestSession(`immersive-${mode}`, XR_SESSION_INIT)
 }

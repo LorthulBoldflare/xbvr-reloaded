@@ -7,6 +7,7 @@
  */
 import { LAYOUT } from './layout'
 import { loadAnisotropyPreference, loadMipmapPreference, loadSharpenScalePreference, type SharpenScale } from './performance'
+import type { ImmersiveMode } from './capability'
 
 export const VIDEO_ID = 'xbvr-vr-video'
 
@@ -24,6 +25,18 @@ type SharedVideoResource = {
 
 const sceneVideoResources = new WeakMap<any, Set<SharedVideoResource>>()
 
+export function disposeSceneVideoResources(sceneEl: any) {
+  const resources = sceneVideoResources.get(sceneEl)
+  if (!resources) return
+  resources.forEach((resource) => {
+    try {
+      resource.dispose()
+    } catch {
+      // Continue releasing the remaining scene resources before unmount.
+    }
+  })
+}
+
 export function applyVideoAnisotropy(sceneEl: any, enabled: boolean) {
   sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setAnisotropy(enabled))
 }
@@ -38,6 +51,26 @@ export function applyVideoSharpen(sceneEl: any, scale: SharpenScale) {
 
 export function applyVideoOpacity(sceneEl: any, opacity: number) {
   sceneVideoResources.get(sceneEl)?.forEach((resource) => resource.setOpacity(opacity))
+}
+
+// A-Frame has no public API for adopting a session requested by another UI.
+// Keep this sequence aligned with a-scene.enterVR() in the pinned A-Frame.
+export async function adoptXRSession(sceneEl: any, session: any, mode: ImmersiveMode) {
+  const xr = sceneEl.renderer.xr
+  const webxr = sceneEl.systems.webxr
+  const rendererSettings = sceneEl.getAttribute('renderer')
+  xr.enabled = true
+  xr.setReferenceSpaceType(webxr.sessionReferenceSpaceType)
+  xr.layersEnabled = session.enabledFeatures ? session.enabledFeatures.includes('layers') : true
+  await xr.setSession(session)
+  xr.setFoveation(rendererSettings.foveationLevel)
+  sceneEl.xrSession = session
+  sceneEl.systems.renderer.setWebXRFrameRate(session)
+  session.addEventListener('end', sceneEl.exitVRBound)
+  sceneEl.addState(mode === 'ar' ? 'ar-mode' : 'vr-mode')
+  sceneEl.emit('enter-vr', { target: sceneEl })
+  sceneEl.addFullScreenStyles()
+  sceneEl.resize()
 }
 
 /*
@@ -185,6 +218,7 @@ function registerVideoDomeComponents(AFRAME: any) {
       const texture = new THREE.VideoTexture(video)
       configureTexture(texture, anisotropy, mipmap)
       const { material, setSharpen, setOpacity, disposeSharpen } = createFlatMaterial(texture, video, 1)
+      let disposed = false
       const resource: SharedVideoResource = {
         material,
         refs: 1,
@@ -204,6 +238,8 @@ function registerVideoDomeComponents(AFRAME: any) {
         setSharpen,
         setOpacity,
         dispose: () => {
+          if (disposed) return
+          disposed = true
           disposeSharpen()
           material.dispose()
           texture.dispose()
@@ -322,12 +358,12 @@ function registerVideoDomeComponents(AFRAME: any) {
       setSharpen,
       setOpacity,
       dispose: () => {
+        if (stopped) return
         stopped = true
         if (callbackId) video.cancelVideoFrameCallback(callbackId)
         staged?.close()
         staged = null
         if (pending) {
-          if (!gl.isContextLost()) gl.finish()
           pending.frame.close()
           pending = null
         }
@@ -345,9 +381,12 @@ function registerVideoDomeComponents(AFRAME: any) {
   const releaseVideoResource = (video: HTMLVideoElement, sceneEl: any, resource: SharedVideoResource) => {
     resource.refs -= 1
     if (resource.refs > 0) return
-    resource.dispose()
-    sharedVideoResources.get(sceneEl)?.delete(video)
-    unregisterSceneResource(sceneEl, resource)
+    try {
+      resource.dispose()
+    } finally {
+      sharedVideoResources.get(sceneEl)?.delete(video)
+      unregisterSceneResource(sceneEl, resource)
+    }
   }
 
   if (!AFRAME.components['xbvr-video-frame-scheduler']) AFRAME.registerComponent('xbvr-video-frame-scheduler', {

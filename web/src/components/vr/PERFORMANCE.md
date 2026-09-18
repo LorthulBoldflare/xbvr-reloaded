@@ -113,6 +113,11 @@ replace `staged`, but no second upload starts.
 Retaining the pending `VideoFrame` through next-tick promotion is deliberate.
 Hardware-decoder-backed imports may retain the source after the upload call.
 
+Temporary Scene List players wait for Three.js `sessionend` before releasing
+their video resources and unmounting the A-Frame scene. Normal disposal closes
+pending frames without a synchronous `gl.finish`; blocking completion remains
+restricted to exceptional upload/fallback paths.
+
 If required APIs are absent or upload fails, the resource falls back to
 a normal Three.js `VideoTexture`. That compatibility path lacks the same
 explicit GPU-completion guarantees.

@@ -15,7 +15,7 @@ import { SCENE_SORTS } from '../../api/sorts'
 import { useWebOptions } from '../../api/hooks'
 import { SceneCard } from '../../components/SceneCard'
 import { WebXRPlayer } from '../../components/vr/WebXRPlayer'
-import { usePreferredImmersiveMode } from '../../components/vr/capability'
+import { requestImmersiveSession, usePreferredImmersiveMode } from '../../components/vr/capability'
 import { FileCard } from '../../components/FileCard'
 import { Popover } from '../../components/Popover'
 import { FiltersPopoverContent } from './FiltersPopover'
@@ -42,7 +42,18 @@ export function ScenesPage() {
   const web = useWebOptions()
   const immersiveMode = usePreferredImmersiveMode()
   const [autoLoad, setAutoLoad] = useState(true)
-  const [xrPlayer, setXRPlayer] = useState<{ scene: Scene; file: File } | null>(null)
+  const [xrPlayer, setXRPlayer] = useState<{ id: number; scene: Scene; file: File; sessionPromise: Promise<any> } | null>(null)
+  const xrLaunchId = useRef(0)
+
+  const openXR = useCallback((scene: Scene, file: File) => {
+    if (!immersiveMode || xrPlayer) return
+    // requestSession must be invoked in this exact click stack to preserve the
+    // browser's transient user activation. The player adopts the session once
+    // its A-Frame renderer is ready.
+    const sessionPromise = requestImmersiveSession(immersiveMode)
+    void sessionPromise.catch(() => {})
+    setXRPlayer({ id: ++xrLaunchId.current, scene, file, sessionPromise })
+  }, [immersiveMode, xrPlayer])
 
   // ---- URL → store (on mount / external nav), store → URL (on change)
   const lastQ = useRef<string | null>(null)
@@ -271,7 +282,7 @@ export function ScenesPage() {
               key={`s${item.scene.id}`}
               scene={item.scene}
               web={web}
-              onOpenXR={immersiveMode ? (scene, file) => setXRPlayer({ scene, file }) : undefined}
+              onOpenXR={immersiveMode && !xrPlayer ? openXR : undefined}
             />
           ) : (
             <FileCard key={`f${item.file.id}`} file={item.file} />
@@ -302,7 +313,8 @@ export function ScenesPage() {
             immersiveMode={immersiveMode}
             autoEnter
             unmountOnSessionExit
-            onExitVRMode={() => setXRPlayer(null)}
+            sessionPromise={xrPlayer.sessionPromise}
+            onExitVRMode={() => setXRPlayer((current) => (current?.id === xrPlayer.id ? null : current))}
             className="h-full !aspect-auto !rounded-none"
           />
         </div>
