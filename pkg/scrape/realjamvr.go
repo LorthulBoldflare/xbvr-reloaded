@@ -6,8 +6,6 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"log/slog"
 	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,30 +47,7 @@ func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 		sc.Site = siteID
 		sc.HomepageURL = strings.TrimSuffix(strings.Split(e.Request.URL.String(), "?")[0], "/")
 
-		// web code split
-		// PornCorn sources the scene_id from the trailer URL. RealJam sources the scene_id from the trailer data-id
-		trailerId := ""
-		if scraperID == "realjamvr" {
-			trailerId = e.ChildAttr(`div.ms-5`, "data-id")
-		} else {
-			e.ForEach(`dl8-video source[src]`, func(id int, e *colly.HTMLElement) {
-				re := regexp.MustCompile(`\/([0-9]+)\/`)
-				match := re.FindStringSubmatch(e.Attr("src"))
-				if len(match) > 0 {
-					if trailerId != "" {
-						if trailerId != match[1] {
-							// don't trust trailer files, make sure they all return the same id
-							trailerId = "mismatch"
-						}
-					}
-					_, err := strconv.Atoi(match[1])
-					if err == nil {
-						// only assign the id if it's a valid number
-						trailerId = match[1]
-					}
-				}
-			})
-		}
+		trailerId := e.ChildAttr(`div.ms-5`, "data-id")
 		sc.SceneID = slugify.Slugify(sc.Site) + "-" + trailerId
 
 		// trailer details
@@ -180,8 +155,6 @@ func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 		switch trailerId {
 		case "":
 			slog.ErrorContext(ctx, "Could not determine Scene Id, Id not found", "url", sc.HomepageURL)
-		case "mismatch":
-			slog.ErrorContext(ctx, "Could not determine Scene Id, inconsistent trailer filenames", "url", sc.HomepageURL)
 		default:
 			out <- sc
 		}
@@ -194,7 +167,7 @@ func RealJamSite(ctx context.Context, wg *models.ScrapeWG, updateSite bool, know
 		}
 	})
 
-	siteCollector.OnHTML(`div.panel a`, func(e *colly.HTMLElement) {
+	siteCollector.OnHTML(`div.panel a.panel-title`, func(e *colly.HTMLElement) {
 		sceneURL := e.Request.AbsoluteURL(e.Attr("href"))
 		sceneURL = strings.TrimSuffix(sceneURL, "/")
 
