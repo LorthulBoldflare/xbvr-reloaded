@@ -23,7 +23,9 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-var UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/73.0.3683.103 Safari/537.36"
+// The previous exact Chrome 73 fingerprint is blocklisted by some scraper
+// targets, including RealJamVR and PornCornVR.
+var UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 
 // ScraperHTTPClient is a shared client with a sane timeout for plain-HTTP
 // scraper requests (previously several scrapers used timeout-less clients).
