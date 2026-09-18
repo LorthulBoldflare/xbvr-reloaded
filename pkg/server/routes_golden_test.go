@@ -149,6 +149,9 @@ var expectedRoutes = []struct{ method, path string }{
 	// DeoVRDeeplinkResource
 	{"GET", "/api/deovr/:scene-file"},
 
+	// TelemetryResource
+	{"POST", "/api/telemetry/playback"},
+
 	// DMSResource — /file/:file-id intentionally has NO trailing-slash twin:
 	// the catch-all serves that form (gin forbids a "/" child next to a
 	// catch-all). heatmap/preview get twins like every other route.

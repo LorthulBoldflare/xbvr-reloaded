@@ -16,6 +16,7 @@ import { useWebOptions } from '../../api/hooks'
 import { SceneCard } from '../../components/SceneCard'
 import { WebXRPlayer } from '../../components/vr/WebXRPlayer'
 import { requestImmersiveSession, usePreferredImmersiveMode } from '../../components/vr/capability'
+import { releaseXRLaunch, reserveXRLaunch } from '../../components/vr/events'
 import { FileCard } from '../../components/FileCard'
 import { Popover } from '../../components/Popover'
 import { FiltersPopoverContent } from './FiltersPopover'
@@ -42,18 +43,36 @@ export function ScenesPage() {
   const web = useWebOptions()
   const immersiveMode = usePreferredImmersiveMode()
   const [autoLoad, setAutoLoad] = useState(true)
-  const [xrPlayer, setXRPlayer] = useState<{ id: number; scene: Scene; file: File; sessionPromise: Promise<any> } | null>(null)
+  const [xrPlayer, setXRPlayer] = useState<{ id: number; scene: Scene; file: File; sessionPromise: Promise<any>; launchToken: string } | null>(null)
   const xrLaunchId = useRef(0)
+  const pendingLaunchRef = useRef<{ token: string; adopted: boolean } | null>(null)
+  const xrPlayerRef = useRef(xrPlayer)
+  xrPlayerRef.current = xrPlayer
 
   const openXR = useCallback((scene: Scene, file: File) => {
-    if (!immersiveMode || xrPlayer) return
+    if (!immersiveMode || xrPlayer || pendingLaunchRef.current) return
+    const launchToken = reserveXRLaunch(`grid-${scene.scene_id}`)
+    if (!launchToken) return
+    pendingLaunchRef.current = { token: launchToken, adopted: false }
     // requestSession must be invoked in this exact click stack to preserve the
     // browser's transient user activation. The player adopts the session once
     // its A-Frame renderer is ready.
     const sessionPromise = requestImmersiveSession(immersiveMode)
-    void sessionPromise.catch(() => {})
-    setXRPlayer({ id: ++xrLaunchId.current, scene, file, sessionPromise })
+    void sessionPromise.catch(() => {
+      if (pendingLaunchRef.current?.token === launchToken) pendingLaunchRef.current = null
+      releaseXRLaunch(launchToken)
+    })
+    setXRPlayer({ id: ++xrLaunchId.current, scene, file, sessionPromise, launchToken })
   }, [immersiveMode, xrPlayer])
+
+  useEffect(() => () => {
+    const pending = pendingLaunchRef.current
+    if (!pending) return
+    releaseXRLaunch(pending.token)
+    const current = xrPlayerRef.current
+    if (!pending.adopted && current) void current.sessionPromise.then((session) => session.end().catch(() => {})).catch(() => {})
+    pendingLaunchRef.current = null
+  }, [])
 
   // ---- URL → store (on mount / external nav), store → URL (on change)
   const lastQ = useRef<string | null>(null)
@@ -314,7 +333,15 @@ export function ScenesPage() {
             autoEnter
             unmountOnSessionExit
             sessionPromise={xrPlayer.sessionPromise}
-            onExitVRMode={() => setXRPlayer((current) => (current?.id === xrPlayer.id ? null : current))}
+            launchToken={xrPlayer.launchToken}
+            onSessionAdopted={() => {
+              if (pendingLaunchRef.current?.token === xrPlayer.launchToken) pendingLaunchRef.current.adopted = true
+            }}
+            onExitVRMode={() => {
+              if (pendingLaunchRef.current?.token === xrPlayer.launchToken) pendingLaunchRef.current = null
+              releaseXRLaunch(xrPlayer.launchToken)
+              setXRPlayer((current) => (current?.id === xrPlayer.id ? null : current))
+            }}
             className="h-full !aspect-auto !rounded-none"
           />
         </div>

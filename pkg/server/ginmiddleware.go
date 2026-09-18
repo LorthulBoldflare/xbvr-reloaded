@@ -16,6 +16,18 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
+const telemetryPlaybackBodyLimit = 256 << 10
+
+// telemetryBodyLimitMiddleware applies the playback-report cap before API
+// authentication buffers the request body. It is installed only on the
+// telemetry route group so large backup and restore requests are unaffected.
+func telemetryBodyLimitMiddleware(c *gin.Context) {
+	_, span := XBVRTrace.Start(c.Request.Context(), "server.telemetryBodyLimitMiddleware")
+	defer span.End()
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, telemetryPlaybackBodyLimit)
+	c.Next()
+}
+
 // headerCredentialPreview is how many characters of a credential-bearing
 // header value are recorded on the request span before truncation.
 const headerCredentialPreview = 12

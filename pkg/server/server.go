@@ -170,6 +170,9 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 
 	// API endpoints. apiAuthMiddleware self-exempts /api/dms/; the DMS group
 	// is registered separately so streaming responses skip gzip.
+	telemetryG := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware, gzipMw)
+	api.TelemetryResource{}.RegisterRoutes(telemetryG)
+
 	apiG := r.Group("/api", apiAuthMiddleware, gzipMw)
 	api.SceneResource{}.RegisterRoutes(apiG.Group("/scene"))
 	api.ActorResource{}.RegisterRoutes(apiG.Group("/actor"))

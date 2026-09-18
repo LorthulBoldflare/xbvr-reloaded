@@ -78,6 +78,10 @@ those artifacts must not be treated as solved here.
   cuepoint markers, ratings, and direct imperative synchronization.
 - `performance.ts`: React- and A-Frame-independent refresh-rate policy,
   persisted preference, sample types, thresholds, and diagnostic defaults.
+- `events.ts`: Typed XR/media lifecycle hooks plus the exclusive WebXR launch
+  coordinator and development event inspection surface.
+- `trace.ts`: XR-session playback state machine, bounded playing/buffering
+  reports, and best-effort submission to `/api/telemetry/playback`.
 - `layout.ts`: Shared world-space dimensions, z layers, opacity values, font,
   panel placement constants, and clock formatting.
 - `theme.ts`: Web UI CSS-token bridge and synchronous hidden-canvas textures
@@ -147,6 +151,9 @@ visual area while retaining readable labels and non-overlapping hit targets.
   canvases synchronously ready before A-Frame samples them.
 - Treat localStorage resume and refresh preferences as best-effort features;
   storage failures must not break playback.
+- Keep playback telemetry best-effort and isolated from rendering. One concrete
+  XR session owns one report; media changes create generations inside it, and
+  stale-generation events must never mutate the current generation.
 - Do not claim rare retained frames or grid-stripe artifacts are fixed without
   device testing and corresponding updates to `PERFORMANCE.md`.
 

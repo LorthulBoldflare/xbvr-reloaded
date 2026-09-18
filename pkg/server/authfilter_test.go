@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,6 +30,54 @@ func runFilter(t *testing.T, path string, withCreds bool) *httptest.ResponseReco
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestAPIAuthBodyReadErrors(t *testing.T) {
+	origNoAuth, origUser, origPass := common.EnvConfig.NoAPIAuth, common.EnvConfig.UIUsername, common.EnvConfig.UIPassword
+	common.EnvConfig.NoAPIAuth = false
+	common.EnvConfig.UIUsername = "admin"
+	common.EnvConfig.UIPassword = "secret"
+	t.Cleanup(func() {
+		common.EnvConfig.NoAPIAuth, common.EnvConfig.UIUsername, common.EnvConfig.UIPassword = origNoAuth, origUser, origPass
+	})
+
+	t.Run("telemetry cap runs before authentication", func(t *testing.T) {
+		r := gin.New()
+		g := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware)
+		g.POST("/playback", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit+1)))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected 413 before auth, got %d", rec.Code)
+		}
+	})
+
+	t.Run("exact telemetry cap reaches handler", func(t *testing.T) {
+		r := gin.New()
+		g := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware)
+		g.POST("/playback", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit)))
+		req.SetBasicAuth(common.EnvConfig.UIUsername, common.EnvConfig.UIPassword)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("expected exact-size body to pass, got %d", rec.Code)
+		}
+	})
+
+	t.Run("other API bodies are not capped", func(t *testing.T) {
+		r := gin.New()
+		g := r.Group("/api", apiAuthMiddleware)
+		g.POST("/large", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPost, "/api/large", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit+1)))
+		req.SetBasicAuth(common.EnvConfig.UIUsername, common.EnvConfig.UIPassword)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("expected uncapped API body to pass, got %d", rec.Code)
+		}
+	})
 }
 
 func TestAPIAuthFilter(t *testing.T) {

@@ -101,7 +101,10 @@ export function ScenePlayer({
           ))}
         {immersiveMode && (
           <button
-            onClick={() => setImmersivePlayer((v) => !v)}
+            onClick={() => {
+              if (immersivePlayer) window.dispatchEvent(new Event('xbvr-exit-xr'))
+              else setImmersivePlayer(true)
+            }}
             className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] ${
               immersivePlayer ? 'bg-accent text-white' : 'bg-surface-3 text-muted hover:text-fg'
             }`}

@@ -12,6 +12,8 @@ import { roundedRectSrc, vrTheme } from './theme'
 import { LAYOUT } from './layout'
 import { ControlsPanel, type PanelActions, type PanelState } from './ControlsPanel'
 import { resumeKey, loadResume, saveResume, shouldResume } from './resume'
+import { mediaIdentity, releaseXRLaunch, reserveXRLaunch, updateXRLaunch, VRPlayerEventSource, type VRSettingsSnapshot } from './events'
+import { PlaybackTraceController } from './trace'
 import {
   EMPTY_DIAGNOSTICS,
   loadAnisotropyPreference,
@@ -63,6 +65,8 @@ export function WebXRPlayer({
   autoEnter = false,
   unmountOnSessionExit = false,
   sessionPromise,
+  launchToken,
+  onSessionAdopted,
   onTimeUpdate,
   onExitVRMode
 }: {
@@ -73,6 +77,8 @@ export function WebXRPlayer({
   autoEnter?: boolean
   unmountOnSessionExit?: boolean
   sessionPromise?: Promise<any>
+  launchToken?: string
+  onSessionAdopted?: () => void
   onTimeUpdate?: (t: number) => void
   onExitVRMode?: () => void
 }) {
@@ -109,6 +115,10 @@ export function WebXRPlayer({
   }))
 
   const videoRef = useRef<HTMLVideoElement>(null)
+  const eventSourceRef = useRef<VRPlayerEventSource | null>(null)
+  if (!eventSourceRef.current) eventSourceRef.current = new VRPlayerEventSource()
+  const eventSource = eventSourceRef.current
+  const traceControllerRef = useRef<PlaybackTraceController | null>(null)
   const sceneRef = useRef<any>(null)
   const domeRigRef = useRef<any>(null)
   const panelRigRef = useRef<any>(null)
@@ -133,6 +143,14 @@ export function WebXRPlayer({
   const unhealthyWindowsRef = useRef(0)
   const settleUntilRef = useRef(0)
   const appliedRenderScaleRef = useRef(renderScale)
+  const settingsRef = useRef<VRSettingsSnapshot | null>(null)
+  const presentingRef = useRef(false)
+  const sessionEndedRef = useRef(false)
+  const activeLaunchTokenRef = useRef<string | null>(launchToken ?? null)
+  const previousMediaTimeRef = useRef(0)
+  const seekingRef = useRef(false)
+  const onExitVRModeRef = useRef(onExitVRMode)
+  onExitVRModeRef.current = onExitVRMode
 
   const queryClient = useQueryClient()
 
@@ -144,6 +162,27 @@ export function WebXRPlayer({
     enabled: !!sceneId
   })
   const scene = sceneQuery.data ?? null
+  const currentMediaRef = useRef(file && mediaIdentity(file, scene, sceneId))
+  currentMediaRef.current = file ? mediaIdentity(file, scene, sceneId) : null
+  activeLaunchTokenRef.current = launchToken ?? activeLaunchTokenRef.current
+
+  useEffect(() => {
+    eventSource.mount()
+    traceControllerRef.current = new PlaybackTraceController(eventSource)
+    const onVisibility = () => eventSource.emit('document_visibility_changed', { visibility: document.visibilityState })
+    const onPageHide = (event: PageTransitionEvent) => eventSource.emit('page_hidden', { persisted: event.persisted })
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+      eventSource.emit('player_disposed', { reason: 'unmount' })
+      traceControllerRef.current?.dispose()
+      traceControllerRef.current = null
+      eventSource.dispose('unmount')
+      releaseXRLaunch(activeLaunchTokenRef.current)
+    }
+  }, [eventSource])
 
   const rate = useMutation({
     mutationFn: (rating: number) => api.post<Scene>(`/scene/rate/${scene!.id}`, { rating }),
@@ -175,14 +214,16 @@ export function WebXRPlayer({
     const rates = performanceRef.current.supportedRates
     const rate = pref === 'auto' ? rates[0] : rates.find((r) => Math.abs(r - pref) < 0.5)
     if (rate) void requestRefreshRate(session, rate, pref === 'auto' ? '' : 'manual override')
-  }, [requestRefreshRate])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'refresh-rate' }))
+  }, [eventSource, requestRefreshRate])
 
   const toggleMsaa = useCallback(() => {
     setMsaaEnabled((enabled) => {
       saveMsaaPreference(!enabled)
       return !enabled
     })
-  }, [])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'msaa-next-session' }))
+  }, [eventSource])
 
   const toggleFoveation = useCallback(() => {
     setFoveationEnabled((enabled) => {
@@ -191,9 +232,10 @@ export function WebXRPlayer({
       const xr = sceneRef.current?.renderer?.xr
       xr?.setFoveation?.(next ? 1 : 0)
       setPerformance((p) => ({ ...p, foveation: xr?.getFoveation?.() ?? (next ? 1 : 0) }))
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'foveation' }))
       return next
     })
-  }, [])
+  }, [eventSource])
 
   const toggleAnisotropy = useCallback(() => {
     setAnisotropyEnabled((enabled) => {
@@ -201,9 +243,10 @@ export function WebXRPlayer({
       saveAnisotropyPreference(next)
       applyVideoAnisotropy(sceneRef.current, next)
       setPerformance((p) => ({ ...p, anisotropy: next }))
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'anisotropy' }))
       return next
     })
-  }, [])
+  }, [eventSource])
 
   const toggleMipmap = useCallback(() => {
     setMipmapEnabled((enabled) => {
@@ -211,9 +254,10 @@ export function WebXRPlayer({
       saveMipmapPreference(next)
       applyVideoMipmap(sceneRef.current, next)
       setPerformance((p) => ({ ...p, mipmap: next }))
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'mipmap' }))
       return next
     })
-  }, [])
+  }, [eventSource])
 
   const setRenderScale = useCallback((scale: RenderScale) => {
     saveRenderScalePreference(scale)
@@ -224,14 +268,16 @@ export function WebXRPlayer({
       appliedRenderScaleRef.current = scale
       setPerformance((p) => ({ ...p, renderScale: scale }))
     }
-  }, [])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'render-scale' }))
+  }, [eventSource])
 
   const setSharpenScale = useCallback((scale: SharpenScale) => {
     saveSharpenScalePreference(scale)
     setSharpenScaleState(scale)
     applyVideoSharpen(sceneRef.current, scale)
     setPerformance((p) => ({ ...p, sharpenScale: scale }))
-  }, [])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'sharpening' }))
+  }, [eventSource])
 
   const toggleTransparency = useCallback(() => {
     setTransparencyEnabled((enabled) => {
@@ -239,13 +285,17 @@ export function WebXRPlayer({
       applyVideoOpacity(sceneRef.current, next ? arOpacity : 1)
       return next
     })
-  }, [arOpacity])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'ar-transparency' }))
+  }, [arOpacity, eventSource])
 
   const setAROpacity = useCallback((opacity: AROpacity) => {
     saveAROpacityPreference(opacity)
     setAROpacityState(opacity)
     if (transparencyEnabled) applyVideoOpacity(sceneRef.current, opacity)
-  }, [transparencyEnabled])
+    queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'ar-opacity' }))
+  }, [eventSource, transparencyEnabled])
+
+  const finiteOrZero = (value: number) => Number.isFinite(value) ? value : 0
 
   // ---- playback actions ----------------------------------------------------
   const seekTo = useCallback((t: number) => {
@@ -261,9 +311,15 @@ export function WebXRPlayer({
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    if (v.paused) v.play().catch(() => {})
+    if (v.paused) {
+      eventSource.emit('play_requested', { mediaTime: v.currentTime })
+      const generation = eventSource.mediaGeneration
+      v.play().catch((error) => {
+        if (generation === eventSource.mediaGeneration) eventSource.emit('play_request_failed', { mediaTime: v.currentTime, error: String(error) })
+      })
+    }
     else v.pause()
-  }, [])
+  }, [eventSource])
   const performRecenter = useCallback(() => {
     // Cancel any in-progress/stuck drag first — its tick() would overwrite
     // the recenter on the next frame.
@@ -273,7 +329,8 @@ export function WebXRPlayer({
     // headset at the instant of recentering; both are world-locked afterwards.
     recenterDomeAtUser(sceneRef.current, domeRigRef.current)
     placePanelAtCamera(panelRigRef.current, sceneRef.current)
-  }, [])
+    eventSource.emit('recentered', {})
+  }, [eventSource])
   const recenter = useCallback(() => {
     if (recenterTimerRef.current) return
     let remaining = 3
@@ -293,13 +350,20 @@ export function WebXRPlayer({
   const exit = useCallback(() => {
     const s = sceneRef.current
     try {
+      eventSource.emit('xr_end_requested', {})
+      updateXRLaunch(activeLaunchTokenRef.current, 'closing')
       if (sessionPromise && s?.xrSession) s.xrSession.end().catch(() => {})
       else if (s?.is?.('vr-mode') || s?.is?.('ar-mode')) s.exitVR()
-      else onExitVRMode?.()
+      else onExitVRModeRef.current?.()
     } catch {
-      onExitVRMode?.()
+      onExitVRModeRef.current?.()
     }
-  }, [sessionPromise, onExitVRMode])
+  }, [eventSource, sessionPromise])
+
+  useEffect(() => {
+    window.addEventListener('xbvr-exit-xr', exit)
+    return () => window.removeEventListener('xbvr-exit-xr', exit)
+  }, [exit])
 
   // ---- A-Frame loading -----------------------------------------------------
   useEffect(() => {
@@ -341,16 +405,25 @@ export function WebXRPlayer({
       autoEnterRequestedRef.current = true
       let session: any = null
       try {
+        eventSource.emit('xr_request_started', { mode: immersiveMode })
         session = await requestedSession
+        eventSource.emit('xr_request_granted', { mode: immersiveMode })
         if (cancelled || !scene.isConnected) {
           await session.end().catch(() => {})
           return
         }
+        if (!updateXRLaunch(activeLaunchTokenRef.current, 'adopting', eventSource.playerId)) {
+          await session.end().catch(() => {})
+          return
+        }
+        eventSource.emit('xr_adoption_started', { mode: immersiveMode })
+        onSessionAdopted?.()
         await adoptXRSession(scene, session, immersiveMode)
-      } catch {
+      } catch (error) {
+        eventSource.emit('xr_request_failed', { mode: immersiveMode, error: String(error) })
         if (session) await session.end().catch(() => {})
         autoEnterRequestedRef.current = false
-        if (!cancelled && autoEnter) onExitVRMode?.()
+        if (!cancelled && autoEnter) onExitVRModeRef.current?.()
       }
     }
     const enterRequestedSession = () => void enter(sessionPromise)
@@ -360,34 +433,93 @@ export function WebXRPlayer({
       cancelled = true
       scene.removeEventListener('renderstart', enterRequestedSession)
     }
-  }, [ready, autoEnter, immersiveMode, sessionPromise, onExitVRMode])
+  }, [ready, autoEnter, eventSource, immersiveMode, sessionPromise, onSessionAdopted])
 
   const enterImmersive = useCallback(() => {
     const scene = sceneRef.current
     if (!scene?.renderer || autoEnterRequestedRef.current) return
+    const token = reserveXRLaunch(eventSource.playerId)
+    if (!token) return
+    activeLaunchTokenRef.current = token
     autoEnterRequestedRef.current = true
+    eventSource.emit('xr_request_started', { mode: immersiveMode })
     let session: any = null
     void requestImmersiveSession(immersiveMode)
       .then(async (requestedSession) => {
         session = requestedSession
+        eventSource.emit('xr_request_granted', { mode: immersiveMode })
         if (!scene.isConnected) {
           await session.end().catch(() => {})
           return
         }
+        if (!updateXRLaunch(token, 'adopting', eventSource.playerId)) {
+          await session.end().catch(() => {})
+          return
+        }
+        eventSource.emit('xr_adoption_started', { mode: immersiveMode })
         await adoptXRSession(scene, session, immersiveMode)
       })
-      .catch(async () => {
+      .catch(async (error) => {
+        eventSource.emit('xr_request_failed', { mode: immersiveMode, error: String(error) })
         if (session) await session.end().catch(() => {})
         autoEnterRequestedRef.current = false
+        releaseXRLaunch(token)
       })
-  }, [immersiveMode])
+  }, [eventSource, immersiveMode])
 
   // ---- video element wiring -------------------------------------------------
   // Reload on file change (the src attribute itself is bound in JSX; same URL
   // as the flat player).
   useEffect(() => {
+    if (file) {
+      eventSource.nextMediaGeneration()
+      eventSource.emit('media_changed', { media: mediaIdentity(file, scene, sceneId) })
+    }
     videoRef.current?.load()
-  }, [file?.id])
+  }, [eventSource, file?.id, sceneId])
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    let lastProgress = 0
+    const mediaTime = () => Number.isFinite(v.currentTime) ? Math.max(0, v.currentTime) : 0
+    const bufferedEnd = () => {
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (v.buffered.start(i) <= v.currentTime && v.buffered.end(i) >= v.currentTime) return v.buffered.end(i)
+      }
+      return mediaTime()
+    }
+    const handlers: Record<string, EventListener> = {
+      loadstart: () => eventSource.emit('media_load_started', { mediaTime: mediaTime() }),
+      loadedmetadata: () => eventSource.emit('media_metadata_loaded', { mediaTime: mediaTime(), duration: finiteOrZero(v.duration), width: v.videoWidth, height: v.videoHeight }),
+      playing: () => eventSource.emit('playback_playing', { mediaTime: mediaTime() }),
+      pause: () => eventSource.emit('playback_paused', { mediaTime: mediaTime() }),
+      waiting: () => eventSource.emit('playback_waiting', { mediaTime: mediaTime() }),
+      stalled: () => eventSource.emit('playback_stalled', { mediaTime: mediaTime() }),
+      seeking: () => { seekingRef.current = true; eventSource.emit('playback_seeking', { mediaTime: mediaTime() }) },
+      seeked: () => { seekingRef.current = false; eventSource.emit('playback_seeked', { mediaTime: mediaTime() }) },
+      ended: () => eventSource.emit('playback_ended', { mediaTime: mediaTime() }),
+      error: () => eventSource.emit('playback_error', { mediaTime: mediaTime(), code: v.error?.code ?? null }),
+      ratechange: () => eventSource.emit('playback_rate_changed', { mediaTime: mediaTime(), rate: v.playbackRate }),
+      progress: () => {
+        const now = performance.now()
+        if (now - lastProgress < 1000) return
+        lastProgress = now
+        const end = bufferedEnd()
+        eventSource.emit('buffer_progress', { mediaTime: mediaTime(), bufferedEnd: end, bufferedAhead: Math.max(0, end - mediaTime()) })
+      },
+      timeupdate: () => {
+        const now = mediaTime()
+        const duration = v.duration
+        if (!seekingRef.current && !v.paused && Number.isFinite(duration) && previousMediaTimeRef.current > duration - 2 && now < 2) {
+          eventSource.emit('playback_looped', { from: previousMediaTimeRef.current, to: now })
+        }
+        previousMediaTimeRef.current = now
+      }
+    }
+    for (const [name, handler] of Object.entries(handlers)) v.addEventListener(name, handler)
+    return () => { for (const [name, handler] of Object.entries(handlers)) v.removeEventListener(name, handler) }
+  }, [eventSource])
 
   // Time updates for the cuepoint editor's "current time" button.
   useEffect(() => {
@@ -480,16 +612,33 @@ export function WebXRPlayer({
     if (!scene) return
     let placeTimer: ReturnType<typeof setTimeout> | null = null
     let sawSessionEnd = false
+    let activeSession: any = null
+    const onSessionVisibility = () => eventSource.emit('xr_visibility_changed', { visibility: activeSession?.visibilityState ?? 'unknown' })
     const onSessionEnd = () => {
       sawSessionEnd = true
+      sessionEndedRef.current = true
+      eventSource.emit('xr_runtime_ended', {})
     }
     scene.renderer?.xr?.addEventListener('sessionend', onSessionEnd)
     const onEnter = () => {
       enteredSessionRef.current = true
       setPresenting(true)
+      presentingRef.current = true
+      sessionEndedRef.current = false
+      if (!updateXRLaunch(activeLaunchTokenRef.current, 'presenting', eventSource.playerId)) {
+        void scene.xrSession?.end?.().catch(() => {})
+        return
+      }
       // Autoplay: the goggles-button click is a user gesture, so unmuted
       // playback is allowed in its call chain.
-      videoRef.current?.play().catch(() => {})
+      const video = videoRef.current
+      if (video) {
+        eventSource.emit('play_requested', { mediaTime: video.currentTime })
+        const generation = eventSource.mediaGeneration
+        video.play().catch((error) => {
+          if (generation === eventSource.mediaGeneration) eventSource.emit('play_request_failed', { mediaTime: video.currentTime, error: String(error) })
+        })
+      }
       // The gaze cursor's raycast interferes with the controller lasers while
       // presenting — disable it (re-enabled on exit for desktop mouse input).
       cursorRef.current?.setAttribute('raycaster', 'enabled', false)
@@ -497,6 +646,17 @@ export function WebXRPlayer({
       setIsARMode(inAR)
       setTransparencyEnabled(false)
       applyVideoOpacity(scene, 1)
+      const session = scene.xrSession
+      activeSession?.removeEventListener?.('visibilitychange', onSessionVisibility)
+      activeSession = session
+      const rates = normalizeRates(session?.supportedFrameRates)
+      if (currentMediaRef.current && settingsRef.current) {
+        eventSource.emit('xr_entered', {
+          mode: inAR ? 'ar' : 'vr', media: currentMediaRef.current, settings: settingsRef.current,
+          enabledFeatures: [...(session?.enabledFeatures ?? [])].map(String), supportedFrameRates: rates
+        })
+      }
+      session?.addEventListener?.('visibilitychange', onSessionVisibility)
       // (Re)anchor once the XR pose has been applied to the camera. Window
       // rAF can be throttled during presentation, so use a plain timer.
       placeTimer = setTimeout(() => {
@@ -536,7 +696,9 @@ export function WebXRPlayer({
       }, 100)
     }
     const onExit = () => {
+      if (placeTimer) { clearTimeout(placeTimer); placeTimer = null }
       setPresenting(false)
+      presentingRef.current = false
       autoEnterRequestedRef.current = false
       cursorRef.current?.setAttribute('raycaster', 'enabled', true)
       scene.renderer?.xr?.setFramebufferScaleFactor?.(renderScale)
@@ -546,6 +708,8 @@ export function WebXRPlayer({
       setIsARMode(false)
       setTransparencyEnabled(false)
       applyVideoOpacity(scene, 1)
+      eventSource.emit('xr_application_exited', {})
+      releaseXRLaunch(activeLaunchTokenRef.current)
       if (unmountOnSessionExit && enteredSessionRef.current && !teardownPromiseRef.current) {
         teardownPromiseRef.current = (async () => {
           const xr = scene.renderer?.xr
@@ -566,7 +730,7 @@ export function WebXRPlayer({
             video.removeAttribute('src')
             video.load()
           }
-          onExitVRMode?.()
+          onExitVRModeRef.current?.()
         })()
       }
     }
@@ -574,11 +738,12 @@ export function WebXRPlayer({
     scene.addEventListener('exit-vr', onExit)
     return () => {
       if (placeTimer) clearTimeout(placeTimer)
+      activeSession?.removeEventListener?.('visibilitychange', onSessionVisibility)
       scene.renderer?.xr?.removeEventListener('sessionend', onSessionEnd)
       scene.removeEventListener('enter-vr', onEnter)
       scene.removeEventListener('exit-vr', onExit)
     }
-  }, [ready, file?.video_avgfps_val, file?.video_codec_name, foveationEnabled, anisotropyEnabled, mipmapEnabled, renderScale, sharpenScale, requestRefreshRate, unmountOnSessionExit, onExitVRMode])
+  }, [ready, eventSource, requestRefreshRate, unmountOnSessionExit])
 
   // Combine XR cadence samples with decode/presentation quality and run the
   // downward-only Auto policy. New sessions restart at the highest rate.
@@ -617,6 +782,7 @@ export function WebXRPlayer({
       const requested = current.requestedRate ?? current.activeRate ?? 0
       const reason = requested > 0 ? unhealthyReason(xr, videoSample, requested) : null
       setPerformance((p) => ({ ...p, xr, video: videoSample, activeRate: scene.xrSession?.frameRate ?? p.activeRate }))
+      eventSource.emit('performance_sample', { xr, video: videoSample, diagnostics: performanceRef.current })
       if (current.preference !== 'auto' || now < settleUntilRef.current || !reason || requested <= 0) {
         if (!reason) unhealthyWindowsRef.current = 0
         return
@@ -628,7 +794,7 @@ export function WebXRPlayer({
     }
     scene.addEventListener('xbvr-performance-sample', onSample)
     return () => scene.removeEventListener('xbvr-performance-sample', onSample)
-  }, [ready, requestRefreshRate])
+  }, [ready, eventSource, requestRefreshRate])
 
   // Dome click toggles the panel (drags are swallowed inside xbvr-drag).
   useEffect(() => {
@@ -812,6 +978,28 @@ export function WebXRPlayer({
     sharpenScale,
     performance: perfDiagnostics
   }
+  settingsRef.current = {
+    fileProjection: file.projection || '',
+    projectionOverride: projOverride,
+    effectiveProjection: projOverride ?? (file.projection || '180_sbs'),
+    fisheyeFov: cfg.kind === 'fisheye' ? (effectiveFov ?? (cfg as FisheyeConfig).fov) : null,
+    zoom: zoomDist,
+    refreshPreference: String(perfDiagnostics.preference),
+    requestedRate: perfDiagnostics.requestedRate,
+    actualSessionRate: perfDiagnostics.activeRate,
+    renderScaleRequested: renderScale,
+    renderScaleEffective: appliedRenderScaleRef.current,
+    msaaRequested: msaaEnabled,
+    msaaEffective: perfDiagnostics.msaa,
+    foveationRequested: foveationEnabled,
+    foveationEffective: perfDiagnostics.foveation,
+    anisotropy: anisotropyEnabled,
+    mipmap: mipmapEnabled,
+    sharpening: sharpenScale,
+    arTransparency: transparencyEnabled,
+    effectiveOpacity: transparencyEnabled ? arOpacity : 1,
+    playbackRate: videoRef.current?.playbackRate ?? 1
+  }
   const panelActions: PanelActions = {
     togglePlay,
     seekBy,
@@ -820,12 +1008,19 @@ export function WebXRPlayer({
     exit,
     rate: (n) => scene && rate.mutate(n),
     toggleFlag: (list) => scene && toggle.mutate({ scene, list }),
-    setProjection: (v) => setProjOverride(v),
+    setProjection: (v) => {
+      setProjOverride(v)
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'projection' }))
+    },
     fovBy: (d) => {
       if (cfg.kind !== 'fisheye') return
       setFov((f) => Math.min(FOV_MAX, Math.max(FOV_MIN, (f ?? (cfg as FisheyeConfig).fov) + d)))
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'fov' }))
     },
-    zoomBy: (d) => setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP))),
+    zoomBy: (d) => {
+      setZoomDist((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + d * ZOOM_STEP)))
+      queueMicrotask(() => settingsRef.current && eventSource.emit('settings_effective', { settings: settingsRef.current, reason: 'zoom' }))
+    },
     setRefreshPreference,
     toggleMsaa,
     toggleFoveation,

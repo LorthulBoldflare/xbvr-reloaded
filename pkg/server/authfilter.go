@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -88,10 +90,29 @@ func apiAuthMiddleware(c *gin.Context) {
 	// consumers.
 	var rawBody []byte
 	if c.Request.Body != nil && c.Request.Body != http.NoBody {
-		rawBody, _ = io.ReadAll(c.Request.Body)
+		var err error
+		rawBody, err = io.ReadAll(c.Request.Body)
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				c.AbortWithStatus(http.StatusRequestEntityTooLarge)
+				return
+			}
+			slog.WarnContext(ctx, "Failed to read API request body", "path", c.Request.URL.Path, "error", err)
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(rawBody))
 	}
-	e := authlog.Start(ctx, "api", c.Request, rawBody)
+	logBody := rawBody
+	if strings.HasPrefix(c.Request.URL.Path, "/api/telemetry/playback") {
+		logBody = nil
+	}
+	e := authlog.Start(ctx, "api", c.Request, logBody)
+	if logBody == nil && len(rawBody) > 0 {
+		digest := sha256.Sum256(rawBody)
+		e.Note("telemetry body omitted; bytes=%d sha256=%x", len(rawBody), digest)
+	}
 	defer e.Done()
 	markPresented(ctx, e, c.Request)
 

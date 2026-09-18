@@ -52,7 +52,7 @@ export function ScenePage() {
   const [editMode, setEditMode] = useState(searchParams.get('edit') === '1')
   const [draft, setDraft] = useState<SceneDraft | null>(null)
   const [dirty, setDirty] = useState(false)
-  const [playFile, setPlayFile] = useState<File | null>(null)
+  const [playFile, setPlayFile] = useState<{ sceneId: string; file: File } | null>(null)
   const [showPreview, setShowPreview] = useState(false)
   const playerTime = useRef(0)
   const playerRef = useRef<HTMLDivElement>(null)
@@ -69,7 +69,13 @@ export function ScenePage() {
 
   const images = useMemo(() => (scene ? parseSceneImages(scene.images) : []), [scene])
   const videos = useMemo(() => (scene?.file ?? []).filter((f) => f.type === 'video'), [scene])
-  const activeFile = playFile ?? videos[0] ?? null
+  const activeFile = playFile?.sceneId === id ? playFile.file : videos[0] ?? null
+
+  useEffect(() => {
+    setPlayFile(null)
+    setShowPreview(false)
+    playerTime.current = 0
+  }, [id])
 
   // Keep a fresh copy in the by-id cache for mutations.
   useEffect(() => {
@@ -467,7 +473,7 @@ export function ScenePage() {
             scene={scene}
             editMode={editMode}
             onPlay={(f) => {
-              setPlayFile(f)
+              setPlayFile({ sceneId: id, file: f })
               playerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
             }}
           />
