@@ -66,11 +66,25 @@ export async function adoptXRSession(sceneEl: any, session: any, mode: Immersive
   xr.setFoveation(rendererSettings.foveationLevel)
   sceneEl.xrSession = session
   sceneEl.systems.renderer.setWebXRFrameRate(session)
-  session.addEventListener('end', sceneEl.exitVRBound)
+  // A-Frame installs this global listener during scene initialization. On
+  // Quest it can run before Three has cleared `xr.isPresenting`, so resize()
+  // calls renderer.setSize() against a live XR target. Adopted temporary scenes
+  // are destroyed after this session, so they do not need the listener back.
+  window.removeEventListener('sessionend', sceneEl.resize)
+  // A-Frame's normal native-session end handler calls resize before Three's
+  // WebXRManager has necessarily cleared isPresenting on Quest. For adopted
+  // sessions, finalize A-Frame only after Three emits its cleanup barrier.
+  xr.addEventListener('sessionend', () => {
+    sceneEl.xrSession = undefined
+    sceneEl.removeState('vr-mode')
+    sceneEl.removeState('ar-mode')
+    if (sceneEl.isMobile && screen.orientation && screen.orientation.unlock) screen.orientation.unlock()
+    if (sceneEl.hasAttribute('embedded')) sceneEl.removeFullScreenStyles()
+    sceneEl.emit('exit-vr', { target: sceneEl })
+  }, { once: true })
   sceneEl.addState(mode === 'ar' ? 'ar-mode' : 'vr-mode')
   sceneEl.emit('enter-vr', { target: sceneEl })
   sceneEl.addFullScreenStyles()
-  sceneEl.resize()
 }
 
 /*
@@ -990,7 +1004,19 @@ let aframeReady: Promise<any> | null = null
 export function loadAFrame(): Promise<any> {
   if (!aframeReady) {
     aframeReady = (async () => {
-      const mod: any = await import('aframe')
+      // A-Frame's ESM distribution currently bundles a second Three core in
+      // addition to its `three` import, which triggers Three's global-instance
+      // guard when this lazy chunk evaluates. The UMD distribution owns one
+      // internal Three instance and exposes it through AFRAME.THREE.
+      //
+      // Quest's injected immersive runtime can also leave only Three's
+      // diagnostic revision marker in the page realm. There is no reusable
+      // global THREE object in that case, so preserve neither the stale marker
+      // nor its false "multiple instances" warning when A-Frame initializes.
+      if (typeof window !== 'undefined' && (window as any).__THREE__ && !(globalThis as any).THREE) {
+        delete (window as any).__THREE__
+      }
+      const mod: any = await import('xbvr-aframe-umd')
       const AFRAME = mod.default ?? mod
       if (!(globalThis as any).THREE) (globalThis as any).THREE = AFRAME.THREE
       const stereoMod: any = await import('aframe-stereo-component')

@@ -3,6 +3,7 @@
 // (see web/tsconfig.json "include": ["src"]).
 declare module 'aframe'
 declare module 'aframe-stereo-component'
+declare module 'xbvr-aframe-umd'
 
 declare namespace JSX {
   interface IntrinsicElements {

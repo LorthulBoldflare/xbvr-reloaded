@@ -291,12 +291,13 @@ export function WebXRPlayer({
   const exit = useCallback(() => {
     const s = sceneRef.current
     try {
-      if (s?.is?.('vr-mode') || s?.is?.('ar-mode')) s.exitVR()
+      if (sessionPromise && s?.xrSession) s.xrSession.end().catch(() => {})
+      else if (s?.is?.('vr-mode') || s?.is?.('ar-mode')) s.exitVR()
       else onExitVRMode?.()
     } catch {
       onExitVRMode?.()
     }
-  }, [onExitVRMode])
+  }, [sessionPromise, onExitVRMode])
 
   // ---- A-Frame loading -----------------------------------------------------
   useEffect(() => {

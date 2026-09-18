@@ -125,6 +125,10 @@ visual area while retaining readable labels and non-overlapping hit targets.
   diagnostics or otherwise human-scale state.
 - Keep `loadAFrame` lazy, cached, idempotent, and the only direct owner of the
   global A-Frame component registration sequence.
+- A-Frame loads through its single-Three UMD distribution. Quest may leave a
+  Three revision marker without an accessible Three instance; `loadAFrame`
+  clears that stale diagnostic marker before initialization to avoid a false
+  duplicate-instance warning.
 - Preserve the React/imperative boundary: React coordinates lifecycle and
   intent; A-Frame components own frame-loop transforms and renderer resources.
 - Keep panel and dome anchoring world-locked after placement. Recenter is an
