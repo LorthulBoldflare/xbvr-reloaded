@@ -167,6 +167,8 @@ export function VRSeekBar({
   duration,
   cuepoints,
   onSeekTo,
+  onScrubStart,
+  onScrubCommit,
   theme
 }: {
   position: [number, number, number]
@@ -174,6 +176,8 @@ export function VRSeekBar({
   duration: number
   cuepoints: VRCuepoint[]
   onSeekTo: (t: number) => void
+  onScrubStart: () => void
+  onScrubCommit: () => void
   theme: VrTheme
 }) {
   const W = LAYOUT.seekW
@@ -273,6 +277,7 @@ export function VRSeekBar({
     }
     const onDown = (e: any) => {
       scrubbing = true
+      onScrubStart()
       const t = timeAt(e)
       if (t !== null) onSeekTo(t)
     }
@@ -283,8 +288,12 @@ export function VRSeekBar({
         if (t !== null) onSeekTo(t)
       }
     }
-    const onUp = () => (scrubbing = false)
+    const onUp = () => {
+      if (scrubbing) onScrubCommit()
+      scrubbing = false
+    }
     const onLeave = () => {
+      if (scrubbing) onScrubCommit()
       scrubbing = false
       hoverRef.current?.setAttribute('visible', false)
       hoverBgRef.current?.setAttribute('visible', false)
@@ -306,7 +315,7 @@ export function VRSeekBar({
       hit.removeEventListener('xbvr-seek-hover-end', onLeave)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [duration, onSeekTo])
+  }, [duration, onScrubCommit, onScrubStart, onSeekTo])
 
   return (
     <a-entity position={`${position[0]} ${position[1]} ${position[2]}`}>

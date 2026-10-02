@@ -41,6 +41,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	common.CurrentVersion = version
 
 	config.LoadConfig(ctx)
+	api.CleanupPlaybackTelemetry(ctx)
 
 	// Remove old locks
 	models.RemoveAllLocks(ctx)

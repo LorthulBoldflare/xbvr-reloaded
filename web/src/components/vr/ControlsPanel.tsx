@@ -37,6 +37,8 @@ export interface PanelActions {
   togglePlay(): void
   seekBy(d: number): void
   seekTo(t: number): void
+  scrubStarted(): void
+  scrubCommitted(): void
   recenter(): void
   exit(): void
   rate(n: number): void
@@ -138,7 +140,7 @@ export function ControlsPanel({
 
   // --- seek bar row
   const seekRow = (
-    <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} theme={theme} />
+    <VRSeekBar position={[0, 0, LAYOUT.zRow]} video={video} duration={duration} cuepoints={cuepoints} onSeekTo={actions.seekTo} onScrubStart={actions.scrubStarted} onScrubCommit={actions.scrubCommitted} theme={theme} />
   )
 
   const opacityPillW = 0.2

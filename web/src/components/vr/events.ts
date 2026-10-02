@@ -52,6 +52,7 @@ type EventData = {
     settings: VRSettingsSnapshot
     enabledFeatures: string[]
     supportedFrameRates: number[]
+    playbackId: string
   }
   xr_end_requested: Record<string, never>
   xr_visibility_changed: { visibility: string }
@@ -59,7 +60,7 @@ type EventData = {
   xr_application_exited: Record<string, never>
   document_visibility_changed: { visibility: DocumentVisibilityState }
   page_hidden: { persisted: boolean }
-  media_changed: { media: VRMediaIdentity }
+  media_changed: { media: VRMediaIdentity; playbackId: string }
   media_load_started: { mediaTime: number }
   media_metadata_loaded: { mediaTime: number; duration: number; width: number; height: number }
   play_requested: { mediaTime: number }
@@ -70,6 +71,9 @@ type EventData = {
   playback_stalled: { mediaTime: number }
   playback_seeking: { mediaTime: number }
   playback_seeked: { mediaTime: number }
+  playback_time_updated: { mediaTime: number }
+  scrub_started: { mediaTime: number }
+  scrub_committed: { mediaTime: number }
   playback_ended: { mediaTime: number }
   playback_error: { mediaTime: number; code: number | null }
   playback_looped: { from: number; to: number }

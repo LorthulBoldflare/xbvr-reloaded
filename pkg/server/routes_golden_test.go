@@ -150,7 +150,8 @@ var expectedRoutes = []struct{ method, path string }{
 	{"GET", "/api/deovr/:scene-file"},
 
 	// TelemetryResource
-	{"POST", "/api/telemetry/playback"},
+	{"PUT", "/api/telemetry/playback/:session-id/:chunk-id"},
+	{"POST", "/api/telemetry/playback/:session-id/finalize"},
 
 	// DMSResource — /file/:file-id intentionally has NO trailing-slash twin:
 	// the catch-all serves that form (gin forbids a "/" child next to a

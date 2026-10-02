@@ -80,8 +80,11 @@ those artifacts must not be treated as solved here.
   persisted preference, sample types, thresholds, and diagnostic defaults.
 - `events.ts`: Typed XR/media lifecycle hooks plus the exclusive WebXR launch
   coordinator and development event inspection surface.
-- `trace.ts`: XR-session playback state machine, bounded playing/buffering
-  reports, and best-effort submission to `/api/telemetry/playback`.
+- `trace.ts`: XR-session playback state machine and immutable one-minute/final
+  V2 chunk production.
+- `telemetry.ts`: Fixed V2 chunk, epoch, timeline, seek, and sample contracts.
+- `telemetryOutbox.ts`: Process-wide IndexedDB persistence, ownership leases,
+  ordered PUT retries, explicit finalization, and recovery after restart.
 - `layout.ts`: Shared world-space dimensions, z layers, opacity values, font,
   panel placement constants, and clock formatting.
 - `theme.ts`: Web UI CSS-token bridge and synchronous hidden-canvas textures
@@ -151,9 +154,22 @@ visual area while retaining readable labels and non-overlapping hit targets.
   canvases synchronously ready before A-Frame samples them.
 - Treat localStorage resume and refresh preferences as best-effort features;
   storage failures must not break playback.
-- Keep playback telemetry best-effort and isolated from rendering. One concrete
-  XR session owns one report; media changes create generations inside it, and
-  stale-generation events must never mutate the current generation.
+- Keep playback telemetry isolated from rendering. One durable telemetry session
+  owns one media identity. A media change finalizes the old telemetry session
+  and starts another even when the concrete XR session remains active;
+  stale-generation events must never mutate the current session. Chunks are
+  immutable after their session/sequence reservation transaction and all chunks,
+  including acknowledged chunks, remain in IndexedDB until matching finalize
+  success transactionally removes the session.
+- Periodic boundaries are measured from the preceding 60-second boundary, not
+  network completion. `pagehide` creates a non-final checkpoint. Startup,
+  `online`, BFCache restore, XR entry, chunk persistence, and terminal completion
+  trigger outbox delivery to `PUT /api/telemetry/playback/:session/:chunk`, then
+  an empty `POST .../:session/finalize`.
+- Buffering is user-perceived playback latency: it starts on a play request or
+  a seek while playback is intended and ends only on `playing`. Preserve the
+  last pre-seek media position from scrub/timeupdate events; native `seeking`
+  already exposes the destination and must not overwrite the old endpoint.
 - Do not claim rare retained frames or grid-stripe artifacts are fixed without
   device testing and corresponding updates to `PERFORMANCE.md`.
 

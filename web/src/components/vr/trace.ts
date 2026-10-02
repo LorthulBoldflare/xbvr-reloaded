@@ -1,139 +1,126 @@
 import type { VRMediaIdentity, VRPlayerEvent, VRPlayerEventSource, VRSettingsSnapshot } from './events'
 import type { VideoPerformanceSample, XRPerformanceSample } from './performance'
+import { createTelemetrySession, persistTelemetryChunk, releaseTelemetrySession, triggerTelemetryUpload } from './telemetryOutbox'
+import type { MediaEpochFragmentV2, PerformanceSummaryV1, PlaybackTelemetryChunkV2, SeekEventV2, TelemetryEndReason, TimelineSampleV1, TimelineV1, XRLifecycleV2 } from './telemetry'
 
-type Sample = {
-  atOffsetMs: number
-  partial: boolean
-  actualFps: number | null
-  averageFrameMs: number | null
-  p95FrameMs: number | null
-  worstFrameMs: number | null
-  frameCount: number | null
-  elapsedMs: number | null
-  presentedFps: number | null
-  skippedPresentedFrames: number | null
-  droppedFrames: number | null
-  totalFrames: number | null
-  droppedRatio: number | null
-  processingMs: number | null
-}
+const CHUNK_INTERVAL_MS = 60_000
+const TERMINAL_COALESCE_MS = 250
 
-type Timeline = {
-  sequence: number
-  kind: 'playing' | 'buffering'
-  startOffsetMs: number
-  endOffsetMs: number
-  mediaTimeStartSec: number
-  mediaTimeEndSec: number
-  startReason: string
-  endReason: string
-  settings: VRSettingsSnapshot | null
-  performance: Record<string, number | null> | null
-  transfer: {
-    source: 'buffer_growth'
-    estimated: true
-    bytes: null
-    durationMs: number
-    bitsPerSecond: null
-    bufferedGainSec: number
-    fillRate: number | null
-    requestCount: 0
-    unavailableReason: string
-  } | null
-  samples: Sample[]
-  droppedSamples: number
-  bufferStart?: number
-  bufferEnd?: number
-}
-
-type Epoch = {
+type OpenTimeline = TimelineV1 & { bufferStart?: number; bufferEnd?: number }
+type EpochState = {
   generation: number
   playbackId: string
-  startOffsetMs: number
-  endOffsetMs: number
-  endReason: 'source_change' | 'xr_end' | 'unmount' | 'media_error'
   media: VRMediaIdentity
-  timelines: Timeline[]
+  fragmentStartOffsetMs: number
+  startsEpoch: boolean
+  pendingTimelines: TimelineV1[]
 }
 
 const finite = (value: number | null | undefined): number | null => value != null && Number.isFinite(value) ? value : null
+const safeMediaTime = (value: number) => Number.isFinite(value) ? Math.max(0, value) : 0
+
+function freezeChunk(chunk: PlaybackTelemetryChunkV2): PlaybackTelemetryChunkV2 {
+  const freeze = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
+    Object.freeze(value)
+    for (const child of Object.values(value)) freeze(child)
+  }
+  freeze(chunk)
+  return chunk
+}
 
 export class PlaybackTraceController {
   private unsubscribe: (() => void) | null
-  private report: any = null
-  private epoch: Epoch | null = null
-  private timeline: Timeline | null = null
+  private queue = Promise.resolve()
+  private sessionId: string | null = null
+  private sessionStartOffsetMs = 0
+  private chunkStartOffsetMs = 0
+  private nextChunkSequence = 1
+  private nextTimelineSequence = 1
+  private epoch: EpochState | null = null
+  private timeline: OpenTimeline | null = null
+  private pendingSeeks: SeekEventV2[] = []
+  private seekStart: { at: number; mediaTime: number } | null = null
   private settings: VRSettingsSnapshot | null = null
   private mediaTime = 0
   private playIntent = false
   private seeking = false
   private terminal = false
-  private submitTimer: number | null = null
-  private pendingTerminal: { reason: string; completed: boolean; at: number } | null = null
+  private terminalRequested = false
+  private dirtyLifecycle = false
+  private intervalTimer: number | null = null
+  private terminalTimer: number | null = null
+  private pendingTerminal: { reason: TelemetryEndReason; at: number } | null = null
+  private pendingChunk: PlaybackTelemetryChunkV2 | null = null
+  private pendingContinuation: { kind: 'playing' | 'buffering'; at: number } | null = null
   private lastEventOffsetMs = 0
+  private xr: PlaybackTelemetryChunkV2['xr'] | null = null
+  private lifecycle: XRLifecycleV2 | null = null
 
   constructor(private source: VRPlayerEventSource) {
-    this.unsubscribe = source.subscribe((event) => this.onEvent(event))
+    this.unsubscribe = source.subscribe((event) => {
+      if (event.type === 'xr_runtime_ended' || event.type === 'xr_application_exited' || event.type === 'player_disposed') {
+        this.terminalRequested = true
+        if (this.intervalTimer !== null) window.clearTimeout(this.intervalTimer)
+        this.intervalTimer = null
+      }
+      this.enqueue(() => this.onEvent(event))
+    })
   }
 
   dispose() {
-    if (this.report && !this.terminal) this.finish('unmount_timeout', false, performance.now())
+    if (this.sessionId && !this.terminal) {
+      this.terminalRequested = true
+      this.enqueue(() => this.scheduleFinish('unmount_timeout', performance.now()))
+    }
     this.unsubscribe?.()
     this.unsubscribe = null
   }
 
-  private onEvent(event: VRPlayerEvent) {
+  private enqueue(operation: () => void | Promise<void>) {
+    this.queue = this.queue.then(operation).catch((error) => console.warn('[vr-telemetry] controller operation failed', error))
+  }
+
+  private async onEvent(event: VRPlayerEvent) {
     const data: any = event.data
     if (this.epoch && event.type !== 'media_changed' && event.type !== 'xr_entered' && event.mediaGeneration !== this.epoch.generation) return
     this.lastEventOffsetMs = Math.max(this.lastEventOffsetMs, event.atOffsetMs)
     if (this.pendingTerminal) this.pendingTerminal.at = Math.max(this.pendingTerminal.at, event.atOffsetMs)
-    if ('mediaTime' in data && Number.isFinite(data.mediaTime)) this.mediaTime = data.mediaTime
+    const previousMediaTime = this.mediaTime
+    if (event.type !== 'playback_seeking' && 'mediaTime' in data && Number.isFinite(data.mediaTime)) this.mediaTime = data.mediaTime
     switch (event.type) {
-      case 'xr_entered':
-        this.start(event)
-        break
-      case 'media_changed':
-        if (this.report) this.changeMedia(event.atOffsetMs, data.media)
-        break
+      case 'xr_entered': await this.start(event); break
+      case 'media_changed': if (this.sessionId && !this.terminal) await this.changeMedia(event.atOffsetMs, data.media, data.playbackId); break
       case 'play_requested':
         this.playIntent = true
+        if (!this.timeline) this.open('buffering', event.atOffsetMs, 'play_requested')
         break
-      case 'playback_playing':
-        this.playIntent = true
-        this.seeking = false
-        this.open('playing', event.atOffsetMs, 'media_playing')
+      case 'play_request_failed':
+        this.playIntent = false
+        this.close(event.atOffsetMs, 'play_request_failed')
         break
-      case 'playback_waiting':
-        if (this.playIntent && !this.seeking) this.open('buffering', event.atOffsetMs, 'media_waiting')
-        break
+      case 'playback_playing': this.playIntent = true; this.seeking = false; this.open('playing', event.atOffsetMs, 'media_playing'); break
+      case 'playback_waiting': if (this.playIntent && !this.seeking) this.open('buffering', event.atOffsetMs, 'media_waiting'); break
       case 'playback_seeking':
         this.seeking = true
+        this.seekStart ??= { at: event.atOffsetMs, mediaTime: safeMediaTime(previousMediaTime) }
         this.close(event.atOffsetMs, 'seeking')
+        this.mediaTime = safeMediaTime(data.mediaTime)
+        if (this.playIntent) this.open('buffering', event.atOffsetMs, 'media_seeking')
         break
-      case 'playback_seeked':
-        this.seeking = false
+      case 'playback_seeked': this.completeSeek(event.atOffsetMs, data.mediaTime); this.seeking = false; break
+      case 'playback_time_updated': break
+      case 'scrub_started':
+        this.seekStart = { at: event.atOffsetMs, mediaTime: safeMediaTime(data.mediaTime) }
         break
-      case 'playback_paused':
-        this.playIntent = false
-        this.close(event.atOffsetMs, 'paused')
-        break
-      case 'playback_ended':
-        this.playIntent = false
-        this.close(event.atOffsetMs, 'ended')
-        break
-      case 'playback_error':
-        this.close(event.atOffsetMs, 'media_error')
-        break
+      case 'scrub_committed': break
+      case 'playback_paused': this.playIntent = false; this.close(event.atOffsetMs, 'paused'); break
+      case 'playback_ended': this.playIntent = false; this.close(event.atOffsetMs, 'ended'); break
+      case 'playback_error': this.close(event.atOffsetMs, 'media_error'); this.scheduleFinish('media_error', event.atOffsetMs); break
       case 'playback_looped':
-        if (this.timeline?.kind === 'playing') {
-          this.close(event.atOffsetMs, 'loop')
-          this.mediaTime = data.to
-          this.open('playing', event.atOffsetMs, 'loop')
-        }
+        if (this.timeline?.kind === 'playing') { this.close(event.atOffsetMs, 'loop'); this.mediaTime = data.to; this.open('playing', event.atOffsetMs, 'loop') }
         break
-      case 'buffer_progress':
-        if (this.timeline?.kind === 'buffering') this.timeline.bufferEnd = data.bufferedEnd
-        break
+      case 'buffer_progress': if (this.timeline?.kind === 'buffering') this.timeline.bufferEnd = data.bufferedEnd; break
       case 'settings_effective':
         this.settings = data.settings
         if (this.timeline?.kind === 'playing' && !['recenter', 'msaa-next-session', 'render-scale'].includes(data.reason)) {
@@ -141,209 +128,276 @@ export class PlaybackTraceController {
           this.open('playing', event.atOffsetMs, `settings:${data.reason}`)
         }
         break
-      case 'performance_sample':
-        this.addPerformance(event.atOffsetMs, data.xr, data.video)
-        break
-      case 'xr_end_requested':
-        if (this.report) this.report.lifecycle.endRequestedOffsetMs = event.atOffsetMs
-        break
+      case 'performance_sample': this.addPerformance(event.atOffsetMs, data.xr, data.video); break
+      case 'xr_end_requested': if (this.lifecycle) { this.lifecycle.endRequestedOffsetMs = event.atOffsetMs; this.dirtyLifecycle = true }; break
       case 'xr_runtime_ended':
-        if (this.report) this.report.lifecycle.runtimeEndedOffsetMs = event.atOffsetMs
-        this.scheduleFinish('runtime_end', true, event.atOffsetMs)
+        if (this.lifecycle) { this.lifecycle.runtimeEndedOffsetMs = event.atOffsetMs; this.dirtyLifecycle = true }
+        this.scheduleFinish('runtime_end', event.atOffsetMs)
         break
       case 'xr_application_exited':
-        if (this.report) this.report.lifecycle.applicationExitedOffsetMs = event.atOffsetMs
-        if (this.pendingTerminal) this.pendingTerminal.at = Math.max(this.pendingTerminal.at, event.atOffsetMs)
-        else this.scheduleFinish('application_exit', true, event.atOffsetMs)
+        if (this.lifecycle) { this.lifecycle.applicationExitedOffsetMs = event.atOffsetMs; this.dirtyLifecycle = true }
+        this.scheduleFinish(this.pendingTerminal?.reason ?? 'application_exit', event.atOffsetMs)
         break
-      case 'page_hidden':
-        this.finish('pagehide', false, event.atOffsetMs, true)
-        break
+      case 'page_hidden': await this.checkpoint(event.atOffsetMs); break
       case 'player_disposed':
-        if (this.report) this.report.lifecycle.disposedOffsetMs = event.atOffsetMs
-        if (!this.terminal) this.finish('unmount_timeout', false, event.atOffsetMs)
+        if (this.lifecycle) { this.lifecycle.disposedOffsetMs = event.atOffsetMs; this.dirtyLifecycle = true }
+        this.scheduleFinish(this.pendingTerminal?.reason ?? 'unmount_timeout', event.atOffsetMs)
         break
     }
   }
 
-  private start(event: VRPlayerEvent<'xr_entered'>) {
-    if (this.report && !this.terminal) this.finish('unmount_timeout', false, event.atOffsetMs)
-    const data = event.data
-    this.terminal = false
-    this.lastEventOffsetMs = event.atOffsetMs
-    this.playIntent = false
-    this.seeking = false
-    this.settings = data.settings
-    this.report = {
-      schemaVersion: 1,
-      reportId: crypto.randomUUID(),
-      xrSessionId: crypto.randomUUID(),
-      timeOriginUnixMs: this.source.timeOriginUnixMs,
-      traceStartOffsetMs: event.atOffsetMs,
-      traceEndOffsetMs: event.atOffsetMs,
-      sentAtUnixMs: Date.now(),
-      completed: false,
-      endReason: 'unmount_timeout',
-      xr: {
-        mode: data.mode,
-        userAgent: navigator.userAgent.slice(0, 2048),
-        referenceSpace: 'local-floor',
-        enabledFeatures: data.enabledFeatures,
-        supportedFrameRates: data.supportedFrameRates
-      },
-      lifecycle: {
-        enteredOffsetMs: event.atOffsetMs,
-        endRequestedOffsetMs: null,
-        runtimeEndedOffsetMs: null,
-        applicationExitedOffsetMs: null,
-        disposedOffsetMs: null
-      },
-      mediaEpochs: [] as Epoch[]
+  private async start(event: VRPlayerEvent<'xr_entered'>) {
+    if (this.sessionId && !this.terminal) await this.finish('unmount_timeout', event.atOffsetMs)
+    const xr: PlaybackTelemetryChunkV2['xr'] = {
+      mode: event.data.mode, userAgent: navigator.userAgent.slice(0, 2048), referenceSpace: 'local-floor',
+      enabledFeatures: event.data.enabledFeatures.slice(0, 64), supportedFrameRates: event.data.supportedFrameRates.filter(Number.isFinite).slice(0, 32)
     }
-    this.openEpoch(data.media, event.atOffsetMs)
-    console.info('[vr-trace] opened report', { reportId: this.report.reportId })
+    await this.startSession(event.atOffsetMs, event.data.media, event.data.playbackId, xr, event.data.settings, true)
   }
 
-  private openEpoch(media: VRMediaIdentity, at: number) {
-    this.epoch = {
-      generation: this.source.mediaGeneration,
-      playbackId: crypto.randomUUID(),
-      startOffsetMs: at,
-      endOffsetMs: at,
-      endReason: 'xr_end',
-      media,
-      timelines: []
+  private scheduleInterval() {
+    if (this.intervalTimer !== null) window.clearTimeout(this.intervalTimer)
+    if (!this.sessionId || this.terminalRequested) return
+    const boundary = this.chunkStartOffsetMs + CHUNK_INTERVAL_MS
+    if (this.pendingChunk) {
+      this.intervalTimer = window.setTimeout(() => {
+        this.intervalTimer = null
+        this.enqueue(async () => { try { await this.flush(boundary, 'interval', false) } finally { this.scheduleInterval() } })
+      }, 1000)
+      return
     }
-    this.report.mediaEpochs.push(this.epoch)
+    this.intervalTimer = window.setTimeout(() => {
+      this.intervalTimer = null
+      if (this.terminalRequested) return
+      this.enqueue(async () => {
+        if (this.terminalRequested) return
+        try { await this.flush(boundary, 'interval', false) } finally { this.scheduleInterval() }
+      })
+    }, Math.max(0, boundary - performance.now()))
   }
 
-  private changeMedia(at: number, media: VRMediaIdentity) {
-    this.close(at, 'source_change')
-    if (this.epoch) {
-      this.epoch.endOffsetMs = at
-      this.epoch.endReason = 'source_change'
-    }
-    this.openEpoch(media, at)
+  private openEpoch(media: VRMediaIdentity, playbackId: string, at: number) {
+    this.epoch = { generation: this.source.mediaGeneration, playbackId, media: { ...media }, fragmentStartOffsetMs: at, startsEpoch: true, pendingTimelines: [] }
+  }
+
+  private async changeMedia(at: number, media: VRMediaIdentity, playbackId: string) {
+    const xr = this.xr
+    const settings = this.settings
+    const expectsPlayback = this.playIntent
+    if (!xr || !settings) return
+    await this.finish('media_change', at)
+    await this.startSession(at, media, playbackId, xr, settings, expectsPlayback)
   }
 
   private open(kind: 'playing' | 'buffering', at: number, reason: string) {
-    if (!this.report || this.terminal || !this.epoch) return
+    if (!this.sessionId || this.terminal || !this.epoch) return
     if (this.timeline?.kind === kind) return
     this.close(at, reason)
     this.timeline = {
-      sequence: this.report.mediaEpochs.reduce((n: number, epoch: Epoch) => n + epoch.timelines.length, 0) + 1,
-      kind,
-      startOffsetMs: at,
-      endOffsetMs: at,
-      mediaTimeStartSec: Math.max(0, this.mediaTime),
-      mediaTimeEndSec: Math.max(0, this.mediaTime),
-      startReason: reason,
-      endReason: '',
-      settings: kind === 'playing' ? this.settings : null,
-      performance: null,
-      transfer: null,
-      samples: [],
-      droppedSamples: 0,
-      bufferStart: kind === 'buffering' ? this.mediaTime : undefined,
-      bufferEnd: kind === 'buffering' ? this.mediaTime : undefined
+      timelineId: crypto.randomUUID(), sequence: this.nextTimelineSequence++, kind, startOffsetMs: at, endOffsetMs: at,
+      mediaTimeStartSec: safeMediaTime(this.mediaTime), mediaTimeEndSec: safeMediaTime(this.mediaTime), startReason: reason, endReason: '',
+      settings: kind === 'playing' && this.settings ? { ...this.settings } : null, performance: null, transfer: null, samples: [], droppedSamples: 0,
+      bufferStart: kind === 'buffering' ? this.mediaTime : undefined, bufferEnd: kind === 'buffering' ? this.mediaTime : undefined
     }
-    console.info('[vr-trace] opened timeline', { kind, at })
   }
 
   private close(at: number, reason: string) {
     const timeline = this.timeline
     if (!timeline || !this.epoch) return
     timeline.endOffsetMs = Math.max(timeline.startOffsetMs, at)
-    timeline.mediaTimeEndSec = Math.max(0, this.mediaTime)
+    timeline.mediaTimeEndSec = safeMediaTime(this.mediaTime)
     timeline.endReason = reason
     if (timeline.kind === 'buffering') {
       const gain = Math.max(0, (timeline.bufferEnd ?? timeline.mediaTimeEndSec) - (timeline.bufferStart ?? timeline.mediaTimeStartSec))
       const duration = timeline.endOffsetMs - timeline.startOffsetMs
-      timeline.transfer = {
-        source: 'buffer_growth', estimated: true, bytes: null, durationMs: duration,
-        bitsPerSecond: null, bufferedGainSec: gain, fillRate: duration > 0 ? gain / (duration / 1000) : null,
-        requestCount: 0, unavailableReason: 'byte timing unavailable'
-      }
+      timeline.transfer = { source: 'buffer_growth', estimated: true, bytes: null, durationMs: duration, bitsPerSecond: null, bufferedGainSec: gain, fillRate: duration > 0 ? gain / (duration / 1000) : null, requestCount: 0, unavailableReason: 'resource timing unavailable' }
     }
-    this.epoch.timelines.push(timeline)
+    if (timeline.endOffsetMs > timeline.startOffsetMs) {
+      const { bufferStart: _bufferStart, bufferEnd: _bufferEnd, ...persisted } = timeline
+      this.epoch.pendingTimelines.push(persisted)
+    }
     this.timeline = null
-    console.info('[vr-trace] closed timeline', { kind: timeline.kind, reason, durationMs: timeline.endOffsetMs - timeline.startOffsetMs })
+  }
+
+  private completeSeek(at: number, destination: number) {
+    if (!this.seekStart || !this.epoch) return
+    const from = this.seekStart.mediaTime
+    const to = safeMediaTime(destination)
+    const delta = to - from
+    this.pendingSeeks.push({ seekId: crypto.randomUUID(), generation: this.epoch.generation, atOffsetMs: at, fromMediaTimeSec: from, toMediaTimeSec: to, direction: delta > 0 ? 'forward' : delta < 0 ? 'backward' : 'none', distanceSec: Math.abs(delta) })
+    this.seekStart = null
   }
 
   private addPerformance(at: number, xr: XRPerformanceSample, video: VideoPerformanceSample) {
     if (!this.timeline) return
-    const sample: Sample = {
-      atOffsetMs: at, partial: false,
-      actualFps: finite(xr.actualFps), averageFrameMs: finite(xr.averageFrameMs), p95FrameMs: finite(xr.p95FrameMs),
-      worstFrameMs: finite(xr.worstFrameMs), frameCount: finite(xr.frameCount), elapsedMs: finite(xr.elapsedMs),
-      presentedFps: finite(video.presentedFps), skippedPresentedFrames: finite(video.skippedPresentedFrames),
-      droppedFrames: finite(video.droppedFrames), totalFrames: finite(video.totalFrames), droppedRatio: finite(video.droppedRatio),
-      processingMs: finite(video.processingMs)
+    const sample: TimelineSampleV1 = {
+      atOffsetMs: at, partial: false, actualFps: finite(xr.actualFps), averageFrameMs: finite(xr.averageFrameMs), p95FrameMs: finite(xr.p95FrameMs), worstFrameMs: finite(xr.worstFrameMs), frameCount: finite(xr.frameCount), elapsedMs: finite(xr.elapsedMs), presentedFps: finite(video.presentedFps), skippedPresentedFrames: finite(video.skippedPresentedFrames), droppedFrames: finite(video.droppedFrames), totalFrames: finite(video.totalFrames), droppedRatio: finite(video.droppedRatio), processingMs: finite(video.processingMs)
     }
     if (this.timeline.samples.length < 64) this.timeline.samples.push(sample)
     else this.timeline.droppedSamples += 1
     const samples = this.timeline.samples
-    const sum = (key: keyof Sample) => samples.reduce((n, s) => n + (typeof s[key] === 'number' ? s[key] as number : 0), 0)
+    const values = (key: keyof TimelineSampleV1) => samples.map((item) => item[key]).filter((value): value is number => typeof value === 'number')
+    const sum = (key: keyof TimelineSampleV1) => values(key).reduce((total, value) => total + value, 0)
+    const average = (key: keyof TimelineSampleV1) => { const found = values(key); return found.length ? found.reduce((total, value) => total + value, 0) / found.length : null }
+    const maximum = (key: keyof TimelineSampleV1) => { const found = values(key); return found.length ? Math.max(...found) : null }
     const totalFrames = sum('totalFrames')
-    const dropped = sum('droppedFrames')
+    const droppedFrames = sum('droppedFrames')
     this.timeline.performance = {
-      actualFps: samples.length ? sum('actualFps') / samples.length : null,
-      averageFrameMs: samples.length ? sum('averageFrameMs') / samples.length : null,
-      p95FrameMsMax: Math.max(...samples.map((s) => s.p95FrameMs ?? 0)),
-      worstFrameMs: Math.max(...samples.map((s) => s.worstFrameMs ?? 0)),
-      frameCount: sum('frameCount'), elapsedMs: sum('elapsedMs'),
-      presentedFps: samples.length ? sum('presentedFps') / samples.length : null,
-      skippedPresentedFrames: sum('skippedPresentedFrames'), droppedFrames: dropped,
-      totalFrames, droppedRatio: totalFrames > 0 ? dropped / totalFrames : null,
-      processingMs: samples.length ? sum('processingMs') / samples.length : null
+      actualFps: average('actualFps'), averageFrameMs: average('averageFrameMs'), p95FrameMsMax: maximum('p95FrameMs'), worstFrameMs: maximum('worstFrameMs'),
+      frameCount: sum('frameCount'), elapsedMs: sum('elapsedMs'), presentedFps: average('presentedFps'), skippedPresentedFrames: sum('skippedPresentedFrames'),
+      droppedFrames, totalFrames, droppedRatio: totalFrames > 0 ? droppedFrames / totalFrames : null, processingMs: average('processingMs')
+    } satisfies PerformanceSummaryV1
+  }
+
+  private pendingFragments: MediaEpochFragmentV2[] = []
+
+  private commitEpochFragment(at: number, endsEpoch: boolean, endReason: MediaEpochFragmentV2['endReason']) {
+    if (!this.epoch) return
+    const hasData = this.epoch.pendingTimelines.length > 0 || this.epoch.startsEpoch || endsEpoch
+    if (hasData) this.pendingFragments.push({
+      generation: this.epoch.generation, playbackId: this.epoch.playbackId, startOffsetMs: this.epoch.fragmentStartOffsetMs,
+      endOffsetMs: Math.max(this.epoch.fragmentStartOffsetMs, at), startsEpoch: this.epoch.startsEpoch, endsEpoch, endReason,
+      media: { ...this.epoch.media }, timelines: this.epoch.pendingTimelines
+    })
+    this.epoch.pendingTimelines = []
+    this.epoch.startsEpoch = false
+    this.epoch.fragmentStartOffsetMs = at
+  }
+
+  private async checkpoint(at: number) {
+    if (!this.sessionId || this.terminal || this.pendingTerminal) return
+    await this.flush(at, 'pagehide', false, true)
+  }
+
+  private async flush(at: number, reason: TelemetryEndReason, final: boolean, force = false) {
+    if (!this.sessionId || !this.xr || !this.lifecycle || (this.terminal && !final)) return
+    if (this.pendingChunk) {
+      const pendingWasFinal = this.pendingChunk.final
+      await persistTelemetryChunk(this.pendingChunk)
+      this.commitPersistedChunk(this.pendingChunk)
+      if (!final || pendingWasFinal) return
     }
+    const continuation = this.timeline ? { kind: this.timeline.kind, reason: 'interval_continuation' } as const : null
+    if (this.timeline) this.close(at, final ? reason : 'interval')
+    this.commitEpochFragment(at, final, final ? (reason === 'media_error' ? 'media_error' : reason === 'unmount_timeout' ? 'unmount' : reason === 'media_change' ? 'source_change' : 'xr_end') : 'interval')
+    const hasData = this.pendingFragments.length > 0 || this.pendingSeeks.length > 0 || this.dirtyLifecycle
+    if (!final && !force && !hasData) {
+      this.chunkStartOffsetMs = at
+      if (continuation) this.open(continuation.kind, at, continuation.reason)
+      return
+    }
+    const chunk = freezeChunk(structuredClone({
+      schemaVersion: 2, sessionId: this.sessionId, chunkId: crypto.randomUUID(), sequence: this.nextChunkSequence, final,
+      timeOriginUnixMs: this.source.timeOriginUnixMs, sessionStartOffsetMs: this.sessionStartOffsetMs,
+      chunkStartOffsetMs: this.chunkStartOffsetMs, chunkEndOffsetMs: Math.max(this.chunkStartOffsetMs, at), sentAtUnixMs: Date.now(),
+      endReason: reason, xr: this.xr, lifecycle: { ...this.lifecycle }, mediaEpochs: this.pendingFragments, seeks: this.pendingSeeks
+    } satisfies PlaybackTelemetryChunkV2))
+    this.pendingChunk = chunk
+    this.pendingContinuation = !final && continuation ? { kind: continuation.kind, at } : null
+    try {
+      await persistTelemetryChunk(chunk)
+    } catch (error) {
+      if (this.pendingContinuation) {
+        this.open(this.pendingContinuation.kind, this.pendingContinuation.at, 'interval_continuation')
+        this.pendingContinuation = null
+      }
+      throw error
+    }
+    this.commitPersistedChunk(chunk)
   }
 
-  private scheduleFinish(reason: string, completed: boolean, at: number) {
-    if (this.submitTimer !== null || this.terminal) return
-    this.pendingTerminal = { reason, completed, at }
-    this.submitTimer = window.setTimeout(() => {
-      this.submitTimer = null
-      const pending = this.pendingTerminal
-      this.pendingTerminal = null
-      if (pending) this.finish(pending.reason, pending.completed, pending.at)
-    }, 250)
+  private commitPersistedChunk(chunk: PlaybackTelemetryChunkV2) {
+    this.nextChunkSequence += 1
+    this.pendingFragments = []
+    this.pendingSeeks = []
+    this.dirtyLifecycle = false
+    this.chunkStartOffsetMs = chunk.chunkEndOffsetMs
+    this.pendingChunk = null
+    const continuation = this.pendingContinuation
+    this.pendingContinuation = null
+    if (continuation) this.open(continuation.kind, continuation.at, 'interval_continuation')
   }
 
-  private finish(reason: string, completed: boolean, at: number, beacon = false) {
-    if (!this.report || this.terminal) return
+  private scheduleFinish(reason: TelemetryEndReason, at: number) {
+    if (!this.sessionId || this.terminal) return
+    if (this.pendingTerminal) {
+      this.pendingTerminal.at = Math.max(this.pendingTerminal.at, at)
+      if (this.pendingTerminal.reason === 'application_exit' && reason === 'runtime_end') this.pendingTerminal.reason = reason
+      return
+    }
+    this.terminalRequested = true
+    this.pendingTerminal = { reason, at }
+    this.terminalTimer = window.setTimeout(() => {
+      this.terminalTimer = null
+      this.enqueue(async () => {
+        const pending = this.pendingTerminal
+        this.pendingTerminal = null
+        if (pending) await this.finish(pending.reason, pending.at)
+      })
+    }, TERMINAL_COALESCE_MS)
+  }
+
+  private async finish(reason: TelemetryEndReason, at: number) {
+    if (!this.sessionId || this.terminal) return
     this.terminal = true
-    if (this.submitTimer !== null) window.clearTimeout(this.submitTimer)
-    this.submitTimer = null
-    this.pendingTerminal = null
-    const effectiveEnd = Math.max(at, this.lastEventOffsetMs, this.timeline?.endOffsetMs ?? 0, this.epoch?.endOffsetMs ?? 0)
-    this.close(effectiveEnd, reason)
-    if (this.epoch) {
-      this.epoch.endOffsetMs = Math.max(this.epoch.startOffsetMs, effectiveEnd)
-      this.epoch.endReason = reason === 'media_error' ? 'media_error' : reason === 'unmount_timeout' ? 'unmount' : 'xr_end'
+    if (this.intervalTimer !== null) window.clearTimeout(this.intervalTimer)
+    if (this.terminalTimer !== null) window.clearTimeout(this.terminalTimer)
+    this.intervalTimer = null
+    this.terminalTimer = null
+    const effectiveEnd = Math.max(at, this.lastEventOffsetMs, this.timeline?.startOffsetMs ?? 0, this.epoch?.fragmentStartOffsetMs ?? 0)
+    try {
+      await this.flush(effectiveEnd, reason, true, true)
+      console.info('[vr-telemetry] final chunk durable', { sessionId: this.sessionId })
+    } catch (error) {
+      this.terminal = false
+      this.terminalRequested = true
+      console.warn('[vr-telemetry] final chunk persistence failed; retrying', error)
+      this.terminalTimer = window.setTimeout(() => this.enqueue(() => this.finish(reason, effectiveEnd)), 1000)
+      return
     }
-    this.report.traceEndOffsetMs = Math.max(this.report.traceStartOffsetMs, effectiveEnd)
-    this.report.sentAtUnixMs = Date.now()
-    this.report.completed = completed
-    this.report.endReason = reason
-    const report = this.report
-    const body = JSON.stringify(report)
-    const timelines = report.mediaEpochs.flatMap((epoch: Epoch) => epoch.timelines)
-    const playedMs = timelines.filter((t: Timeline) => t.kind === 'playing').reduce((n: number, t: Timeline) => n + t.endOffsetMs - t.startOffsetMs, 0)
-    console.info('[vr-trace] submitting report', { reportId: report.reportId, timelines: timelines.length, playedMs, bytes: body.length })
-    this.report = null
+    releaseTelemetrySession(this.sessionId)
+    triggerTelemetryUpload()
+    this.sessionId = null
     this.epoch = null
     this.timeline = null
-    if (beacon && body.length <= 48 * 1024 && navigator.sendBeacon) {
-      const queued = navigator.sendBeacon('/api/telemetry/playback', new Blob([body], { type: 'application/json' }))
-      if (queued) return
-    }
-    void fetch('/api/telemetry/playback', {
-      method: 'POST', credentials: 'same-origin', keepalive: true,
-      headers: { 'Content-Type': 'application/json' }, body
-    }).then(async (response) => {
-      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
-      console.info('[vr-trace] report accepted', await response.json())
-    }).catch((error) => console.warn('[vr-trace] submission failed', { reportId: report.reportId, error }))
+  }
+
+  private async startSession(
+    at: number,
+    media: VRMediaIdentity,
+    playbackId: string,
+    xr: PlaybackTelemetryChunkV2['xr'],
+    settings: VRSettingsSnapshot,
+    expectsPlayback: boolean
+  ) {
+    const sessionId = crypto.randomUUID()
+    this.sessionId = sessionId
+    this.sessionStartOffsetMs = at
+    this.chunkStartOffsetMs = at
+    this.nextChunkSequence = 1
+    this.nextTimelineSequence = 1
+    this.terminal = false
+    this.terminalRequested = false
+    this.playIntent = expectsPlayback
+    this.seeking = false
+    this.seekStart = null
+    this.pendingSeeks = []
+    this.pendingFragments = []
+    this.pendingChunk = null
+    this.pendingContinuation = null
+    this.settings = settings
+    this.lastEventOffsetMs = at
+    this.xr = structuredClone(xr)
+    this.lifecycle = { enteredOffsetMs: at, endRequestedOffsetMs: null, runtimeEndedOffsetMs: null, applicationExitedOffsetMs: null, disposedOffsetMs: null }
+    this.dirtyLifecycle = true
+    this.openEpoch(media, playbackId, at)
+    if (expectsPlayback) this.open('buffering', at, 'playback_starting')
+    await createTelemetrySession(sessionId, {
+      timeOriginUnixMs: this.source.timeOriginUnixMs, sessionStartOffsetMs: at, xr: this.xr, lifecycle: { ...this.lifecycle },
+      generation: this.source.mediaGeneration, playbackId, media: { ...media }
+    })
+    triggerTelemetryUpload()
+    this.scheduleInterval()
+    console.info('[vr-telemetry] session opened', { sessionId })
   }
 }

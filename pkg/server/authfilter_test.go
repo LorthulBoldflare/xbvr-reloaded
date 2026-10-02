@@ -44,8 +44,8 @@ func TestAPIAuthBodyReadErrors(t *testing.T) {
 	t.Run("telemetry cap runs before authentication", func(t *testing.T) {
 		r := gin.New()
 		g := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware)
-		g.POST("/playback", func(c *gin.Context) { c.Status(http.StatusNoContent) })
-		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit+1)))
+		g.PUT("/playback/:session-id/:chunk-id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPut, "/api/telemetry/playback/session/chunk", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit+1)))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusRequestEntityTooLarge {
@@ -56,13 +56,25 @@ func TestAPIAuthBodyReadErrors(t *testing.T) {
 	t.Run("exact telemetry cap reaches handler", func(t *testing.T) {
 		r := gin.New()
 		g := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware)
-		g.POST("/playback", func(c *gin.Context) { c.Status(http.StatusNoContent) })
-		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit)))
+		g.PUT("/playback/:session-id/:chunk-id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPut, "/api/telemetry/playback/session/chunk", bytes.NewReader(make([]byte, telemetryPlaybackBodyLimit)))
 		req.SetBasicAuth(common.EnvConfig.UIUsername, common.EnvConfig.UIPassword)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("expected exact-size body to pass, got %d", rec.Code)
+		}
+	})
+
+	t.Run("finalize uses its small fixed cap", func(t *testing.T) {
+		r := gin.New()
+		g := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware)
+		g.POST("/playback/:session-id/finalize", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback/session/finalize", bytes.NewReader(make([]byte, telemetryFinalizeBodyLimit+1)))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected finalize 413 before auth, got %d", rec.Code)
 		}
 	})
 

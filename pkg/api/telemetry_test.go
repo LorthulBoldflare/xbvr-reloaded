@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,187 +20,439 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 )
 
-func validPlaybackReport(now time.Time) string {
+const (
+	testSessionID  = "2774caab-97f3-4852-aedf-bf7aa5f83811"
+	testChunk1ID   = "2ed086ee-6f5f-4fcb-832d-26d4be57321e"
+	testChunk2ID   = "fd073baa-da26-4590-a498-8b587f393674"
+	testPlaybackID = "9f393f5b-c32c-455f-a8ad-a95d6d6d2e9d"
+)
+
+func validPlaybackChunk(now time.Time, sequence int, final bool) string {
 	origin := now.Add(-time.Minute).UnixMilli()
-	return `{
-  "schemaVersion":1,
-  "reportId":"2ed086ee-6f5f-4fcb-832d-26d4be57321e",
-  "xrSessionId":"2774caab-97f3-4852-aedf-bf7aa5f83811",
-  "timeOriginUnixMs":` + fmt.Sprint(origin) + `,
-  "traceStartOffsetMs":0,"traceEndOffsetMs":3000,"sentAtUnixMs":` + fmt.Sprint(now.UnixMilli()) + `,
-  "completed":true,"endReason":"runtime_end",
+	chunkID := testChunk1ID
+	start, end := 0, 2000
+	startsEpoch, endsEpoch := true, false
+	endReason, epochReason := "interval", "interval"
+	timelineID := "4c91fbe3-173c-4e0b-ae38-1ef01aa235aa"
+	timelineSequence := 1
+	startReason := "playing"
+	if sequence == 2 {
+		chunkID = testChunk2ID
+		start, end = 2000, 3000
+		startsEpoch, endsEpoch = false, true
+		endReason, epochReason = "runtime_end", "xr_end"
+		timelineID = "e2bdb260-4bee-443e-9e45-2b14e342a5bc"
+		timelineSequence = 2
+		startReason = "interval_continuation"
+	}
+	return fmt.Sprintf(`{
+  "schemaVersion":2,"sessionId":%q,"chunkId":%q,"sequence":%d,"final":%t,
+  "timeOriginUnixMs":%d,"sessionStartOffsetMs":0,"chunkStartOffsetMs":%d,"chunkEndOffsetMs":%d,"sentAtUnixMs":%d,
+  "endReason":%q,
   "xr":{"mode":"vr","userAgent":"test","referenceSpace":"local-floor","enabledFeatures":[],"supportedFrameRates":[72]},
-  "lifecycle":{"enteredOffsetMs":0,"endRequestedOffsetMs":null,"runtimeEndedOffsetMs":3000,"applicationExitedOffsetMs":null,"disposedOffsetMs":null},
-  "mediaEpochs":[{"generation":1,"playbackId":"9f393f5b-c32c-455f-a8ad-a95d6d6d2e9d","startOffsetMs":0,"endOffsetMs":3000,"endReason":"xr_end",
+  "lifecycle":{"enteredOffsetMs":0,"endRequestedOffsetMs":null,"runtimeEndedOffsetMs":%s,"applicationExitedOffsetMs":null,"disposedOffsetMs":null},
+  "mediaEpochs":[{"generation":1,"playbackId":%q,"startOffsetMs":%d,"endOffsetMs":%d,"startsEpoch":%t,"endsEpoch":%t,"endReason":%q,
     "media":{"sceneId":"scene-1","scenePk":1,"fileId":7,"filename":"video.mp4","durationSec":60,"width":1920,"height":1080,"codec":"h264","sourceFps":30,"bitrateBps":1000000,"fileProjection":"180"},
-    "timelines":[
-      {"sequence":2,"kind":"buffering","startOffsetMs":2000,"endOffsetMs":2500,"mediaTimeStartSec":2,"mediaTimeEndSec":2,"startReason":"waiting","endReason":"playing","settings":null,"performance":null,"transfer":null,"samples":[],"droppedSamples":0},
-      {"sequence":1,"kind":"playing","startOffsetMs":0,"endOffsetMs":2000,"mediaTimeStartSec":0,"mediaTimeEndSec":2,"startReason":"playing","endReason":"waiting","settings":null,"performance":null,"transfer":null,"samples":[],"droppedSamples":0}
-    ]}]
-}`
+    "timelines":[{"timelineId":%q,"sequence":%d,"kind":"playing","startOffsetMs":%d,"endOffsetMs":%d,"mediaTimeStartSec":%d,"mediaTimeEndSec":%d,"startReason":%q,"endReason":%q,"settings":null,"performance":null,"transfer":null,"samples":[],"droppedSamples":0}]}],
+  "seeks":[]
+}`, testSessionID, chunkID, sequence, final, origin, start, end, now.UnixMilli(), endReason,
+		map[bool]string{true: fmt.Sprint(end), false: "null"}[final], testPlaybackID, start, end, startsEpoch, endsEpoch, epochReason,
+		timelineID, timelineSequence, start, end, start/1000, end/1000, startReason, endReason)
 }
 
 func setupTelemetryTest(t *testing.T) (*gin.Engine, *tracetest.SpanRecorder, time.Time) {
 	t.Helper()
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
-	origDir, origNow, origTracer := common.AppDir, playbackNow, playbackTracer
+	origDir, origNow, origTracer, origCleanup := common.AppDir, playbackNow, playbackTracer, rawCleanupDay
 	common.AppDir = t.TempDir()
 	playbackNow = func() time.Time { return now }
+	rawCleanupDay = ""
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	playbackTracer = provider.Tracer("xbvr.webxr.playback")
 	t.Cleanup(func() {
-		common.AppDir, playbackNow, playbackTracer = origDir, origNow, origTracer
-		provider.Shutdown(context.Background())
+		common.AppDir, playbackNow, playbackTracer, rawCleanupDay = origDir, origNow, origTracer, origCleanup
+		_ = provider.Shutdown(context.Background())
 	})
 	r := gin.New()
 	TelemetryResource{}.RegisterRoutes(r.Group("/api/telemetry"))
 	return r, recorder, now
 }
 
-func postPlayback(r http.Handler, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", strings.NewReader(body))
+func putChunk(r http.Handler, chunkID, body, suffix string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPut, "/api/telemetry/playback/"+testSessionID+"/"+chunkID+suffix, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
 }
 
-func TestPlaybackTelemetryPersistsNormalizesAndReconstructs(t *testing.T) {
-	r, recorder, now := setupTelemetryTest(t)
-	rec := postPlayback(r, validPlaybackReport(now))
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	path := filepath.Join(common.AppDir, "telemetry", "playback", "2026-09-18", "2ed086ee-6f5f-4fcb-832d-26d4be57321e.json")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored persistedPlaybackReport
-	if err := json.Unmarshal(b, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.Server.PlayedSeconds != 2 || stored.Server.BufferingSeconds != .5 {
-		t.Fatalf("durations = %v/%v", stored.Server.PlayedSeconds, stored.Server.BufferingSeconds)
-	}
-	if stored.Report.MediaEpochs[0].Timelines[0].Sequence == nil || *stored.Report.MediaEpochs[0].Timelines[0].Sequence != 1 {
-		t.Fatal("timelines were not normalized")
-	}
-	info, _ := os.Stat(path)
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("file mode = %o", info.Mode().Perm())
-	}
-	incoming, err := filepath.Glob(filepath.Join(common.AppDir, "telemetry", "playback", "2026-09-18", "incoming", "*.json"))
-	if err != nil || len(incoming) != 1 {
-		t.Fatalf("incoming reports = %v, err = %v", incoming, err)
-	}
-	raw, err := os.ReadFile(incoming[0])
-	if err != nil || string(raw) != validPlaybackReport(now) {
-		t.Fatalf("raw report was not preserved: err=%v", err)
-	}
-	spans := recorder.Ended()
-	if len(spans) != 3 {
-		t.Fatalf("ended spans = %d, want root plus two children", len(spans))
-	}
-	var root sdktrace.ReadOnlySpan
-	for _, span := range spans {
-		if span.Name() == "webxr.playback" {
-			root = span
-		}
-	}
-	if root == nil || root.Parent().IsValid() {
-		t.Fatal("playback root missing or has a parent")
-	}
-	if !root.StartTime().Equal(now.Add(-time.Minute)) || !root.EndTime().Equal(now.Add(-time.Minute+3*time.Second)) {
-		t.Fatalf("root timestamps = %v to %v", root.StartTime(), root.EndTime())
-	}
-	for _, span := range spans {
-		if span.Name() != "webxr.playback" && (span.Parent().SpanID() != root.SpanContext().SpanID() || span.SpanContext().TraceID() != root.SpanContext().TraceID()) {
-			t.Fatalf("span %q is not a direct child of playback root", span.Name())
-		}
-	}
-}
-
-func TestPlaybackTelemetryTrailingSlash(t *testing.T) {
-	r, _, now := setupTelemetryTest(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback/", strings.NewReader(validPlaybackReport(now)))
-	req.Header.Set("Content-Type", "application/json")
+func finalizeSession(r http.Handler, body, suffix string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback/"+testSessionID+"/finalize"+suffix, strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	return rec
+}
+
+func TestPlaybackTelemetryOutOfOrderFinalizeAndTrace(t *testing.T) {
+	r, recorder, now := setupTelemetryTest(t)
+	if rec := putChunk(r, testChunk2ID, validPlaybackChunk(now, 2, true), ""); rec.Code != http.StatusCreated {
+		t.Fatalf("chunk 2 status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("incomplete finalize status = %d", rec.Code)
+	}
+	if rec := putChunk(r, testChunk1ID, validPlaybackChunk(now, 1, false), "/"); rec.Code != http.StatusCreated {
+		t.Fatalf("chunk 1 status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec := finalizeSession(r, "", "/")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"finalized":true`) {
+		t.Fatalf("finalize = %d %s", rec.Code, rec.Body.String())
+	}
+	path := filepath.Join(playbackSessionDir(testSessionID), "final.json")
+	var report playbackFinalReport
+	if err := readJSONFile(path, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Server.PlayedSeconds != 3 || report.Server.BufferingSeconds != 0 || len(report.MediaEpochs) != 1 || len(report.MediaEpochs[0].Timelines) != 2 {
+		t.Fatalf("bad aggregate: %+v", report)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("final mode/error = %v/%v", info, err)
+	}
+	spans := recorder.Ended()
+	var root sdktrace.ReadOnlySpan
+	children := 0
+	for _, s := range spans {
+		if s.Name() == "webxr.playback" {
+			root = s
+		} else if s.Name() == "webxr.playing" {
+			children++
+		}
+	}
+	if root == nil || root.Parent().IsValid() || children != 2 {
+		t.Fatalf("root/children = %v/%d", root, children)
+	}
+	foundScene := false
+	for _, attr := range root.Attributes() {
+		if string(attr.Key) == "playback.scene_ids" {
+			foundScene = true
+			if got := attr.Value.AsString(); got != "scene-1" {
+				t.Fatalf("playback.scene_ids = %q", got)
+			}
+		}
+	}
+	if !foundScene {
+		t.Fatal("playback.scene_ids attribute missing")
+	}
+	if !root.StartTime().Equal(now.Add(-time.Minute)) || !root.EndTime().Equal(now.Add(-57*time.Second)) {
+		t.Fatalf("historical root times = %v to %v", root.StartTime(), root.EndTime())
+	}
+	for _, s := range spans {
+		if s.Name() == "webxr.playing" && (s.Parent().SpanID() != root.SpanContext().SpanID() || s.SpanContext().TraceID() != root.SpanContext().TraceID()) {
+			t.Fatal("timeline is not a direct child of playback root")
+		}
 	}
 }
 
-func TestPlaybackTelemetryIdempotency(t *testing.T) {
-	r, recorder, now := setupTelemetryTest(t)
-	if got := postPlayback(r, validPlaybackReport(now)); got.Code != http.StatusAccepted {
-		t.Fatal(got.Code)
+func TestPlaybackTelemetryRawArchiveBeforeValidation(t *testing.T) {
+	r, recorder, _ := setupTelemetryTest(t)
+	cases := []struct {
+		name, body, contentType, encoding string
+		status                            int
+	}{
+		{"malformed", `{`, "application/json", "", http.StatusBadRequest},
+		{"unknown field", `{"unknown":true}`, "application/json", "", http.StatusBadRequest},
+		{"media type", `plain`, "text/plain", "", http.StatusUnsupportedMediaType},
+		{"encoding", `compressed`, "application/json", "gzip", http.StatusUnsupportedMediaType},
 	}
-	before := len(recorder.Ended())
-	duplicate := postPlayback(r, validPlaybackReport(now))
-	if duplicate.Code != http.StatusAccepted || !strings.Contains(duplicate.Body.String(), `"duplicate":true`) {
-		t.Fatalf("duplicate = %d %s", duplicate.Code, duplicate.Body.String())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/telemetry/playback/"+testSessionID+"/"+testChunk1ID, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", tc.contentType)
+			if tc.encoding != "" {
+				req.Header.Set("Content-Encoding", tc.encoding)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
-	if len(recorder.Ended()) != before {
-		t.Fatal("duplicate reconstructed another trace")
+	incoming, err := filepath.Glob(filepath.Join(common.AppDir, "telemetry", "playback", "incoming", "2026-09-18", "*.body"))
+	if err != nil || len(incoming) != len(cases) {
+		t.Fatalf("raw files = %v, err = %v", incoming, err)
 	}
-	conflict := postPlayback(r, strings.Replace(validPlaybackReport(now), `"completed":true`, `"completed":false`, 1))
-	if conflict.Code != http.StatusConflict {
-		t.Fatalf("conflict status = %d", conflict.Code)
+	if _, err := os.Stat(playbackSessionDir(testSessionID)); !os.IsNotExist(err) {
+		t.Fatal("invalid payload created accepted state")
+	}
+	for _, s := range recorder.Ended() {
+		if s.Name() == "webxr.playback" {
+			t.Fatal("invalid chunks reconstructed playback")
+		}
 	}
 }
 
 func TestPlaybackTelemetryStrictValidation(t *testing.T) {
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	base := validPlaybackChunk(now, 1, false)
 	cases := []struct {
 		name, body string
 		status     int
 	}{
-		{"unknown field", strings.Replace(validPlaybackReport(now), `"schemaVersion":1`, `"schemaVersion":1,"extra":true`, 1), http.StatusBadRequest},
-		{"null required number", strings.Replace(validPlaybackReport(now), `"traceEndOffsetMs":3000`, `"traceEndOffsetMs":null`, 1), http.StatusUnprocessableEntity},
-		{"trailing value", validPlaybackReport(now) + ` {}`, http.StatusBadRequest},
-		{"overlapping timelines", strings.Replace(validPlaybackReport(now), `"startOffsetMs":2000,"endOffsetMs":2500`, `"startOffsetMs":1000,"endOffsetMs":2500`, 1), http.StatusUnprocessableEntity},
+		{"unknown", strings.Replace(base, `"schemaVersion":2`, `"schemaVersion":2,"unknown":true`, 1), http.StatusBadRequest},
+		{"null number", strings.Replace(base, `"sequence":1`, `"sequence":null`, 1), http.StatusUnprocessableEntity},
+		{"trailing", base + ` {}`, http.StatusBadRequest},
+		{"URL mismatch", strings.Replace(base, testSessionID, "1eeb5ac0-b80b-4cb6-9836-ad19965887d7", 1), http.StatusBadRequest},
+		{"bad UUID", strings.Replace(base, testSessionID, "not-a-uuid", 1), http.StatusBadRequest},
+		{"zero timeline", strings.Replace(base, `"endOffsetMs":2000,"mediaTimeStartSec"`, `"endOffsetMs":0,"mediaTimeStartSec"`, 1), http.StatusUnprocessableEntity},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r, recorder, _ := setupTelemetryTest(t)
-			rec := postPlayback(r, tc.body)
+			r, _, _ := setupTelemetryTest(t)
+			rec := putChunk(r, testChunk1ID, tc.body, "")
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-			}
-			if len(recorder.Ended()) != 0 {
-				t.Fatal("invalid report produced reconstructed playback spans")
-			}
-			incoming, err := filepath.Glob(filepath.Join(common.AppDir, "telemetry", "playback", "2026-09-18", "incoming", "*.json"))
-			if err != nil || len(incoming) != 1 {
-				t.Fatalf("incoming reports = %v, err = %v", incoming, err)
-			}
-			raw, err := os.ReadFile(incoming[0])
-			if err != nil || string(raw) != tc.body {
-				t.Fatalf("raw rejected report was not preserved: err=%v", err)
-			}
-			accepted, err := filepath.Glob(filepath.Join(common.AppDir, "telemetry", "playback", "2026-09-18", "*.json"))
-			if err != nil || len(accepted) != 0 {
-				t.Fatalf("validated reports = %v, err = %v", accepted, err)
 			}
 		})
 	}
 }
 
-func TestPlaybackTelemetryContentHeaders(t *testing.T) {
+func TestPlaybackTelemetryIdempotencyAndConflicts(t *testing.T) {
+	r, recorder, now := setupTelemetryTest(t)
+	body := validPlaybackChunk(now, 1, false)
+	if rec := putChunk(r, testChunk1ID, body, ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Code)
+	}
+	if rec := putChunk(r, testChunk1ID, body, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"duplicate":true`) {
+		t.Fatalf("duplicate = %d %s", rec.Code, rec.Body.String())
+	}
+	changed := strings.Replace(body, `"mediaTimeEndSec":2`, `"mediaTimeEndSec":1`, 1)
+	if rec := putChunk(r, testChunk1ID, changed, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("ID conflict = %d", rec.Code)
+	}
+	otherID := "03c55a06-9c08-4036-aca4-c8103135171a"
+	sequenceConflict := strings.Replace(body, testChunk1ID, otherID, 1)
+	if rec := putChunk(r, otherID, sequenceConflict, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("sequence conflict = %d", rec.Code)
+	}
+	if rec := putChunk(r, testChunk2ID, validPlaybackChunk(now, 2, true), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Code)
+	}
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusOK {
+		t.Fatal(rec.Code)
+	}
+	before := len(recorder.Ended())
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusOK {
+		t.Fatal(rec.Code)
+	}
+	if len(recorder.Ended()) != before {
+		t.Fatal("idempotent finalize exported another trace")
+	}
+	newID := "4eb78ff6-1714-4c06-adf9-e7fcddc71a7b"
+	newChunk := strings.Replace(strings.Replace(validPlaybackChunk(now, 1, false), testChunk1ID, newID, 1), `"sequence":1`, `"sequence":3`, 1)
+	if rec := putChunk(r, newID, newChunk, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("post-final chunk = %d", rec.Code)
+	}
+	if rec := putChunk(r, testChunk1ID, body, ""); rec.Code != http.StatusOK {
+		t.Fatalf("known post-final chunk = %d", rec.Code)
+	}
+}
+
+func TestPlaybackTelemetryConcurrentDuplicate(t *testing.T) {
 	r, _, now := setupTelemetryTest(t)
-	for _, tc := range []struct{ contentType, encoding string }{{"text/plain", ""}, {"application/json", "gzip"}} {
-		req := httptest.NewRequest(http.MethodPost, "/api/telemetry/playback", strings.NewReader(validPlaybackReport(now)))
-		req.Header.Set("Content-Type", tc.contentType)
-		if tc.encoding != "" {
-			req.Header.Set("Content-Encoding", tc.encoding)
+	body := validPlaybackChunk(now, 1, false)
+	statuses := make(chan int, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() { defer wg.Done(); statuses <- putChunk(r, testChunk1ID, body, "").Code }()
+	}
+	wg.Wait()
+	close(statuses)
+	created, ok := 0, 0
+	for status := range statuses {
+		if status == http.StatusCreated {
+			created++
+		} else if status == http.StatusOK {
+			ok++
+		} else {
+			t.Fatalf("status = %d", status)
 		}
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnsupportedMediaType {
-			t.Fatalf("headers %q/%q status = %d", tc.contentType, tc.encoding, rec.Code)
+	}
+	if created != 1 || ok != 7 {
+		t.Fatalf("created/duplicates = %d/%d", created, ok)
+	}
+}
+
+func TestPlaybackTelemetryFinalizeValidation(t *testing.T) {
+	t.Run("body rejected", func(t *testing.T) {
+		r, _, _ := setupTelemetryTest(t)
+		if rec := finalizeSession(r, "{}", ""); rec.Code != http.StatusBadRequest {
+			t.Fatal(rec.Code)
 		}
+	})
+	t.Run("no session", func(t *testing.T) {
+		r, _, _ := setupTelemetryTest(t)
+		if rec := finalizeSession(r, "", ""); rec.Code != http.StatusBadRequest {
+			t.Fatal(rec.Code)
+		}
+	})
+	t.Run("metadata mismatch", func(t *testing.T) {
+		r, _, now := setupTelemetryTest(t)
+		if rec := putChunk(r, testChunk1ID, validPlaybackChunk(now, 1, false), ""); rec.Code != http.StatusCreated {
+			t.Fatal(rec.Code)
+		}
+		bad := strings.Replace(validPlaybackChunk(now, 2, true), `"mode":"vr"`, `"mode":"ar"`, 1)
+		if rec := putChunk(r, testChunk2ID, bad, ""); rec.Code != http.StatusCreated {
+			t.Fatal(rec.Code)
+		}
+		if rec := finalizeSession(r, "", ""); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("multiple final chunks", func(t *testing.T) {
+		r, _, now := setupTelemetryTest(t)
+		firstFinal := strings.Replace(validPlaybackChunk(now, 1, false), `"final":false`, `"final":true`, 1)
+		firstFinal = strings.Replace(firstFinal, `"endReason":"interval"`, `"endReason":"pagehide"`, 1)
+		if rec := putChunk(r, testChunk1ID, firstFinal, ""); rec.Code != http.StatusCreated {
+			t.Fatalf("first final = %d %s", rec.Code, rec.Body.String())
+		}
+		if rec := putChunk(r, testChunk2ID, validPlaybackChunk(now, 2, true), ""); rec.Code != http.StatusCreated {
+			t.Fatalf("second final = %d %s", rec.Code, rec.Body.String())
+		}
+		if rec := finalizeSession(r, "", ""); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("wall overlap", func(t *testing.T) {
+		r, _, now := setupTelemetryTest(t)
+		if rec := putChunk(r, testChunk1ID, validPlaybackChunk(now, 1, false), ""); rec.Code != http.StatusCreated {
+			t.Fatal(rec.Code)
+		}
+		bad := strings.Replace(validPlaybackChunk(now, 2, true), `"chunkStartOffsetMs":2000`, `"chunkStartOffsetMs":1000`, 1)
+		bad = strings.Replace(bad, `"startOffsetMs":2000`, `"startOffsetMs":1000`, 1)
+		if rec := putChunk(r, testChunk2ID, bad, ""); rec.Code != http.StatusCreated {
+			t.Fatalf("put = %d %s", rec.Code, rec.Body.String())
+		}
+		if rec := finalizeSession(r, "", ""); rec.Code != http.StatusBadRequest {
+			t.Fatal(rec.Code)
+		}
+	})
+}
+
+func TestPlaybackTelemetryReconcilesOrphanChunk(t *testing.T) {
+	r, _, now := setupTelemetryTest(t)
+	if rec := putChunk(r, testChunk1ID, validPlaybackChunk(now, 1, false), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Code)
+	}
+	manifestPath := filepath.Join(playbackSessionDir(testSessionID), "manifest.json")
+	var manifest playbackManifest
+	if err := readJSONFile(manifestPath, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.ChunksByID[testChunk1ID]
+	delete(manifest.ChunksByID, testChunk1ID)
+	delete(manifest.ChunksBySequence, 1)
+	manifest.AcceptedBytes, manifest.TimelineCount = 0, 0
+	if err := writeJSONAtomic(context.Background(), manifestPath, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(playbackSessionDir(testSessionID), entry.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if rec := putChunk(r, testChunk1ID, validPlaybackChunk(now, 1, false), ""); rec.Code != http.StatusOK {
+		t.Fatalf("reconciled duplicate = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := readJSONFile(manifestPath, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := manifest.ChunksByID[testChunk1ID]; !ok {
+		t.Fatal("orphan chunk was not adopted")
+	}
+}
+
+func TestPlaybackTelemetryBackwardMediaRangesAllowed(t *testing.T) {
+	r, _, now := setupTelemetryTest(t)
+	first := strings.Replace(validPlaybackChunk(now, 1, false), `"mediaTimeStartSec":0,"mediaTimeEndSec":2`, `"mediaTimeStartSec":10,"mediaTimeEndSec":2`, 1)
+	second := strings.Replace(validPlaybackChunk(now, 2, true), `"mediaTimeStartSec":2,"mediaTimeEndSec":3`, `"mediaTimeStartSec":2,"mediaTimeEndSec":1`, 1)
+	if rec := putChunk(r, testChunk1ID, first, ""); rec.Code != http.StatusCreated {
+		t.Fatalf("first = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := putChunk(r, testChunk2ID, second, ""); rec.Code != http.StatusCreated {
+		t.Fatalf("second = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("finalize = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlaybackTelemetryRejectsMultipleMediaInOneSession(t *testing.T) {
+	r, _, now := setupTelemetryTest(t)
+	body := validPlaybackChunk(now, 1, false)
+	secondEpoch := `,{"generation":2,"playbackId":"61c9326a-35cb-4228-b532-552774c7c773","startOffsetMs":2000,"endOffsetMs":2000,"startsEpoch":true,"endsEpoch":true,"endReason":"source_change","media":{"sceneId":"scene-2","scenePk":2,"fileId":8,"filename":"other.mp4","durationSec":60,"width":1920,"height":1080,"codec":"h264","sourceFps":30,"bitrateBps":1000000,"fileProjection":"180"},"timelines":[]}`
+	body = strings.Replace(body, `}],
+  "seeks"`, `}`+secondEpoch+`],
+  "seeks"`, 1)
+	rec := putChunk(r, testChunk1ID, body, "")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "multiple media identities") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlaybackTelemetryManifestAndChunkPersistence(t *testing.T) {
+	r, _, now := setupTelemetryTest(t)
+	body := validPlaybackChunk(now, 1, false)
+	if rec := putChunk(r, testChunk1ID, body, ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Code)
+	}
+	manifestPath := filepath.Join(playbackSessionDir(testSessionID), "manifest.json")
+	var m playbackManifest
+	if err := readJSONFile(manifestPath, &m); err != nil {
+		t.Fatal(err)
+	}
+	entry := m.ChunksByID[testChunk1ID]
+	if entry.Sequence != 1 || entry.Digest == "" {
+		t.Fatalf("entry = %+v", entry)
+	}
+	for _, path := range []string{manifestPath, filepath.Join(playbackSessionDir(testSessionID), entry.Path)} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode/error = %v/%v", path, info, err)
+		}
+	}
+	var stored persistedPlaybackChunk
+	if err := readJSONFile(filepath.Join(playbackSessionDir(testSessionID), entry.Path), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Chunk.ChunkID != testChunk1ID || stored.Server.PayloadDigest != entry.Digest {
+		t.Fatal("persisted chunk and manifest differ")
+	}
+	b, _ := json.Marshal(stored.Chunk)
+	if sha256Hex(b) != entry.Digest {
+		t.Fatal("canonical digest differs")
+	}
+}
+
+func TestPlaybackTelemetryRecoversLegacyInternalBufferFields(t *testing.T) {
+	r, _, now := setupTelemetryTest(t)
+	body := strings.Replace(validPlaybackChunk(now, 1, false), `"droppedSamples":0`, `"droppedSamples":0,"bufferStart":0,"bufferEnd":2`, 1)
+	rec := putChunk(r, testChunk1ID, body, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var manifest playbackManifest
+	if err := readJSONFile(filepath.Join(playbackSessionDir(testSessionID), "manifest.json"), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.ChunksByID[testChunk1ID]
+	var stored persistedPlaybackChunk
+	if err := readJSONFile(filepath.Join(playbackSessionDir(testSessionID), entry.Path), &stored); err != nil {
+		t.Fatal(err)
+	}
+	timeline := stored.Chunk.MediaEpochs[0].Timelines[0]
+	if timeline.BufferStart != nil || timeline.BufferEnd != nil {
+		t.Fatal("internal buffering fields were persisted")
 	}
 }

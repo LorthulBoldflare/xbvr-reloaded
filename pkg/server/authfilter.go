@@ -16,6 +16,7 @@ import (
 	"log/slog"
 
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/xbapps/xbvr/pkg/authlog"
@@ -95,6 +96,10 @@ func apiAuthMiddleware(c *gin.Context) {
 		if err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
+				span.SetAttributes(
+					attribute.Bool("telemetry.raw.complete", false),
+					attribute.String("telemetry.rejection.reason", "body_too_large"),
+				)
 				c.AbortWithStatus(http.StatusRequestEntityTooLarge)
 				return
 			}

@@ -149,6 +149,9 @@ export function WebXRPlayer({
   const activeLaunchTokenRef = useRef<string | null>(launchToken ?? null)
   const previousMediaTimeRef = useRef(0)
   const seekingRef = useRef(false)
+  const playbackKey = `${sceneId ?? ''}:${file?.id ?? 0}`
+  const playbackRef = useRef({ key: playbackKey, id: crypto.randomUUID() })
+  if (playbackRef.current.key !== playbackKey) playbackRef.current = { key: playbackKey, id: crypto.randomUUID() }
   const onExitVRModeRef = useRef(onExitVRMode)
   onExitVRModeRef.current = onExitVRMode
 
@@ -308,6 +311,14 @@ export function WebXRPlayer({
     const v = videoRef.current
     if (v) seekTo(v.currentTime + d)
   }, [seekTo])
+  const scrubStarted = useCallback(() => {
+    const v = videoRef.current
+    if (v) eventSource.emit('scrub_started', { mediaTime: v.currentTime })
+  }, [eventSource])
+  const scrubCommitted = useCallback(() => {
+    const v = videoRef.current
+    if (v) eventSource.emit('scrub_committed', { mediaTime: v.currentTime })
+  }, [eventSource])
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
@@ -473,7 +484,7 @@ export function WebXRPlayer({
   useEffect(() => {
     if (file) {
       eventSource.nextMediaGeneration()
-      eventSource.emit('media_changed', { media: mediaIdentity(file, scene, sceneId) })
+      eventSource.emit('media_changed', { media: mediaIdentity(file, scene, sceneId), playbackId: playbackRef.current.id })
     }
     videoRef.current?.load()
   }, [eventSource, file?.id, sceneId])
@@ -510,6 +521,7 @@ export function WebXRPlayer({
       },
       timeupdate: () => {
         const now = mediaTime()
+        eventSource.emit('playback_time_updated', { mediaTime: now })
         const duration = v.duration
         if (!seekingRef.current && !v.paused && Number.isFinite(duration) && previousMediaTimeRef.current > duration - 2 && now < 2) {
           eventSource.emit('playback_looped', { from: previousMediaTimeRef.current, to: now })
@@ -653,7 +665,8 @@ export function WebXRPlayer({
       if (currentMediaRef.current && settingsRef.current) {
         eventSource.emit('xr_entered', {
           mode: inAR ? 'ar' : 'vr', media: currentMediaRef.current, settings: settingsRef.current,
-          enabledFeatures: [...(session?.enabledFeatures ?? [])].map(String), supportedFrameRates: rates
+          enabledFeatures: [...(session?.enabledFeatures ?? [])].map(String), supportedFrameRates: rates,
+          playbackId: playbackRef.current.id
         })
       }
       session?.addEventListener?.('visibilitychange', onSessionVisibility)
@@ -1004,6 +1017,8 @@ export function WebXRPlayer({
     togglePlay,
     seekBy,
     seekTo,
+    scrubStarted,
+    scrubCommitted,
     recenter,
     exit,
     rate: (n) => scene && rate.mutate(n),
@@ -1045,7 +1060,7 @@ export function WebXRPlayer({
       <video
         id={VIDEO_ID}
         ref={videoRef}
-        src={`/api/dms/file/${file.id}?dnt=true`}
+        src={`/api/dms/file/${file.id}?dnt=true&playback=${encodeURIComponent(playbackRef.current.id)}`}
         preload="auto"
         loop
         playsInline

@@ -16,7 +16,10 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
-const telemetryPlaybackBodyLimit = 256 << 10
+const (
+	telemetryPlaybackBodyLimit = 256 << 10
+	telemetryFinalizeBodyLimit = 4 << 10
+)
 
 // telemetryBodyLimitMiddleware applies the playback-report cap before API
 // authentication buffers the request body. It is installed only on the
@@ -24,7 +27,11 @@ const telemetryPlaybackBodyLimit = 256 << 10
 func telemetryBodyLimitMiddleware(c *gin.Context) {
 	_, span := XBVRTrace.Start(c.Request.Context(), "server.telemetryBodyLimitMiddleware")
 	defer span.End()
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, telemetryPlaybackBodyLimit)
+	limit := int64(telemetryPlaybackBodyLimit)
+	if strings.HasSuffix(strings.TrimSuffix(c.Request.URL.Path, "/"), "/finalize") {
+		limit = telemetryFinalizeBodyLimit
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	c.Next()
 }
 
