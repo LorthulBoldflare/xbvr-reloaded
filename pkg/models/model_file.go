@@ -41,6 +41,11 @@ type File struct {
 	VideoAvgFrameRate    string  `json:"-" xbvrbackup:"video_avgfps"`
 	VideoAvgFrameRateVal float64 `json:"video_avgfps_val" xbvrbackup:"video_avgfps_val"`
 	VideoCodecName       string  `json:"video_codec_name" xbvrbackup:"video_codec_name"`
+	VideoProfile         string  `json:"video_profile" xbvrbackup:"video_profile"`
+	VideoLevel           int     `json:"video_level" xbvrbackup:"video_level"`
+	VideoBitDepth        int     `json:"video_bit_depth" xbvrbackup:"video_bit_depth"`
+	VideoPixFmt          string  `json:"video_pix_fmt" xbvrbackup:"video_pix_fmt"`
+	VideoColorTransfer   string  `json:"video_color_transfer" xbvrbackup:"video_color_transfer"`
 	VideoDuration        float64 `json:"duration" xbvrbackup:"duration"`
 	VideoProjection      string  `json:"projection" xbvrbackup:"projection"`
 	HasAlpha             bool    `json:"has_alpha" xbvrbackup:"has_alpha"`

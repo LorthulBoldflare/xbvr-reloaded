@@ -2505,6 +2505,15 @@ func Migrate(ctx context.Context, migrateTo string) {
 				return tx.AutoMigrate(&models.ImageProxyEntry{})
 			},
 		},
+		{
+			ID: "0090-add-file-encoding-metrics",
+			Migrate: func(tx *gorm.DB) error {
+				// Persist ffprobe encoding-level metrics (codec profile/level,
+				// bit depth, pixel format, colour transfer) per video file so
+				// decode difficulty can be correlated with the exact encoding.
+				return tx.AutoMigrate(&models.File{})
+			},
+		},
 	}
 
 	if err := migrateLedger(ctx, db, migrateTo, migrations); err != nil {

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dustin/go-humanize"
 	"github.com/gin-gonic/gin"
 	"github.com/markphelps/optional"
 	"github.com/tidwall/gjson"
@@ -96,11 +95,17 @@ type HeresphereMedia struct {
 
 type StringOrInt string
 type HeresphereSource struct {
-	Resolution StringOrInt `json:"resolution"`
-	Height     int         `json:"height"`
-	Width      int         `json:"width"`
-	Size       int64       `json:"size"`
-	URL        string      `json:"url"`
+	Resolution   StringOrInt `json:"resolution"`
+	Height       int         `json:"height"`
+	Width        int         `json:"width"`
+	Size         int64       `json:"size"`
+	URL          string      `json:"url"`
+	Codec        string      `json:"codec"`
+	CodecProfile string      `json:"codecProfile"`
+	CodecLevel   int         `json:"codecLevel"`
+	BitDepth     int         `json:"bitDepth"`
+	FPS          float64     `json:"fps"`
+	Bitrate      int64       `json:"bitrate"`
 }
 
 type HereSphereAlphaPackedSettings struct {
@@ -249,14 +254,20 @@ func (i HeresphereResource) getHeresphereFile(c *gin.Context) {
 
 	var media []HeresphereMedia
 	media = append(media, HeresphereMedia{
-		Name: fmt.Sprintf("File 1/1 %vp - %v", resolution, humanize.Bytes(uint64(file.Size))),
+		Name: fileEncodingLabel(0, 1, file),
 		Sources: []HeresphereSource{
 			{
-				Resolution: StringOrInt(resolution),
-				Height:     height,
-				Width:      width,
-				Size:       file.Size,
-				URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
+				Resolution:   StringOrInt(resolution),
+				Height:       height,
+				Width:        width,
+				Size:         file.Size,
+				URL:          fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
+				Codec:        file.VideoCodecName,
+				CodecProfile: file.VideoProfile,
+				CodecLevel:   file.VideoLevel,
+				BitDepth:     file.VideoBitDepth,
+				FPS:          file.VideoAvgFrameRateVal,
+				Bitrate:      int64(file.VideoBitRate),
 			},
 		},
 	})
@@ -366,14 +377,20 @@ func (i HeresphereResource) getHeresphereScene(c *gin.Context) {
 		}
 
 		mediafile := HeresphereMedia{
-			Name: fmt.Sprintf("File %v/%v %vp - %v", i+1, len(videoFiles), resolution, humanize.Bytes(uint64(file.Size))),
+			Name: fileEncodingLabel(i, len(videoFiles), file),
 			Sources: []HeresphereSource{
 				{
-					Resolution: StringOrInt(resolution),
-					Height:     height,
-					Width:      width,
-					Size:       file.Size,
-					URL:        fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
+					Resolution:   StringOrInt(resolution),
+					Height:       height,
+					Width:        width,
+					Size:         file.Size,
+					URL:          fmt.Sprintf("%v://%v/api/dms/file/%v%v", getProto(ctx, c), c.Request.Host, file.ID, dnt),
+					Codec:        file.VideoCodecName,
+					CodecProfile: file.VideoProfile,
+					CodecLevel:   file.VideoLevel,
+					BitDepth:     file.VideoBitDepth,
+					FPS:          file.VideoAvgFrameRateVal,
+					Bitrate:      int64(file.VideoBitRate),
 				},
 			},
 		}

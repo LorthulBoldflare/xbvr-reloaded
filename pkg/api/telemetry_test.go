@@ -16,8 +16,11 @@ import (
 	"github.com/gin-gonic/gin"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/xbapps/xbvr/pkg/common"
+	"github.com/xbapps/xbvr/pkg/models"
 )
 
 const (
@@ -297,6 +300,81 @@ func TestPlaybackTelemetryV3OTelAttributes(t *testing.T) {
 	}
 	if !foundRootSchema || !foundPresented || !foundCallback {
 		t.Fatalf("missing V3 OTel attrs: schema=%t presented=%t callback=%t", foundRootSchema, foundPresented, foundCallback)
+	}
+}
+
+func TestPlaybackTelemetryEnrichesMediaEncoding(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:" + strings.ReplaceAll(t.Name(), "/", "-") + "?mode=memory&cache=shared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&models.File{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.File{
+		ID: 7, Type: "video", Filename: "video.mp4",
+		VideoProfile: "Main", VideoLevel: 183, VideoBitDepth: 8,
+		VideoPixFmt: "yuv420p", VideoColorTransfer: "bt709",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	restore := models.SetCommonDBForTests(context.Background(), db)
+	t.Cleanup(func() {
+		restore()
+		_ = sqlDB.Close()
+	})
+
+	r, recorder, now := setupTelemetryTest(t)
+	if rec := putChunk(r, testChunk1ID, validPlaybackChunkV3(now, 1, false), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := putChunk(r, testChunk2ID, validPlaybackChunkV3(now, 2, true), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+
+	// The persisted final report must carry the encoding metrics resolved
+	// from the files table by fileId (fileId 7 in the test chunk).
+	var report struct {
+		MediaEpochs []struct {
+			Media struct {
+				CodecProfile  string `json:"codecProfile"`
+				CodecLevel    int    `json:"codecLevel"`
+				BitDepth      int    `json:"bitDepth"`
+				PixFmt        string `json:"pixFmt"`
+				ColorTransfer string `json:"colorTransfer"`
+			} `json:"media"`
+		} `json:"mediaEpochs"`
+	}
+	b, err := os.ReadFile(filepath.Join(common.AppDir, "telemetry", "playback", "sessions", testSessionID, "final.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.MediaEpochs) != 1 {
+		t.Fatalf("expected 1 media epoch, got %d", len(report.MediaEpochs))
+	}
+	m := report.MediaEpochs[0].Media
+	if m.CodecProfile != "Main" || m.CodecLevel != 183 || m.BitDepth != 8 || m.PixFmt != "yuv420p" || m.ColorTransfer != "bt709" {
+		t.Fatalf("enriched media = %+v", m)
+	}
+
+	foundLevel := false
+	for _, span := range recorder.Ended() {
+		for _, attr := range span.Attributes() {
+			if string(attr.Key) == "video.codec_level" && attr.Value.AsInt64() == 183 {
+				foundLevel = true
+			}
+		}
+	}
+	if !foundLevel {
+		t.Fatal("missing video.codec_level OTel attribute")
 	}
 }
 

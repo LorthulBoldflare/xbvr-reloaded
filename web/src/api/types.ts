@@ -152,6 +152,11 @@ export interface File {
   video_bitrate: number
   video_avgfps_val: number
   video_codec_name: string
+  video_profile: string
+  video_level: number
+  video_bit_depth: number
+  video_pix_fmt: string
+  video_color_transfer: string
   duration: number
   projection: string
   has_alpha: boolean

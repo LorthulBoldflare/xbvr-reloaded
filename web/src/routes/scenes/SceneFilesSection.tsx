@@ -5,6 +5,14 @@ import { formatDate, humanizeSeconds, prettyBytes } from '../../lib/format'
 import { useUIStore } from '../../store/ui'
 import { ExternalLinkIcon, GogglesIcon, PlayIcon, PulseIcon, SubtitlesIcon, TrashIcon } from '../../components/icons'
 
+// Mirrors the server's codecLevelLabel (HEVC packs 6.1 as 183, H.264 as 61).
+function codecLevelLabel(codec: string, level: number): string {
+  const c = codec.toLowerCase()
+  if (c === 'hevc' || c === 'h265') return `L${Math.floor(level / 30)}.${Math.floor((level % 30) / 3)}`
+  if (c === 'h264' || c === 'avc') return `L${Math.floor(level / 10)}.${level % 10}`
+  return `L${level}`
+}
+
 // Files section of the scene page: video/script/subtitle/hsp rows with
 // metadata; play and select-script always available; unmatch/delete only in
 // edit mode.
@@ -61,7 +69,17 @@ export function SceneFilesSection({
           <span className="text-right text-[11px] text-muted">
             {prettyBytes(f.size)}
             {f.video_bitrate > 0 && ` @ ${(f.video_bitrate / 1e6).toFixed(1)} Mb/s`}
-            {f.video_width > 0 && ` · ${f.video_width}×${f.video_height} ${f.video_codec_name}`}
+            {f.video_width > 0 && (
+              <>
+                {` · ${f.video_width}×${f.video_height}`}
+                {f.video_codec_name && ` ${f.video_codec_name.toUpperCase()}`}
+                {f.video_profile && ` ${f.video_profile}`}
+                {f.video_level > 0 && ` · ${codecLevelLabel(f.video_codec_name, f.video_level)}`}
+                {f.video_bit_depth > 0 && ` · ${f.video_bit_depth}-bit`}
+                {f.video_color_transfer && ` · ${f.video_color_transfer}`}
+                {f.video_avgfps_val > 0 && ` · ${f.video_avgfps_val.toFixed(0)} fps`}
+              </>
+            )}
             {f.projection && ` · ${f.projection}`}
             {f.duration > 0 && ` · ${humanizeSeconds(f.duration)}`}
             {` · ${formatDate(f.created_time)}`}

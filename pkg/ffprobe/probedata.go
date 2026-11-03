@@ -1,8 +1,15 @@
 package ffprobe
 
 import (
+	"regexp"
+	"strconv"
 	"time"
 )
+
+// bitsPerRawSampleFmtRe matches the bit-depth token of ffmpeg pixel formats
+// such as "yuv420p10le" or "yuv444p12be". ffmpeg only encodes the depth in the
+// name when it differs from 8 bits.
+var bitsPerRawSampleFmtRe = regexp.MustCompile(`(\d{1,2})(?:le|be)?$`)
 
 // StreamType represents a media stream type like video, audio, subtitles, etc
 type StreamType string
@@ -91,11 +98,32 @@ type Stream struct {
 	Level              int               `json:"level,omitempty"`
 	ColorRange         string            `json:"color_range,omitempty"`
 	ColorSpace         string            `json:"color_space,omitempty"`
+	ColorTransfer      string            `json:"color_transfer,omitempty"`
 	SampleFmt          string            `json:"sample_fmt,omitempty"`
 	SampleRate         string            `json:"sample_rate,omitempty"`
 	Channels           int               `json:"channels,omitempty"`
 	ChannelLayout      string            `json:"channel_layout,omitempty"`
 	BitsPerSample      int               `json:"bits_per_sample,omitempty"`
+}
+
+// BitDepth returns the video sample bit depth, preferring ffprobe's
+// bits_per_raw_sample and falling back to the pixel-format depth token (e.g.
+// "yuv420p10le"). A non-empty pixel format without a depth token is 8-bit;
+// ffmpeg only adds the token for depths other than 8. Returns 0 when no pixel
+// format is known.
+func (v *Stream) BitDepth() int {
+	if n, err := strconv.Atoi(v.BitsPerRawSample); err == nil && n > 0 {
+		return n
+	}
+	if m := bitsPerRawSampleFmtRe.FindStringSubmatch(v.PixFmt); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			return n
+		}
+	}
+	if v.PixFmt != "" {
+		return 8
+	}
+	return 0
 }
 
 // StreamDisposition is a json data structure to represent stream dispositions

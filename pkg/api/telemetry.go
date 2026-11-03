@@ -30,6 +30,9 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	. "github.com/xbapps/xbvr/pkg/otel"
+
+	"github.com/xbapps/xbvr/pkg/models"
+	"gorm.io/gorm"
 )
 
 const (
@@ -181,6 +184,13 @@ type MediaIdentityV1 struct {
 	SourceFPS      *float64 `json:"sourceFps"`
 	BitrateBPS     *int64   `json:"bitrateBps"`
 	FileProjection string   `json:"fileProjection"`
+	// Encoding-level metrics resolved server-side from the files table at
+	// finalize time; clients do not send these.
+	CodecProfile  string `json:"codecProfile"`
+	CodecLevel    int    `json:"codecLevel"`
+	BitDepth      int    `json:"bitDepth"`
+	PixFmt        string `json:"pixFmt"`
+	ColorTransfer string `json:"colorTransfer"`
 }
 
 type TimelineV1 struct {
@@ -1447,7 +1457,52 @@ func assemblePlaybackSession(ctx context.Context, manifest *playbackManifest) (*
 		return nil, errors.New("final lifecycle has no terminal signal")
 	}
 	report.Server.ClockSkewMs = float64(report.Server.LastReceivedAt.UnixMilli()) - *last.Chunk.SentAtUnixMs
+	enrichReportMediaEncoding(ctx, report)
 	return report, nil
+}
+
+// enrichReportMediaEncoding resolves encoding-level metrics (codec profile,
+// level, bit depth, pixel format, colour transfer) from the files table for
+// every media identity in the report. It runs at finalize time so the
+// persisted final report and its reconstructed trace carry the exact encoding
+// of the played file, independent of what the client could observe.
+func enrichReportMediaEncoding(ctx context.Context, report *playbackFinalReport) {
+	fileIDs := make([]int64, 0, len(report.MediaEpochs))
+	seen := map[int64]bool{}
+	for i := range report.MediaEpochs {
+		if id := report.MediaEpochs[i].Media.FileID; id != nil && *id > 0 && !seen[*id] {
+			seen[*id] = true
+			fileIDs = append(fileIDs, *id)
+		}
+	}
+	if len(fileIDs) == 0 {
+		return
+	}
+	db, _ := models.GetDB(ctx)
+	files, err := gorm.G[models.File](db).Where("id IN ?", fileIDs).Find(ctx)
+	if err != nil {
+		slog.DebugContext(ctx, "Failed to resolve file encoding metrics for telemetry report", "error", err)
+		return
+	}
+	byID := make(map[int64]models.File, len(files))
+	for i := range files {
+		byID[int64(files[i].ID)] = files[i]
+	}
+	for i := range report.MediaEpochs {
+		m := &report.MediaEpochs[i].Media
+		if m.FileID == nil {
+			continue
+		}
+		f, ok := byID[*m.FileID]
+		if !ok {
+			continue
+		}
+		m.CodecProfile = f.VideoProfile
+		m.CodecLevel = f.VideoLevel
+		m.BitDepth = f.VideoBitDepth
+		m.PixFmt = f.VideoPixFmt
+		m.ColorTransfer = f.VideoColorTransfer
+	}
 }
 
 func reconstructPlaybackTrace(ctx context.Context, report *playbackFinalReport) (traceID string, err error) {
@@ -1545,6 +1600,21 @@ func timelineAttributes(schemaVersion int, e *assembledMediaEpoch, t *TimelineV1
 	}
 	if m.BitrateBPS != nil {
 		a = append(a, attribute.Int64("video.bitrate_bps", *m.BitrateBPS))
+	}
+	if m.CodecProfile != "" {
+		a = append(a, attribute.String("video.codec_profile", m.CodecProfile))
+	}
+	if m.CodecLevel != 0 {
+		a = append(a, attribute.Int("video.codec_level", m.CodecLevel))
+	}
+	if m.BitDepth != 0 {
+		a = append(a, attribute.Int("video.bit_depth", m.BitDepth))
+	}
+	if m.PixFmt != "" {
+		a = append(a, attribute.String("video.pix_fmt", m.PixFmt))
+	}
+	if m.ColorTransfer != "" {
+		a = append(a, attribute.String("video.color_transfer", m.ColorTransfer))
 	}
 	if t.Performance != nil {
 		p := t.Performance

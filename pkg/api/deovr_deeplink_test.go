@@ -46,14 +46,22 @@ func setupDeeplinkDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := models.File{
-		SceneID:         123,
-		Type:            "video",
-		Filename:        "test.mp4",
-		Size:            1024,
-		VideoHeight:     2160,
-		VideoWidth:      4320,
-		VideoDuration:   120,
-		VideoProjection: "180_sbs",
+		SceneID:              123,
+		Type:                 "video",
+		Filename:             "test.mp4",
+		Size:                 13_421_772_800,
+		VideoHeight:          2160,
+		VideoWidth:           4320,
+		VideoDuration:        120,
+		VideoProjection:      "180_sbs",
+		VideoCodecName:       "hevc",
+		VideoProfile:         "Main",
+		VideoLevel:           183,
+		VideoBitDepth:        8,
+		VideoPixFmt:          "yuv420p",
+		VideoColorTransfer:   "bt709",
+		VideoAvgFrameRateVal: 60,
+		VideoBitRate:         62_597_379,
 	}
 	if err := db.Create(&file).Error; err != nil {
 		t.Fatal(err)
@@ -126,6 +134,20 @@ func TestDeoVRDeeplinkEndpoint(t *testing.T) {
 		wantPrefix := "https://my.xbvr.reloaded/api/dms/file/"
 		if got := payload.Encodings[0].VideoSources[0].URL; !strings.HasPrefix(got, wantPrefix) {
 			t.Fatalf("video source URL = %q, want prefix %q", got, wantPrefix)
+		}
+		var enc DeoSceneEncoding
+		if len(payload.Encodings) == 1 {
+			enc = payload.Encodings[0]
+		}
+		if wantName := "File 1/1 · 2160p · HEVC Main L6.1 · 8-bit · 62.6 Mb/s · 13 GB"; enc.Name != wantName {
+			t.Fatalf("encoding name = %q, want %q", enc.Name, wantName)
+		}
+		if len(enc.VideoSources) == 1 && enc.VideoSources[0].Codec == "hevc" && enc.VideoSources[0].CodecProfile == "Main" && enc.VideoSources[0].CodecLevel == 183 && enc.VideoSources[0].BitDepth == 8 && enc.VideoSources[0].Bitrate == 62_597_379 {
+			// informative variant source fields present
+		} else if len(enc.VideoSources) != 1 {
+			t.Fatalf("expected one video source, got %+v", enc.VideoSources)
+		} else {
+			t.Fatalf("unexpected video source specs: %+v", enc.VideoSources[0])
 		}
 	})
 

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dustin/go-humanize"
 	"github.com/gin-gonic/gin"
 	"github.com/markphelps/optional"
 	"github.com/tidwall/gjson"
@@ -104,11 +103,17 @@ type DeoSceneEncoding struct {
 }
 
 type DeoSceneVideoSource struct {
-	Resolution int    `json:"resolution"`
-	Height     int    `json:"height"`
-	Width      int    `json:"width"`
-	Size       int64  `json:"size"`
-	URL        string `json:"url"`
+	Resolution   int     `json:"resolution"`
+	Height       int     `json:"height"`
+	Width        int     `json:"width"`
+	Size         int64   `json:"size"`
+	URL          string  `json:"url"`
+	Codec        string  `json:"codec"`
+	CodecProfile string  `json:"codecProfile"`
+	CodecLevel   int     `json:"codecLevel"`
+	BitDepth     int     `json:"bitDepth"`
+	FPS          float64 `json:"fps"`
+	Bitrate      int64   `json:"bitrate"`
 }
 
 type DeoSceneScriptFile struct {
@@ -368,14 +373,20 @@ func (i DeoVRResource) getDeoFile(c *gin.Context) {
 	width := file.VideoWidth
 	var sources []DeoSceneEncoding
 	sources = append(sources, DeoSceneEncoding{
-		Name: fmt.Sprintf("File 1/1 - %v", humanize.Bytes(uint64(file.Size))),
+		Name: fileEncodingLabel(0, 1, file),
 		VideoSources: []DeoSceneVideoSource{
 			{
-				Resolution: height,
-				Height:     height,
-				Width:      width,
-				Size:       file.Size,
-				URL:        fmt.Sprintf("%v/api/dms/file/%v%v", session.DeoRequestHost, file.ID, dnt),
+				Resolution:   height,
+				Height:       height,
+				Width:        width,
+				Size:         file.Size,
+				URL:          fmt.Sprintf("%v/api/dms/file/%v%v", session.DeoRequestHost, file.ID, dnt),
+				Codec:        file.VideoCodecName,
+				CodecProfile: file.VideoProfile,
+				CodecLevel:   file.VideoLevel,
+				BitDepth:     file.VideoBitDepth,
+				FPS:          file.VideoAvgFrameRateVal,
+				Bitrate:      int64(file.VideoBitRate),
 			},
 		},
 	})
@@ -494,14 +505,20 @@ func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (
 		height := file.VideoHeight
 		width := file.VideoWidth
 		source := DeoSceneEncoding{
-			Name: fmt.Sprintf("File %v/%v %vp - %v", i+1, len(videoFiles), file.VideoHeight, humanize.Bytes(uint64(file.Size))),
+			Name: fileEncodingLabel(i, len(videoFiles), file),
 			VideoSources: []DeoSceneVideoSource{
 				{
-					Resolution: height,
-					Height:     height,
-					Width:      width,
-					Size:       file.Size,
-					URL:        fmt.Sprintf("%v/api/dms/file/%v/%v%v", baseURL, file.ID, scene.GetFunscriptTitle(ctx), dnt),
+					Resolution:   height,
+					Height:       height,
+					Width:        width,
+					Size:         file.Size,
+					URL:          fmt.Sprintf("%v/api/dms/file/%v/%v%v", baseURL, file.ID, scene.GetFunscriptTitle(ctx), dnt),
+					Codec:        file.VideoCodecName,
+					CodecProfile: file.VideoProfile,
+					CodecLevel:   file.VideoLevel,
+					BitDepth:     file.VideoBitDepth,
+					FPS:          file.VideoAvgFrameRateVal,
+					Bitrate:      int64(file.VideoBitRate),
 				},
 			},
 		}

@@ -375,7 +375,7 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 					var fl models.File
 					fl, err = gorm.G[models.File](db).Where("path = ? AND filename = ?", filepath.Dir(path), filepath.Base(path)).First(ctx)
 
-					if errors.Is(err, gorm.ErrRecordNotFound) || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) {
+					if errors.Is(err, gorm.ErrRecordNotFound) || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) || fl.VideoProfile == "" || fl.VideoPixFmt == "" {
 						videoProcList = append(videoProcList, path)
 					}
 				}
@@ -442,6 +442,11 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 						}
 						fl.VideoAvgFrameRate = vs.AvgFrameRate
 						fl.VideoCodecName = vs.CodecName
+						fl.VideoProfile = vs.Profile
+						fl.VideoLevel = vs.Level
+						fl.VideoBitDepth = vs.BitDepth()
+						fl.VideoPixFmt = vs.PixFmt
+						fl.VideoColorTransfer = vs.ColorTransfer
 						fl.VideoWidth = vs.Width
 						fl.VideoHeight = vs.Height
 						if dur, err := strconv.ParseFloat(vs.Duration, 64); err == nil {
