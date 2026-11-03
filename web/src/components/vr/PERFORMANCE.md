@@ -148,14 +148,21 @@ On XR entry:
 - Each new Auto session starts at the highest rate; old downgrades do not carry.
 
 Samples are nominally four seconds because the monitor interval is 4000 ms.
-Emission waits for at least 4000 ms and one accepted delta, so it can be later.
+Playback, seek, settings, visibility, chunk, media, and terminal boundaries flush
+a shorter partial window first so one sample never intentionally crosses states.
+The first tick after every reset establishes a baseline and is not counted.
+Samples are attached only to playing timelines: a window that ends while the
+timeline is buffering is flushed for diagnostics but is not stored in the
+telemetry chunk, so buffering spans cannot consume the detail-sample budget.
 
 Exact unhealthy checks, in priority order:
 
-1. At least 30 XR frames and `actualFps < requestedRate * 0.88`: `XR cadence`.
+1. At least 30 continuous XR callbacks and
+   `callbackRateHz < requestedRate * 0.88`: `XR cadence`.
 2. At least 30 XR frames and
-   `p95FrameMs > (1000 / requestedRate) * 1.5`: `frame time`.
-3. At least 30 video frames and `droppedRatio > 0.02`: `video drops`.
+   `frameIntervalP95Ms > (1000 / requestedRate) * 1.5`: `frame time`.
+3. At least 30 browser-reported video frames and `droppedRatio > 0.02`:
+   `video drops`.
 
 Comparisons are strict. Exactly 88 percent cadence, 1.5 times budget, or 2
 percent drops does not trigger.
@@ -184,32 +191,34 @@ All values are estimates, not a profiler trace.
 
 ### XR sample
 
-- `actualFps`: accepted A-Frame delta count times 1000 divided by elapsed sample
-  milliseconds. This is app loop cadence, not video or display fps.
-- `averageFrameMs`: arithmetic mean of accepted A-Frame deltas.
-- `p95FrameMs`: sorted delta at `floor(count * 0.95)`, capped to the last item.
-  It is not an interpolated percentile.
-- `worstFrameMs`: largest accepted delta.
-- `frameCount`: accepted deltas greater than zero and less than 500 ms.
-- `elapsedMs`: A-Frame time from window start to emission, normally 4000 ms or
-  more. Pauses of 500 ms or more are omitted from the delta distribution but
-  remain in elapsed time, reducing `actualFps`.
+- `callbackRateHz`: accepted A-Frame callback count times 1000 divided by the
+  explicit window duration. This is XR application-loop cadence, not video,
+  compositor, or physical-display FPS.
+- `frameIntervalMeanMs`: accepted interval sum divided by callback count.
+- `frameIntervalP95Ms`: nearest-rank p95 (`ceil(count * 0.95) - 1`).
+- `frameIntervalMaxMs`: largest accepted interval.
+- `excludedIntervalCount`: intervals outside the accepted `(0, 500)` ms range.
+- `continuous`: false when the window contains an excluded long interval. Such
+  windows remain diagnostic but cannot drive automatic refresh changes.
+- `windowStartOffsetMs` and `windowEndOffsetMs`: the complete attribution range.
+  The server rejects a sample whose range does not fit its timeline.
 
 ### Video sample
 
-- `presentedFps`: rVFC callback count times 1000 divided by wall-clock window
-  milliseconds. The panel's `Present` label does not mean XR promotion or
-  headset display fps.
-- `skippedPresentedFrames`: gaps in successive rVFC `presentedFrames` values.
-  It is the fallback drop estimate and is not displayed separately.
-- `droppedFrames`: window delta of `droppedVideoFrames`, or presented-frame gaps
-  when playback-quality counters are unavailable.
-- `totalFrames`: window delta of `totalVideoFrames`, or callback count plus gaps
-  when playback-quality counters are unavailable.
-- `droppedRatio`: dropped divided by total when total is positive; otherwise
-  null.
-- `processingMs`: mean rVFC `processingDuration`, converted from seconds. It is
-  not callback duration, upload duration, GPU render time, or end-to-end delay.
+- `presentedFrameRateHz`: delta of rVFC metadata `presentedFrames` divided by
+  video window duration. It describes the media element's presented-frame
+  throughput, not XR texture promotion or headset display FPS.
+- `rvfcCallbackRateHz`: actual rVFC callback delivery cadence. Browsers may
+  coalesce callbacks, so this can be much lower than presented-frame throughput.
+- `coalescedCallbackCount`: frames represented by cumulative metadata without a
+  separate callback. These are not classified as dropped frames.
+- `totalVideoFrames` and `droppedVideoFrames`: deltas from
+  `getVideoPlaybackQuality()`. Both are null when unavailable or reset.
+- `droppedRatio`: browser-reported dropped divided by total when total is
+  positive; otherwise null. No callback-gap fallback is used.
+- `processingDurationMeanMs`: weighted mean rVFC `processingDuration`, converted
+  from seconds. It is encoded-packet-to-decoded-frame-ready duration, not callback
+  duration, upload duration, GPU render time, or end-to-end delay.
 
 ### Session and source values
 
@@ -217,8 +226,9 @@ All values are estimates, not a profiler trace.
   mean the optional API is unavailable.
 - `requestedRate`: last target accepted by the helper, or initial session value.
   It is policy state, not proof of display cadence.
-- `activeRate`: latest `XRSession.frameRate` where available. It can lag a
-  request and remains runtime-reported state.
+- `activeRate`: latest `XRSession.frameRate` where available. It remains null
+  when the runtime does not report a value; a requested target is never used as
+  a substitute.
 - `preference`: persisted Auto or manual selection.
 - `lastReason`: reason attached to the last successful automatic downgrade, or
   `manual override`. It is not a live diagnosis. Panel text `stable` only means
@@ -245,7 +255,7 @@ counters did not classify frames as dropped. The app can still miss XR
 deadlines, repeat a texture, wait on driver work, retain a whole frame, or have
 the runtime reproject old output.
 
-Good `actualFps` also does not prove artifact-free output. A bad texture can be
+Good XR application callback cadence also does not prove artifact-free output. A bad texture can be
 rendered on schedule, and downstream compositor behavior remains invisible.
 
 Current instrumentation cannot distinguish:
@@ -287,6 +297,9 @@ driver, and compositor attribution remains a hypothesis until isolated.
    removed. Double-buffering remains, but the previous `tock` upload now
    promotes on the next `tick`, trading completion guarantees for lower CPU and
    driver synchronization overhead.
+10. Chunk JSON serialization, UTF-8 encoding, and SHA-256 digesting moved to a
+    module worker. The main thread now only takes the structured snapshot,
+    performs the IndexedDB transaction, and uploads the serialized body.
 
 Still unresolved:
 

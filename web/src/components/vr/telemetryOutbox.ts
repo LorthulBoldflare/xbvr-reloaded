@@ -1,4 +1,5 @@
-import type { PlaybackTelemetryChunkV2, TelemetryRecoveryContext } from './telemetry'
+import type { PlaybackTelemetryChunk, PlaybackTelemetryChunkV2, PlaybackTelemetryChunkV3, TelemetryRecoveryContext } from './telemetry'
+import { serializeTelemetryChunk } from './telemetrySerializer'
 
 const DB_NAME = 'xbvr-telemetry'
 const LEASE_MS = 15_000
@@ -79,12 +80,6 @@ function openDatabase(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-async function digest(body: string): Promise<string> {
-  const bytes = new TextEncoder().encode(body)
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(hash)].map((value) => value.toString(16).padStart(2, '0')).join('')
-}
-
 export async function createTelemetrySession(sessionId: string, recovery: TelemetryRecoveryContext): Promise<void> {
   const db = await openDatabase()
   const tx = db.transaction('sessions', 'readwrite')
@@ -130,10 +125,9 @@ export function releaseTelemetrySession(sessionId: string) {
   leaseTimers.delete(sessionId)
 }
 
-export async function persistTelemetryChunk(chunk: PlaybackTelemetryChunkV2): Promise<void> {
-  const body = JSON.stringify(chunk)
-  if (new TextEncoder().encode(body).byteLength > 256 * 1024) throw new Error('telemetry chunk exceeds 256 KiB')
-  const bodyDigest = await digest(body)
+export async function persistTelemetryChunk(chunk: PlaybackTelemetryChunk): Promise<void> {
+  const { body, digest: bodyDigest, bytes } = await serializeTelemetryChunk(chunk)
+  if (bytes > 256 * 1024) throw new Error('telemetry chunk exceeds 256 KiB')
   const db = await openDatabase()
   const tx = db.transaction(['sessions', 'chunks'], 'readwrite')
   const sessions = tx.objectStore('sessions')
@@ -219,8 +213,8 @@ async function recoverExpiredSessions() {
     if (session.state !== 'active' || liveSessions.has(session.sessionId) || leaseValid) continue
     const sequence = session.nextChunkSequence
     const startsEpoch = sequence === 1
-    const chunk: PlaybackTelemetryChunkV2 = {
-      schemaVersion: 2, sessionId: session.sessionId, chunkId: crypto.randomUUID(), sequence, final: true,
+    const common = {
+      schemaVersion: session.recovery.schemaVersion ?? 2, sessionId: session.sessionId, chunkId: crypto.randomUUID(), sequence, final: true,
       timeOriginUnixMs: session.recovery.timeOriginUnixMs, sessionStartOffsetMs: session.recovery.sessionStartOffsetMs,
       chunkStartOffsetMs: session.lastDurableOffsetMs, chunkEndOffsetMs: session.lastDurableOffsetMs, sentAtUnixMs: now,
       endReason: 'recovered_after_restart', xr: session.recovery.xr, lifecycle: session.recovery.lifecycle,
@@ -231,6 +225,7 @@ async function recoverExpiredSessions() {
       }],
       seeks: []
     }
+    const chunk = common as PlaybackTelemetryChunkV2 | PlaybackTelemetryChunkV3
     try { await persistTelemetryChunk(chunk) } catch (error) { console.warn('[vr-telemetry] recovery final failed', error) }
   }
   if (recoveryTimer !== null) window.clearTimeout(recoveryTimer)

@@ -101,6 +101,24 @@ type PlaybackTelemetryChunkV2 struct {
 	Seeks                []SeekEventV2          `json:"seeks"`
 }
 
+type PlaybackTelemetryChunkV3 struct {
+	SchemaVersion        *int                   `json:"schemaVersion"`
+	SessionID            string                 `json:"sessionId"`
+	ChunkID              string                 `json:"chunkId"`
+	Sequence             *int                   `json:"sequence"`
+	Final                *bool                  `json:"final"`
+	TimeOriginUnixMs     *float64               `json:"timeOriginUnixMs"`
+	SessionStartOffsetMs *float64               `json:"sessionStartOffsetMs"`
+	ChunkStartOffsetMs   *float64               `json:"chunkStartOffsetMs"`
+	ChunkEndOffsetMs     *float64               `json:"chunkEndOffsetMs"`
+	SentAtUnixMs         *float64               `json:"sentAtUnixMs"`
+	EndReason            string                 `json:"endReason"`
+	XR                   *XRContextV2           `json:"xr"`
+	Lifecycle            *XRLifecycleV2         `json:"lifecycle"`
+	MediaEpochs          []MediaEpochFragmentV3 `json:"mediaEpochs"`
+	Seeks                []SeekEventV2          `json:"seeks"`
+}
+
 type XRContextV2 struct {
 	Mode                string    `json:"mode"`
 	UserAgent           string    `json:"userAgent"`
@@ -127,6 +145,18 @@ type MediaEpochFragmentV2 struct {
 	EndReason     string           `json:"endReason"`
 	Media         *MediaIdentityV1 `json:"media"`
 	Timelines     []TimelineV1     `json:"timelines"`
+}
+
+type MediaEpochFragmentV3 struct {
+	Generation    *int             `json:"generation"`
+	PlaybackID    string           `json:"playbackId"`
+	StartOffsetMs *float64         `json:"startOffsetMs"`
+	EndOffsetMs   *float64         `json:"endOffsetMs"`
+	StartsEpoch   *bool            `json:"startsEpoch"`
+	EndsEpoch     *bool            `json:"endsEpoch"`
+	EndReason     string           `json:"endReason"`
+	Media         *MediaIdentityV1 `json:"media"`
+	Timelines     []TimelineV3     `json:"timelines"`
 }
 
 type SeekEventV2 struct {
@@ -167,11 +197,58 @@ type TimelineV1 struct {
 	Performance       *PerformanceSummaryV1 `json:"performance"`
 	Transfer          *BufferTransferV1     `json:"transfer"`
 	Samples           []TimelineSampleV1    `json:"samples"`
+	PerformanceV3     *PerformanceSummaryV3 `json:"-"`
+	SamplesV3         []TimelineSampleV3    `json:"-"`
 	DroppedSamples    *int                  `json:"droppedSamples"`
 	// Accepted temporarily so chunks queued by the first V2 client can be
 	// recovered. These client-internal values are removed before persistence.
 	BufferStart *float64 `json:"bufferStart,omitempty"`
 	BufferEnd   *float64 `json:"bufferEnd,omitempty"`
+}
+
+type TimelineV3 struct {
+	TimelineID        string                `json:"timelineId"`
+	Sequence          *int                  `json:"sequence"`
+	Kind              string                `json:"kind"`
+	StartOffsetMs     *float64              `json:"startOffsetMs"`
+	EndOffsetMs       *float64              `json:"endOffsetMs"`
+	MediaTimeStartSec *float64              `json:"mediaTimeStartSec"`
+	MediaTimeEndSec   *float64              `json:"mediaTimeEndSec"`
+	StartReason       string                `json:"startReason"`
+	EndReason         string                `json:"endReason"`
+	Settings          *EffectiveSettingsV1  `json:"settings"`
+	Performance       *PerformanceSummaryV3 `json:"performance"`
+	Transfer          *BufferTransferV1     `json:"transfer"`
+	Samples           []TimelineSampleV3    `json:"samples"`
+	DroppedSamples    *int                  `json:"droppedSamples"`
+}
+
+func (t TimelineV1) MarshalJSON() ([]byte, error) {
+	if t.PerformanceV3 != nil || t.SamplesV3 != nil {
+		return json.Marshal(TimelineV3{TimelineID: t.TimelineID, Sequence: t.Sequence, Kind: t.Kind, StartOffsetMs: t.StartOffsetMs, EndOffsetMs: t.EndOffsetMs, MediaTimeStartSec: t.MediaTimeStartSec, MediaTimeEndSec: t.MediaTimeEndSec, StartReason: t.StartReason, EndReason: t.EndReason, Settings: t.Settings, Performance: t.PerformanceV3, Transfer: t.Transfer, Samples: t.SamplesV3, DroppedSamples: t.DroppedSamples})
+	}
+	type plain TimelineV1
+	return json.Marshal(plain(t))
+}
+
+func (t *TimelineV1) UnmarshalJSON(raw []byte) error {
+	var discriminator struct {
+		Performance json.RawMessage `json:"performance"`
+		Samples     json.RawMessage `json:"samples"`
+	}
+	if err := json.Unmarshal(raw, &discriminator); err != nil {
+		return err
+	}
+	if bytes.Contains(discriminator.Performance, []byte(`"xrCallbackCount"`)) || bytes.Contains(discriminator.Samples, []byte(`"xrCallbackCount"`)) {
+		var v3 TimelineV3
+		if err := decodeStrictJSON(raw, &v3); err != nil {
+			return err
+		}
+		*t = TimelineV1{TimelineID: v3.TimelineID, Sequence: v3.Sequence, Kind: v3.Kind, StartOffsetMs: v3.StartOffsetMs, EndOffsetMs: v3.EndOffsetMs, MediaTimeStartSec: v3.MediaTimeStartSec, MediaTimeEndSec: v3.MediaTimeEndSec, StartReason: v3.StartReason, EndReason: v3.EndReason, Settings: v3.Settings, PerformanceV3: v3.Performance, Transfer: v3.Transfer, SamplesV3: v3.Samples, DroppedSamples: v3.DroppedSamples}
+		return nil
+	}
+	type plain TimelineV1
+	return decodeStrictJSON(raw, (*plain)(t))
 }
 
 type EffectiveSettingsV1 struct {
@@ -241,6 +318,124 @@ type TimelineSampleV1 struct {
 	ProcessingMs           *float64 `json:"processingMs"`
 }
 
+type PerformanceSummaryV3 struct {
+	XRCallbackCount                *int64   `json:"xrCallbackCount"`
+	XRElapsedMs                    *float64 `json:"xrElapsedMs"`
+	XRCallbackRateHz               *float64 `json:"xrCallbackRateHz"`
+	XRFrameIntervalSumMs           *float64 `json:"xrFrameIntervalSumMs"`
+	XRFrameIntervalMeanMs          *float64 `json:"xrFrameIntervalMeanMs"`
+	XRFrameIntervalP95MsMax        *float64 `json:"xrFrameIntervalP95MsMax"`
+	XRFrameIntervalMaxMs           *float64 `json:"xrFrameIntervalMaxMs"`
+	XRExcludedIntervalCount        *int64   `json:"xrExcludedIntervalCount"`
+	VideoElapsedMs                 *float64 `json:"videoElapsedMs"`
+	VideoPresentedFrameCount       *int64   `json:"videoPresentedFrameCount"`
+	VideoPresentedFrameRateHz      *float64 `json:"videoPresentedFrameRateHz"`
+	RVFCCallbackCount              *int64   `json:"rvfcCallbackCount"`
+	RVFCCallbackRateHz             *float64 `json:"rvfcCallbackRateHz"`
+	CoalescedCallbackCount         *int64   `json:"coalescedCallbackCount"`
+	TotalVideoFrames               *int64   `json:"totalVideoFrames"`
+	DroppedVideoFrames             *int64   `json:"droppedVideoFrames"`
+	DroppedRatio                   *float64 `json:"droppedRatio"`
+	DecodeProcessingDurationSumMs  *float64 `json:"decodeProcessingDurationSumMs"`
+	DecodeProcessingSampleCount    *int64   `json:"decodeProcessingSampleCount"`
+	DecodeProcessingDurationMeanMs *float64 `json:"decodeProcessingDurationMeanMs"`
+}
+
+type TimelineSampleV3 struct {
+	WindowStartOffsetMs            *float64 `json:"windowStartOffsetMs"`
+	WindowEndOffsetMs              *float64 `json:"windowEndOffsetMs"`
+	Partial                        *bool    `json:"partial"`
+	XRCallbackCount                *int64   `json:"xrCallbackCount"`
+	XRElapsedMs                    *float64 `json:"xrElapsedMs"`
+	XRCallbackRateHz               *float64 `json:"xrCallbackRateHz"`
+	XRFrameIntervalSumMs           *float64 `json:"xrFrameIntervalSumMs"`
+	XRFrameIntervalMeanMs          *float64 `json:"xrFrameIntervalMeanMs"`
+	XRFrameIntervalP95Ms           *float64 `json:"xrFrameIntervalP95Ms"`
+	XRFrameIntervalMaxMs           *float64 `json:"xrFrameIntervalMaxMs"`
+	XRExcludedIntervalCount        *int64   `json:"xrExcludedIntervalCount"`
+	XRWindowContinuous             *bool    `json:"xrWindowContinuous"`
+	VideoElapsedMs                 *float64 `json:"videoElapsedMs"`
+	VideoPresentedFrameCount       *int64   `json:"videoPresentedFrameCount"`
+	VideoPresentedFrameRateHz      *float64 `json:"videoPresentedFrameRateHz"`
+	RVFCCallbackCount              *int64   `json:"rvfcCallbackCount"`
+	RVFCCallbackRateHz             *float64 `json:"rvfcCallbackRateHz"`
+	CoalescedCallbackCount         *int64   `json:"coalescedCallbackCount"`
+	TotalVideoFrames               *int64   `json:"totalVideoFrames"`
+	DroppedVideoFrames             *int64   `json:"droppedVideoFrames"`
+	DroppedRatio                   *float64 `json:"droppedRatio"`
+	PlaybackQualityAvailable       *bool    `json:"playbackQualityAvailable"`
+	PlaybackQualityCounterReset    *bool    `json:"playbackQualityCounterReset"`
+	DecodeProcessingDurationSumMs  *float64 `json:"decodeProcessingDurationSumMs"`
+	DecodeProcessingSampleCount    *int64   `json:"decodeProcessingSampleCount"`
+	DecodeProcessingDurationMeanMs *float64 `json:"decodeProcessingDurationMeanMs"`
+}
+
+func normalizePlaybackChunkV3(v3 *PlaybackTelemetryChunkV3) PlaybackTelemetryChunkV2 {
+	out := PlaybackTelemetryChunkV2{
+		SchemaVersion: v3.SchemaVersion, SessionID: v3.SessionID, ChunkID: v3.ChunkID, Sequence: v3.Sequence,
+		Final: v3.Final, TimeOriginUnixMs: v3.TimeOriginUnixMs, SessionStartOffsetMs: v3.SessionStartOffsetMs,
+		ChunkStartOffsetMs: v3.ChunkStartOffsetMs, ChunkEndOffsetMs: v3.ChunkEndOffsetMs, SentAtUnixMs: v3.SentAtUnixMs,
+		EndReason: v3.EndReason, XR: v3.XR, Lifecycle: v3.Lifecycle, Seeks: v3.Seeks,
+	}
+	if v3.MediaEpochs != nil {
+		out.MediaEpochs = make([]MediaEpochFragmentV2, len(v3.MediaEpochs))
+		for i, e := range v3.MediaEpochs {
+			out.MediaEpochs[i] = MediaEpochFragmentV2{Generation: e.Generation, PlaybackID: e.PlaybackID, StartOffsetMs: e.StartOffsetMs, EndOffsetMs: e.EndOffsetMs, StartsEpoch: e.StartsEpoch, EndsEpoch: e.EndsEpoch, EndReason: e.EndReason, Media: e.Media}
+			if e.Timelines != nil {
+				out.MediaEpochs[i].Timelines = make([]TimelineV1, len(e.Timelines))
+				for j, t := range e.Timelines {
+					out.MediaEpochs[i].Timelines[j] = TimelineV1{TimelineID: t.TimelineID, Sequence: t.Sequence, Kind: t.Kind, StartOffsetMs: t.StartOffsetMs, EndOffsetMs: t.EndOffsetMs, MediaTimeStartSec: t.MediaTimeStartSec, MediaTimeEndSec: t.MediaTimeEndSec, StartReason: t.StartReason, EndReason: t.EndReason, Settings: t.Settings, PerformanceV3: t.Performance, Transfer: t.Transfer, SamplesV3: t.Samples, DroppedSamples: t.DroppedSamples}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func denormalizePlaybackChunkV3(c *PlaybackTelemetryChunkV2) PlaybackTelemetryChunkV3 {
+	out := PlaybackTelemetryChunkV3{SchemaVersion: c.SchemaVersion, SessionID: c.SessionID, ChunkID: c.ChunkID, Sequence: c.Sequence, Final: c.Final, TimeOriginUnixMs: c.TimeOriginUnixMs, SessionStartOffsetMs: c.SessionStartOffsetMs, ChunkStartOffsetMs: c.ChunkStartOffsetMs, ChunkEndOffsetMs: c.ChunkEndOffsetMs, SentAtUnixMs: c.SentAtUnixMs, EndReason: c.EndReason, XR: c.XR, Lifecycle: c.Lifecycle, Seeks: c.Seeks}
+	if c.MediaEpochs != nil {
+		out.MediaEpochs = make([]MediaEpochFragmentV3, len(c.MediaEpochs))
+		for i, e := range c.MediaEpochs {
+			out.MediaEpochs[i] = MediaEpochFragmentV3{Generation: e.Generation, PlaybackID: e.PlaybackID, StartOffsetMs: e.StartOffsetMs, EndOffsetMs: e.EndOffsetMs, StartsEpoch: e.StartsEpoch, EndsEpoch: e.EndsEpoch, EndReason: e.EndReason, Media: e.Media}
+			if e.Timelines != nil {
+				out.MediaEpochs[i].Timelines = make([]TimelineV3, len(e.Timelines))
+				for j, t := range e.Timelines {
+					out.MediaEpochs[i].Timelines[j] = TimelineV3{TimelineID: t.TimelineID, Sequence: t.Sequence, Kind: t.Kind, StartOffsetMs: t.StartOffsetMs, EndOffsetMs: t.EndOffsetMs, MediaTimeStartSec: t.MediaTimeStartSec, MediaTimeEndSec: t.MediaTimeEndSec, StartReason: t.StartReason, EndReason: t.EndReason, Settings: t.Settings, Performance: t.PerformanceV3, Transfer: t.Transfer, Samples: t.SamplesV3, DroppedSamples: t.DroppedSamples}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (c PlaybackTelemetryChunkV2) MarshalJSON() ([]byte, error) {
+	if c.SchemaVersion != nil && *c.SchemaVersion == 3 {
+		return json.Marshal(denormalizePlaybackChunkV3(&c))
+	}
+	type plain PlaybackTelemetryChunkV2
+	return json.Marshal(plain(c))
+}
+
+func (c *PlaybackTelemetryChunkV2) UnmarshalJSON(raw []byte) error {
+	var envelope struct {
+		SchemaVersion *int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	if envelope.SchemaVersion != nil && *envelope.SchemaVersion == 3 {
+		var v3 PlaybackTelemetryChunkV3
+		if err := json.Unmarshal(raw, &v3); err != nil {
+			return err
+		}
+		*c = normalizePlaybackChunkV3(&v3)
+		return nil
+	}
+	type plain PlaybackTelemetryChunkV2
+	return json.Unmarshal(raw, (*plain)(c))
+}
+
 type playbackChunkMetadata struct {
 	FirstReceivedAt  time.Time `json:"firstReceivedAt"`
 	LastReceivedAt   time.Time `json:"lastReceivedAt"`
@@ -281,17 +476,18 @@ type playbackFinalizeResponse struct {
 }
 
 type playbackManifest struct {
-	SchemaVersion    int                              `json:"schemaVersion"`
-	SessionID        string                           `json:"sessionId"`
-	ChunksByID       map[string]playbackManifestEntry `json:"chunksById"`
-	ChunksBySequence map[int]playbackManifestEntry    `json:"chunksBySequence"`
-	FinalChunkID     string                           `json:"finalChunkId"`
-	AcceptedBytes    int64                            `json:"acceptedBytes"`
-	TimelineCount    int                              `json:"timelineCount"`
-	SampleCount      int                              `json:"sampleCount"`
-	Finalized        bool                             `json:"finalized"`
-	OTel             playbackOTelMetadata             `json:"otel"`
-	Response         *playbackFinalizeResponse        `json:"response,omitempty"`
+	SchemaVersion        int                              `json:"schemaVersion"`
+	PayloadSchemaVersion int                              `json:"payloadSchemaVersion,omitempty"`
+	SessionID            string                           `json:"sessionId"`
+	ChunksByID           map[string]playbackManifestEntry `json:"chunksById"`
+	ChunksBySequence     map[int]playbackManifestEntry    `json:"chunksBySequence"`
+	FinalChunkID         string                           `json:"finalChunkId"`
+	AcceptedBytes        int64                            `json:"acceptedBytes"`
+	TimelineCount        int                              `json:"timelineCount"`
+	SampleCount          int                              `json:"sampleCount"`
+	Finalized            bool                             `json:"finalized"`
+	OTel                 playbackOTelMetadata             `json:"otel"`
+	Response             *playbackFinalizeResponse        `json:"response,omitempty"`
 }
 
 type assembledMediaEpoch struct {
@@ -377,10 +573,28 @@ func receivePlaybackTelemetryChunk(c *gin.Context) {
 		APIError(c, http.StatusBadRequest, errors.New("request body is not valid UTF-8"))
 		return
 	}
+	var envelope struct {
+		SchemaVersion *int `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return
+	}
 	var chunk PlaybackTelemetryChunkV2
-	if err := decodeStrictJSON(raw, &chunk); err != nil {
-		span.SetAttributes(attribute.String("telemetry.validation.stage", "json"), attribute.String("telemetry.validation.error", boundedError(err)))
-		APIError(c, http.StatusBadRequest, err)
+	var decodeErr error
+	if envelope.SchemaVersion != nil && *envelope.SchemaVersion == 3 {
+		var v3 PlaybackTelemetryChunkV3
+		decodeErr = decodeStrictJSON(raw, &v3)
+		chunk = normalizePlaybackChunkV3(&v3)
+	} else {
+		type strictV2 PlaybackTelemetryChunkV2
+		var v2 strictV2
+		decodeErr = decodeStrictJSON(raw, &v2)
+		chunk = PlaybackTelemetryChunkV2(v2)
+	}
+	if decodeErr != nil {
+		span.SetAttributes(attribute.String("telemetry.validation.stage", "json"), attribute.String("telemetry.validation.error", boundedError(decodeErr)))
+		APIError(c, http.StatusBadRequest, decodeErr)
 		return
 	}
 	setChunkAttributes(span, &chunk)
@@ -590,8 +804,8 @@ func decodeStrictJSON(raw []byte, dst any) error {
 
 func validatePlaybackChunk(chunk *PlaybackTelemetryChunkV2, now time.Time) (chunkComputed, error) {
 	var out chunkComputed
-	if chunk.SchemaVersion == nil || *chunk.SchemaVersion != 2 {
-		return out, errors.New("schemaVersion must be 2")
+	if chunk.SchemaVersion == nil || (*chunk.SchemaVersion != 2 && *chunk.SchemaVersion != 3) {
+		return out, errors.New("schemaVersion must be 2 or 3")
 	}
 	if !canonicalUUID(chunk.SessionID) || !canonicalUUID(chunk.ChunkID) {
 		return out, errors.New("sessionId and chunkId must be canonical UUIDs")
@@ -670,12 +884,16 @@ func validatePlaybackChunk(chunk *PlaybackTelemetryChunkV2, now time.Time) (chun
 				return out, errors.New("timeline IDs and sequences must be valid and unique")
 			}
 			timelineIDs[t.TimelineID], timelineSeqs[*t.Sequence] = true, true
-			if err := validateTimeline(t, *e.StartOffsetMs, *e.EndOffsetMs, previousEnd); err != nil {
+			if err := validateTimeline(t, *chunk.SchemaVersion, *e.StartOffsetMs, *e.EndOffsetMs, previousEnd); err != nil {
 				return out, err
 			}
 			previousEnd = *t.EndOffsetMs
 			allTimelines = append(allTimelines, *t)
-			out.samples += len(t.Samples)
+			if *chunk.SchemaVersion == 3 {
+				out.samples += len(t.SamplesV3)
+			} else {
+				out.samples += len(t.Samples)
+			}
 			d := (*t.EndOffsetMs - *t.StartOffsetMs) / 1000
 			if t.Kind == "playing" {
 				out.played += d
@@ -769,14 +987,18 @@ func validateMedia(m *MediaIdentityV1) error {
 	return nil
 }
 
-func validateTimeline(t *TimelineV1, epochStart, epochEnd, previousEnd float64) error {
-	if !oneOf(t.Kind, "playing", "buffering") || t.StartOffsetMs == nil || t.EndOffsetMs == nil || t.MediaTimeStartSec == nil || t.MediaTimeEndSec == nil || t.DroppedSamples == nil || t.Samples == nil {
+func validateTimeline(t *TimelineV1, schemaVersion int, epochStart, epochEnd, previousEnd float64) error {
+	if !oneOf(t.Kind, "playing", "buffering") || t.StartOffsetMs == nil || t.EndOffsetMs == nil || t.MediaTimeStartSec == nil || t.MediaTimeEndSec == nil || t.DroppedSamples == nil || schemaVersion == 2 && t.Samples == nil || schemaVersion == 3 && t.SamplesV3 == nil {
 		return errors.New("timeline required fields are missing")
 	}
 	if !finite(*t.StartOffsetMs) || !finite(*t.EndOffsetMs) || *t.StartOffsetMs < epochStart || *t.EndOffsetMs > epochEnd || *t.EndOffsetMs <= *t.StartOffsetMs || *t.StartOffsetMs < previousEnd {
 		return errors.New("timelines overlap, have zero duration, or are outside epoch bounds")
 	}
-	if !inRange(*t.MediaTimeStartSec, 0, 7*24*60*60) || !inRange(*t.MediaTimeEndSec, 0, 7*24*60*60) || *t.DroppedSamples < 0 || !validString(t.StartReason, maxPlaybackShort) || !validString(t.EndReason, maxPlaybackShort) || len(t.Samples) > maxTimelineSamples {
+	sampleCount := len(t.Samples)
+	if schemaVersion == 3 {
+		sampleCount = len(t.SamplesV3)
+	}
+	if !inRange(*t.MediaTimeStartSec, 0, 7*24*60*60) || !inRange(*t.MediaTimeEndSec, 0, 7*24*60*60) || *t.DroppedSamples < 0 || !validString(t.StartReason, maxPlaybackShort) || !validString(t.EndReason, maxPlaybackShort) || sampleCount > maxTimelineSamples {
 		return errors.New("invalid timeline values")
 	}
 	if t.Kind == "playing" && t.Transfer != nil || t.Kind == "buffering" && t.Settings != nil {
@@ -785,16 +1007,107 @@ func validateTimeline(t *TimelineV1, epochStart, epochEnd, previousEnd float64) 
 	if err := validateSettings(t.Settings); err != nil {
 		return err
 	}
-	if err := validatePerformance(t.Performance); err != nil {
+	if schemaVersion == 2 {
+		if err := validatePerformance(t.Performance); err != nil {
+			return err
+		}
+	} else if err := validatePerformanceV3(t.PerformanceV3); err != nil {
 		return err
 	}
 	if err := validateTransfer(t.Transfer); err != nil {
 		return err
 	}
-	for i := range t.Samples {
-		if err := validateSample(&t.Samples[i], *t.StartOffsetMs, *t.EndOffsetMs); err != nil {
-			return err
+	if schemaVersion == 2 {
+		for i := range t.Samples {
+			if err := validateSample(&t.Samples[i], *t.StartOffsetMs, *t.EndOffsetMs); err != nil {
+				return err
+			}
 		}
+	} else {
+		for i := range t.SamplesV3 {
+			if err := validateSampleV3(&t.SamplesV3[i], *t.StartOffsetMs, *t.EndOffsetMs); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validatePerformanceV3(p *PerformanceSummaryV3) error {
+	if p == nil {
+		return nil
+	}
+	floats := []*float64{p.XRElapsedMs, p.XRCallbackRateHz, p.XRFrameIntervalSumMs, p.XRFrameIntervalMeanMs, p.XRFrameIntervalP95MsMax, p.XRFrameIntervalMaxMs, p.VideoElapsedMs, p.VideoPresentedFrameRateHz, p.RVFCCallbackRateHz, p.DroppedRatio, p.DecodeProcessingDurationSumMs, p.DecodeProcessingDurationMeanMs}
+	for _, v := range floats {
+		if v != nil && !inRange(*v, 0, maxPlaybackDurationMs) {
+			return errors.New("invalid V3 performance value")
+		}
+	}
+	counts := []*int64{p.XRCallbackCount, p.XRExcludedIntervalCount, p.VideoPresentedFrameCount, p.RVFCCallbackCount, p.CoalescedCallbackCount, p.DecodeProcessingSampleCount}
+	for _, v := range counts {
+		if v == nil || *v < 0 || *v > 1_000_000_000 {
+			return errors.New("invalid V3 performance counter")
+		}
+	}
+	for _, v := range []*int64{p.TotalVideoFrames, p.DroppedVideoFrames} {
+		if v != nil && (*v < 0 || *v > 1_000_000_000) {
+			return errors.New("invalid V3 video counter")
+		}
+	}
+	if p.XRElapsedMs == nil || p.XRFrameIntervalSumMs == nil || p.VideoElapsedMs == nil || p.DecodeProcessingDurationSumMs == nil {
+		return errors.New("required V3 performance fields are missing")
+	}
+	if (p.TotalVideoFrames == nil) != (p.DroppedVideoFrames == nil) {
+		return errors.New("V3 video quality counters must both be available or unavailable")
+	}
+	if p.DroppedVideoFrames != nil && p.TotalVideoFrames != nil && *p.DroppedVideoFrames > *p.TotalVideoFrames {
+		return errors.New("invalid V3 dropped frame values")
+	}
+	if p.DroppedRatio != nil && !inRange(*p.DroppedRatio, 0, 1) {
+		return errors.New("invalid V3 dropped ratio")
+	}
+	if !rateMatches(p.XRCallbackRateHz, *p.XRCallbackCount, *p.XRElapsedMs) || !rateMatches(p.VideoPresentedFrameRateHz, *p.VideoPresentedFrameCount, *p.VideoElapsedMs) || !rateMatches(p.RVFCCallbackRateHz, *p.RVFCCallbackCount, *p.VideoElapsedMs) {
+		return errors.New("V3 performance rate does not match counters")
+	}
+	if !meanMatches(p.XRFrameIntervalMeanMs, *p.XRCallbackCount, *p.XRFrameIntervalSumMs) || !meanMatches(p.DecodeProcessingDurationMeanMs, *p.DecodeProcessingSampleCount, *p.DecodeProcessingDurationSumMs) {
+		return errors.New("V3 performance mean does not match counters")
+	}
+	if p.DroppedRatio != nil && (p.TotalVideoFrames == nil || *p.TotalVideoFrames == 0 || math.Abs(*p.DroppedRatio-float64(*p.DroppedVideoFrames)/float64(*p.TotalVideoFrames)) > 1e-6) {
+		return errors.New("V3 dropped ratio does not match counters")
+	}
+	return nil
+}
+
+func rateMatches(rate *float64, count int64, elapsedMs float64) bool {
+	if elapsedMs == 0 {
+		return rate == nil || count == 0 && math.Abs(*rate) < 1e-6
+	}
+	return rate != nil && math.Abs(*rate-float64(count)*1000/elapsedMs) < 1e-6
+}
+
+func meanMatches(mean *float64, count int64, sum float64) bool {
+	if count == 0 {
+		return mean == nil || math.Abs(*mean) < 1e-6
+	}
+	return mean != nil && math.Abs(*mean-sum/float64(count)) < 1e-6
+}
+
+func validateSampleV3(s *TimelineSampleV3, start, end float64) error {
+	if s.WindowStartOffsetMs == nil || s.WindowEndOffsetMs == nil || s.Partial == nil || *s.WindowStartOffsetMs < start || *s.WindowEndOffsetMs > end || *s.WindowEndOffsetMs <= *s.WindowStartOffsetMs || s.XRWindowContinuous == nil || s.PlaybackQualityAvailable == nil || s.PlaybackQualityCounterReset == nil {
+		return errors.New("V3 sample window is outside timeline bounds")
+	}
+	p := &PerformanceSummaryV3{XRCallbackCount: s.XRCallbackCount, XRElapsedMs: s.XRElapsedMs, XRCallbackRateHz: s.XRCallbackRateHz, XRFrameIntervalSumMs: s.XRFrameIntervalSumMs, XRFrameIntervalMeanMs: s.XRFrameIntervalMeanMs, XRFrameIntervalP95MsMax: s.XRFrameIntervalP95Ms, XRFrameIntervalMaxMs: s.XRFrameIntervalMaxMs, XRExcludedIntervalCount: s.XRExcludedIntervalCount, VideoElapsedMs: s.VideoElapsedMs, VideoPresentedFrameCount: s.VideoPresentedFrameCount, VideoPresentedFrameRateHz: s.VideoPresentedFrameRateHz, RVFCCallbackCount: s.RVFCCallbackCount, RVFCCallbackRateHz: s.RVFCCallbackRateHz, CoalescedCallbackCount: s.CoalescedCallbackCount, TotalVideoFrames: s.TotalVideoFrames, DroppedVideoFrames: s.DroppedVideoFrames, DroppedRatio: s.DroppedRatio, DecodeProcessingDurationSumMs: s.DecodeProcessingDurationSumMs, DecodeProcessingSampleCount: s.DecodeProcessingSampleCount, DecodeProcessingDurationMeanMs: s.DecodeProcessingDurationMeanMs}
+	if err := validatePerformanceV3(p); err != nil {
+		return err
+	}
+	if math.Abs(*s.XRElapsedMs-(*s.WindowEndOffsetMs-*s.WindowStartOffsetMs)) > 1e-3 {
+		return errors.New("V3 XR elapsed time does not match window")
+	}
+	if s.XRFrameIntervalMeanMs != nil && *s.XRCallbackCount > 0 && math.Abs(*s.XRFrameIntervalMeanMs-*s.XRFrameIntervalSumMs/float64(*s.XRCallbackCount)) > 1e-6 {
+		return errors.New("V3 XR mean does not match counters")
+	}
+	if s.XRFrameIntervalMeanMs != nil && s.XRFrameIntervalP95Ms != nil && s.XRFrameIntervalMaxMs != nil && (*s.XRFrameIntervalMeanMs > *s.XRFrameIntervalP95Ms || *s.XRFrameIntervalP95Ms > *s.XRFrameIntervalMaxMs) {
+		return errors.New("V3 XR interval ordering is invalid")
 	}
 	return nil
 }
@@ -910,12 +1223,18 @@ func persistPlaybackChunk(ctx context.Context, stored *persistedPlaybackChunk, c
 	}
 	manifest, err := readManifest(ctx, sessionID)
 	if errors.Is(err, os.ErrNotExist) {
-		manifest = playbackManifest{SchemaVersion: 2, SessionID: sessionID, ChunksByID: map[string]playbackManifestEntry{}, ChunksBySequence: map[int]playbackManifestEntry{}, OTel: playbackOTelMetadata{State: "none"}}
+		manifest = playbackManifest{SchemaVersion: 2, PayloadSchemaVersion: *stored.Chunk.SchemaVersion, SessionID: sessionID, ChunksByID: map[string]playbackManifestEntry{}, ChunksBySequence: map[int]playbackManifestEntry{}, OTel: playbackOTelMetadata{State: "none"}}
 		if err := reconcilePlaybackManifest(ctx, &manifest); err != nil {
 			return "", false, err
 		}
 	} else if err != nil {
 		return "", false, err
+	}
+	if manifest.PayloadSchemaVersion == 0 {
+		manifest.PayloadSchemaVersion = *stored.Chunk.SchemaVersion
+	}
+	if manifest.PayloadSchemaVersion != *stored.Chunk.SchemaVersion {
+		return "", false, errChunkSequenceConflict
 	}
 	if owner, found, err := findChunkOwner(ctx, stored.Chunk.ChunkID); err != nil {
 		return "", false, err
@@ -1003,7 +1322,7 @@ func assemblePlaybackSession(ctx context.Context, manifest *playbackManifest) (*
 		}
 	}
 	first, last := &chunks[0], &chunks[len(chunks)-1]
-	report := &playbackFinalReport{SchemaVersion: 2, SessionID: manifest.SessionID, TimeOriginUnixMs: *first.Chunk.TimeOriginUnixMs, SessionStartOffsetMs: *first.Chunk.SessionStartOffsetMs, SessionEndOffsetMs: *last.Chunk.ChunkEndOffsetMs, EndReason: last.Chunk.EndReason, XR: *first.Chunk.XR, Lifecycle: *last.Chunk.Lifecycle, MediaEpochs: []assembledMediaEpoch{}, Seeks: []SeekEventV2{}, ContributingChunks: entries}
+	report := &playbackFinalReport{SchemaVersion: *first.Chunk.SchemaVersion, SessionID: manifest.SessionID, TimeOriginUnixMs: *first.Chunk.TimeOriginUnixMs, SessionStartOffsetMs: *first.Chunk.SessionStartOffsetMs, SessionEndOffsetMs: *last.Chunk.ChunkEndOffsetMs, EndReason: last.Chunk.EndReason, XR: *first.Chunk.XR, Lifecycle: *last.Chunk.Lifecycle, MediaEpochs: []assembledMediaEpoch{}, Seeks: []SeekEventV2{}, ContributingChunks: entries}
 	var sessionPlaybackID string
 	var sessionMedia *MediaIdentityV1
 	for i := range chunks {
@@ -1032,6 +1351,9 @@ func assemblePlaybackSession(ctx context.Context, manifest *playbackManifest) (*
 	previousFragmentEnd := *first.Chunk.SessionStartOffsetMs
 	for ci := range chunks {
 		ch := &chunks[ci]
+		if ch.Chunk.SchemaVersion == nil || *ch.Chunk.SchemaVersion != report.SchemaVersion {
+			return nil, errors.New("mixed payload schema versions")
+		}
 		if *ch.Chunk.TimeOriginUnixMs != report.TimeOriginUnixMs || *ch.Chunk.SessionStartOffsetMs != report.SessionStartOffsetMs || !equalJSON(ch.Chunk.XR, &report.XR) {
 			return nil, errors.New("incompatible session or XR metadata across chunks")
 		}
@@ -1167,7 +1489,7 @@ func reconstructPlaybackTrace(ctx context.Context, report *playbackFinalReport) 
 		fileIDs = append(fileIDs, id)
 	}
 	slices.Sort(fileIDs)
-	rootAttrs := []attribute.KeyValue{attribute.String("playback.session_id", report.SessionID), attribute.Bool("playback.completed", true), attribute.String("playback.end_reason", report.EndReason), attribute.Float64("playback.played_seconds", report.Server.PlayedSeconds), attribute.Float64("playback.buffering_seconds", report.Server.BufferingSeconds), attribute.Int("playback.media_epoch_count", len(report.MediaEpochs)), attribute.Int("playback.playing_span_count", playing), attribute.Int("playback.buffering_span_count", buffering), attribute.Int64Slice("playback.file_ids", fileIDs), attribute.String("xr.mode", report.XR.Mode), attribute.String("xr.reference_space", report.XR.ReferenceSpace), attribute.StringSlice("xr.enabled_features", report.XR.EnabledFeatures), attribute.Float64Slice("xr.supported_frame_rates", report.XR.SupportedFrameRates), attribute.String("client.user_agent", report.XR.UserAgent), attribute.Int("telemetry.schema_version", 2), attribute.Float64("telemetry.client_clock_skew_ms", report.Server.ClockSkewMs), attribute.String("telemetry.received_at", report.Server.LastReceivedAt.Format(time.RFC3339Nano)), attribute.Int("telemetry.chunk_count", len(report.ContributingChunks))}
+	rootAttrs := []attribute.KeyValue{attribute.String("playback.session_id", report.SessionID), attribute.Bool("playback.completed", true), attribute.String("playback.end_reason", report.EndReason), attribute.Float64("playback.played_seconds", report.Server.PlayedSeconds), attribute.Float64("playback.buffering_seconds", report.Server.BufferingSeconds), attribute.Int("playback.media_epoch_count", len(report.MediaEpochs)), attribute.Int("playback.playing_span_count", playing), attribute.Int("playback.buffering_span_count", buffering), attribute.Int64Slice("playback.file_ids", fileIDs), attribute.String("xr.mode", report.XR.Mode), attribute.String("xr.reference_space", report.XR.ReferenceSpace), attribute.StringSlice("xr.enabled_features", report.XR.EnabledFeatures), attribute.Float64Slice("xr.supported_frame_rates", report.XR.SupportedFrameRates), attribute.String("client.user_agent", report.XR.UserAgent), attribute.Int("telemetry.schema_version", report.SchemaVersion), attribute.Float64("telemetry.client_clock_skew_ms", report.Server.ClockSkewMs), attribute.String("telemetry.received_at", report.Server.LastReceivedAt.Format(time.RFC3339Nano)), attribute.Int("telemetry.chunk_count", len(report.ContributingChunks))}
 	if report.MediaEpochs[0].Media.SceneID != nil {
 		rootAttrs = append(rootAttrs, attribute.String("playback.scene_ids", *report.MediaEpochs[0].Media.SceneID))
 	}
@@ -1179,11 +1501,19 @@ func reconstructPlaybackTrace(ctx context.Context, report *playbackFinalReport) 
 			ts, _ := timestampFromOffset(report.TimeOriginUnixMs, *t.StartOffsetMs)
 			te, _ := timestampFromOffset(report.TimeOriginUnixMs, *t.EndOffsetMs)
 			_, child := playbackTracer.Start(rootCtx, "webxr."+t.Kind, trace.WithTimestamp(ts))
-			child.SetAttributes(timelineAttributes(e, t)...)
-			for si := range t.Samples {
-				s := &t.Samples[si]
-				at, _ := timestampFromOffset(report.TimeOriginUnixMs, *s.AtOffsetMs)
-				child.AddEvent("webxr.performance_sample", trace.WithTimestamp(at), trace.WithAttributes(sampleAttributes(s)...))
+			child.SetAttributes(timelineAttributes(report.SchemaVersion, e, t)...)
+			if report.SchemaVersion == 3 {
+				for si := range t.SamplesV3 {
+					s := &t.SamplesV3[si]
+					at, _ := timestampFromOffset(report.TimeOriginUnixMs, *s.WindowEndOffsetMs)
+					child.AddEvent("webxr.performance_sample", trace.WithTimestamp(at), trace.WithAttributes(sampleAttributesV3(s)...))
+				}
+			} else {
+				for si := range t.Samples {
+					s := &t.Samples[si]
+					at, _ := timestampFromOffset(report.TimeOriginUnixMs, *s.AtOffsetMs)
+					child.AddEvent("webxr.performance_sample", trace.WithTimestamp(at), trace.WithAttributes(sampleAttributes(s)...))
+				}
 			}
 			child.End(trace.WithTimestamp(te))
 		}
@@ -1192,7 +1522,7 @@ func reconstructPlaybackTrace(ctx context.Context, report *playbackFinalReport) 
 	return traceID, nil
 }
 
-func timelineAttributes(e *assembledMediaEpoch, t *TimelineV1) []attribute.KeyValue {
+func timelineAttributes(schemaVersion int, e *assembledMediaEpoch, t *TimelineV1) []attribute.KeyValue {
 	m := &e.Media
 	a := []attribute.KeyValue{attribute.Int("playback.media_generation", e.Generation), attribute.Float64("playback.media_time_start_seconds", *t.MediaTimeStartSec), attribute.Float64("playback.media_time_end_seconds", *t.MediaTimeEndSec), attribute.String("playback.start_reason", t.StartReason), attribute.String("playback.end_reason", t.EndReason), attribute.Int64("video.file_id", *m.FileID), attribute.String("video.filename", m.Filename), attribute.String("video.codec", m.Codec), attribute.String("video.file_projection", m.FileProjection)}
 	if m.SceneID != nil {
@@ -1228,6 +1558,26 @@ func timelineAttributes(e *assembledMediaEpoch, t *TimelineV1) []attribute.KeyVa
 		a = appendOptionalInt(a, "playback.performance.total_frames", p.TotalFrames)
 		a = appendOptionalFloat(a, "playback.performance.dropped_ratio", p.DroppedRatio)
 	}
+	if schemaVersion == 3 && t.PerformanceV3 != nil {
+		p := t.PerformanceV3
+		a = appendOptionalFloat(a, "xr.app_frame_rate_hz", p.XRCallbackRateHz)
+		a = appendOptionalInt(a, "xr.app_frame_count", p.XRCallbackCount)
+		a = appendOptionalFloat(a, "xr.measurement_window_ms", p.XRElapsedMs)
+		a = appendOptionalFloat(a, "xr.frame_interval.mean_ms", p.XRFrameIntervalMeanMs)
+		a = appendOptionalFloat(a, "xr.frame_interval.p95_ms_max", p.XRFrameIntervalP95MsMax)
+		a = appendOptionalFloat(a, "xr.frame_interval.max_ms", p.XRFrameIntervalMaxMs)
+		a = appendOptionalFloat(a, "video.presented_frame_rate_hz", p.VideoPresentedFrameRateHz)
+		a = appendOptionalInt(a, "video.presented_frame_count", p.VideoPresentedFrameCount)
+		a = appendOptionalFloat(a, "video.measurement_window_ms", p.VideoElapsedMs)
+		a = appendOptionalFloat(a, "video.rvfc.callback_rate_hz", p.RVFCCallbackRateHz)
+		a = appendOptionalInt(a, "video.rvfc.callback_count", p.RVFCCallbackCount)
+		a = appendOptionalInt(a, "video.rvfc.coalesced_callback_count", p.CoalescedCallbackCount)
+		a = appendOptionalInt(a, "video.decode.total_frame_count", p.TotalVideoFrames)
+		a = appendOptionalInt(a, "video.decode.dropped_frame_count", p.DroppedVideoFrames)
+		a = appendOptionalFloat(a, "video.decode.dropped_frame_ratio", p.DroppedRatio)
+		a = appendOptionalFloat(a, "video.decode.processing_duration.mean_ms", p.DecodeProcessingDurationMeanMs)
+		a = appendOptionalInt(a, "video.decode.processing_duration.sample_count", p.DecodeProcessingSampleCount)
+	}
 	if t.Settings != nil {
 		s := t.Settings
 		a = append(a, attribute.String("video.projection", s.EffectiveProjection), attribute.Float64("video.zoom", *s.Zoom), attribute.String("xr.refresh_preference", s.RefreshPreference), attribute.Float64("render.scale_requested", *s.RenderScaleRequested), attribute.Float64("render.scale_effective", *s.RenderScaleEffective), attribute.Bool("render.msaa_requested", *s.MSAARequested), attribute.Bool("render.msaa_effective", *s.MSAAEffective), attribute.Bool("render.foveation_requested", *s.FoveationRequested), attribute.Bool("render.anisotropy", *s.Anisotropy), attribute.Bool("render.mipmap", *s.Mipmap), attribute.Float64("render.sharpening", *s.Sharpening), attribute.Bool("render.ar_transparency", *s.ARTransparency), attribute.Float64("render.effective_opacity", *s.EffectiveOpacity), attribute.Float64("video.playback_rate", *s.PlaybackRate))
@@ -1250,6 +1600,27 @@ func timelineAttributes(e *assembledMediaEpoch, t *TimelineV1) []attribute.KeyVa
 			a = append(a, attribute.String("playback.transfer.unavailable_reason", *v.UnavailableReason))
 		}
 	}
+	return a
+}
+
+func sampleAttributesV3(s *TimelineSampleV3) []attribute.KeyValue {
+	a := []attribute.KeyValue{attribute.Bool("partial", *s.Partial), attribute.Bool("xr.window_continuous", *s.XRWindowContinuous), attribute.Bool("video.playback_quality_available", *s.PlaybackQualityAvailable), attribute.Bool("video.playback_quality_counter_reset", *s.PlaybackQualityCounterReset)}
+	a = appendOptionalFloat(a, "window.start_offset_ms", s.WindowStartOffsetMs)
+	a = appendOptionalFloat(a, "window.end_offset_ms", s.WindowEndOffsetMs)
+	a = appendOptionalFloat(a, "xr.app_frame_rate_hz", s.XRCallbackRateHz)
+	a = appendOptionalInt(a, "xr.app_frame_count", s.XRCallbackCount)
+	a = appendOptionalFloat(a, "xr.frame_interval.mean_ms", s.XRFrameIntervalMeanMs)
+	a = appendOptionalFloat(a, "xr.frame_interval.p95_ms", s.XRFrameIntervalP95Ms)
+	a = appendOptionalFloat(a, "xr.frame_interval.max_ms", s.XRFrameIntervalMaxMs)
+	a = appendOptionalFloat(a, "video.presented_frame_rate_hz", s.VideoPresentedFrameRateHz)
+	a = appendOptionalInt(a, "video.presented_frame_count", s.VideoPresentedFrameCount)
+	a = appendOptionalFloat(a, "video.rvfc.callback_rate_hz", s.RVFCCallbackRateHz)
+	a = appendOptionalInt(a, "video.rvfc.callback_count", s.RVFCCallbackCount)
+	a = appendOptionalInt(a, "video.rvfc.coalesced_callback_count", s.CoalescedCallbackCount)
+	a = appendOptionalInt(a, "video.decode.total_frame_count", s.TotalVideoFrames)
+	a = appendOptionalInt(a, "video.decode.dropped_frame_count", s.DroppedVideoFrames)
+	a = appendOptionalFloat(a, "video.decode.dropped_frame_ratio", s.DroppedRatio)
+	a = appendOptionalFloat(a, "video.decode.processing_duration.mean_ms", s.DecodeProcessingDurationMeanMs)
 	return a
 }
 
@@ -1422,6 +1793,13 @@ func reconcilePlaybackManifest(ctx context.Context, manifest *playbackManifest) 
 		}
 		if stored.Chunk.SessionID != manifest.SessionID || stored.Chunk.Sequence == nil || stored.Chunk.Final == nil || !canonicalUUID(stored.Chunk.ChunkID) {
 			return fmt.Errorf("invalid orphan chunk %s", file.Name())
+		}
+		if stored.Chunk.SchemaVersion == nil || manifest.PayloadSchemaVersion != 0 && manifest.PayloadSchemaVersion != *stored.Chunk.SchemaVersion {
+			return fmt.Errorf("orphan chunk %s has an incompatible payload schema", file.Name())
+		}
+		if manifest.PayloadSchemaVersion == 0 {
+			manifest.PayloadSchemaVersion = *stored.Chunk.SchemaVersion
+			changed = true
 		}
 		canonical, err := json.Marshal(stored.Chunk)
 		if err != nil || sha256Hex(canonical) != stored.Server.PayloadDigest {

@@ -6,7 +6,7 @@
  * globals directly.
  */
 import { LAYOUT } from './layout'
-import { loadAnisotropyPreference, loadMipmapPreference, loadSharpenScalePreference, type SharpenScale } from './performance'
+import { loadAnisotropyPreference, loadMipmapPreference, loadSharpenScalePreference, nearestRankPercentile, type SharpenScale } from './performance'
 import type { ImmersiveMode } from './capability'
 
 export const VIDEO_ID = 'xbvr-vr-video'
@@ -954,37 +954,74 @@ function registerSeekHoverComponent(AFRAME: any) {
   })
 }
 
-/* Actual XR render cadence, sampled from A-Frame's XR-driven tick loop. */
+/* XR application callback cadence, sampled from A-Frame's XR-driven tick loop. */
 function registerPerformanceMonitorComponent(AFRAME: any) {
   if (AFRAME.components['xbvr-performance-monitor']) return
   AFRAME.registerComponent('xbvr-performance-monitor', {
     schema: { interval: { type: 'number', default: 4000 } },
     init() {
-      this.startedAt = 0
+      this.startedAt = null as number | null
       this.deltas = [] as number[]
+      this.excludedIntervals = 0
+      this.continuous = true
+      this.onFlush = (event: any) => this.flush(event.detail?.atOffsetMs ?? performance.now(), true)
+      this.onReset = (event: any) => this.reset(event.detail?.atOffsetMs ?? performance.now())
+      this.el.addEventListener('xbvr-performance-flush', this.onFlush)
+      this.el.addEventListener('xbvr-performance-reset', this.onReset)
+    },
+    reset(atOffsetMs: number) {
+      this.startedAt = atOffsetMs
+      this.deltas.length = 0
+      this.excludedIntervals = 0
+      this.continuous = true
+    },
+    flush(atOffsetMs: number, partial: boolean) {
+      if (this.startedAt === null || this.deltas.length === 0 || atOffsetMs <= this.startedAt) {
+        this.reset(atOffsetMs)
+        return
+      }
+      const sorted = this.deltas.slice().sort((a: number, b: number) => a - b)
+      const sum = this.deltas.reduce((a: number, b: number) => a + b, 0)
+      const elapsed = atOffsetMs - this.startedAt
+      this.el.emit('xbvr-performance-sample', {
+        windowStartOffsetMs: this.startedAt,
+        windowEndOffsetMs: atOffsetMs,
+        partial,
+        callbackCount: this.deltas.length,
+        elapsedMs: elapsed,
+        callbackRateHz: (this.deltas.length * 1000) / elapsed,
+        frameIntervalSumMs: sum,
+        frameIntervalMeanMs: sum / this.deltas.length,
+        frameIntervalP95Ms: nearestRankPercentile(sorted, 0.95),
+        frameIntervalMaxMs: sorted[sorted.length - 1],
+        excludedIntervalCount: this.excludedIntervals,
+        continuous: this.continuous
+      })
+      this.reset(atOffsetMs)
     },
     tick(time: number, delta: number) {
       if (!this.el.is('vr-mode') && !this.el.is('ar-mode')) {
-        this.startedAt = 0
+        this.startedAt = null
         this.deltas.length = 0
+        this.excludedIntervals = 0
+        this.continuous = true
         return
       }
-      if (!this.startedAt) this.startedAt = time
+      const now = performance.now()
+      if (this.startedAt === null) {
+        this.reset(now)
+        return
+      }
       if (delta > 0 && delta < 500) this.deltas.push(delta)
-      const elapsed = time - this.startedAt
-      if (elapsed < this.data.interval || this.deltas.length === 0) return
-      const sorted = this.deltas.slice().sort((a: number, b: number) => a - b)
-      const sum = this.deltas.reduce((a: number, b: number) => a + b, 0)
-      this.el.emit('xbvr-performance-sample', {
-        actualFps: (this.deltas.length * 1000) / elapsed,
-        averageFrameMs: sum / this.deltas.length,
-        p95FrameMs: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
-        worstFrameMs: sorted[sorted.length - 1],
-        frameCount: this.deltas.length,
-        elapsedMs: elapsed
-      })
-      this.startedAt = time
-      this.deltas.length = 0
+      else if (delta > 0) {
+        this.excludedIntervals += 1
+        this.continuous = false
+      }
+      if (now - this.startedAt >= this.data.interval) this.flush(now, false)
+    },
+    remove() {
+      this.el.removeEventListener('xbvr-performance-flush', this.onFlush)
+      this.el.removeEventListener('xbvr-performance-reset', this.onReset)
     }
   })
 }

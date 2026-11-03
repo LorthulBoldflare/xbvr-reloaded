@@ -34,6 +34,58 @@ export interface PerformanceSummaryV1 {
   processingMs: number | null
 }
 
+export interface TimelineSampleV3 {
+  windowStartOffsetMs: number
+  windowEndOffsetMs: number
+  partial: boolean
+  xrCallbackCount: number
+  xrElapsedMs: number
+  xrCallbackRateHz: number
+  xrFrameIntervalSumMs: number
+  xrFrameIntervalMeanMs: number
+  xrFrameIntervalP95Ms: number
+  xrFrameIntervalMaxMs: number
+  xrExcludedIntervalCount: number
+  xrWindowContinuous: boolean
+  videoElapsedMs: number
+  videoPresentedFrameCount: number
+  videoPresentedFrameRateHz: number | null
+  rvfcCallbackCount: number
+  rvfcCallbackRateHz: number | null
+  coalescedCallbackCount: number
+  totalVideoFrames: number | null
+  droppedVideoFrames: number | null
+  droppedRatio: number | null
+  playbackQualityAvailable: boolean
+  playbackQualityCounterReset: boolean
+  decodeProcessingDurationSumMs: number
+  decodeProcessingSampleCount: number
+  decodeProcessingDurationMeanMs: number | null
+}
+
+export interface PerformanceSummaryV3 {
+  xrCallbackCount: number
+  xrElapsedMs: number
+  xrCallbackRateHz: number | null
+  xrFrameIntervalSumMs: number
+  xrFrameIntervalMeanMs: number | null
+  xrFrameIntervalP95MsMax: number | null
+  xrFrameIntervalMaxMs: number | null
+  xrExcludedIntervalCount: number
+  videoElapsedMs: number
+  videoPresentedFrameCount: number
+  videoPresentedFrameRateHz: number | null
+  rvfcCallbackCount: number
+  rvfcCallbackRateHz: number | null
+  coalescedCallbackCount: number
+  totalVideoFrames: number | null
+  droppedVideoFrames: number | null
+  droppedRatio: number | null
+  decodeProcessingDurationSumMs: number
+  decodeProcessingSampleCount: number
+  decodeProcessingDurationMeanMs: number | null
+}
+
 export interface BufferTransferV1 {
   source: 'resource_timing' | 'buffer_growth' | 'unavailable'
   estimated: boolean
@@ -63,6 +115,11 @@ export interface TimelineV1 {
   droppedSamples: number
 }
 
+export interface TimelineV3 extends Omit<TimelineV1, 'performance' | 'samples'> {
+  performance: PerformanceSummaryV3 | null
+  samples: TimelineSampleV3[]
+}
+
 export interface MediaEpochFragmentV2 {
   generation: number
   playbackId: string
@@ -73,6 +130,10 @@ export interface MediaEpochFragmentV2 {
   endReason: 'interval' | 'source_change' | 'xr_end' | 'unmount' | 'media_error'
   media: VRMediaIdentity
   timelines: TimelineV1[]
+}
+
+export interface MediaEpochFragmentV3 extends Omit<MediaEpochFragmentV2, 'timelines'> {
+  timelines: TimelineV3[]
 }
 
 export interface SeekEventV2 {
@@ -119,7 +180,15 @@ export interface PlaybackTelemetryChunkV2 {
   seeks: SeekEventV2[]
 }
 
+export interface PlaybackTelemetryChunkV3 extends Omit<PlaybackTelemetryChunkV2, 'schemaVersion' | 'mediaEpochs'> {
+  schemaVersion: 3
+  mediaEpochs: MediaEpochFragmentV3[]
+}
+
+export type PlaybackTelemetryChunk = PlaybackTelemetryChunkV2 | PlaybackTelemetryChunkV3
+
 export interface TelemetryRecoveryContext {
+  schemaVersion: 2 | 3
   timeOriginUnixMs: number
   sessionStartOffsetMs: number
   xr: XRContextV2

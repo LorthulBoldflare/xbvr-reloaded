@@ -19,22 +19,50 @@ export type RenderScale = (typeof RENDER_SCALES)[number]
 export type SharpenScale = (typeof SHARPEN_SCALES)[number]
 export type AROpacity = (typeof AR_OPACITIES)[number]
 
+export function ratePerSecond(count: number, elapsedMs: number): number | null {
+  return elapsedMs > 0 ? count * 1000 / elapsedMs : null
+}
+
+export function meanFromTotal(total: number, count: number): number | null {
+  return count > 0 ? total / count : null
+}
+
+export function nearestRankPercentile(sortedValues: number[], percentile: number): number | null {
+  if (sortedValues.length === 0) return null
+  const rank = Math.max(1, Math.min(sortedValues.length, Math.ceil(sortedValues.length * percentile)))
+  return sortedValues[rank - 1]
+}
+
 export interface XRPerformanceSample {
-  actualFps: number
-  averageFrameMs: number
-  p95FrameMs: number
-  worstFrameMs: number
-  frameCount: number
+  windowStartOffsetMs: number
+  windowEndOffsetMs: number
+  partial: boolean
+  callbackCount: number
   elapsedMs: number
+  callbackRateHz: number
+  frameIntervalSumMs: number
+  frameIntervalMeanMs: number
+  frameIntervalP95Ms: number
+  frameIntervalMaxMs: number
+  excludedIntervalCount: number
+  continuous: boolean
 }
 
 export interface VideoPerformanceSample {
-  presentedFps: number | null
-  skippedPresentedFrames: number
-  droppedFrames: number
-  totalFrames: number
+  elapsedMs: number
+  presentedFrameCount: number
+  presentedFrameRateHz: number | null
+  rvfcCallbackCount: number
+  rvfcCallbackRateHz: number | null
+  coalescedCallbackCount: number
+  totalVideoFrames: number | null
+  droppedVideoFrames: number | null
   droppedRatio: number | null
-  processingMs: number | null
+  playbackQualityAvailable: boolean
+  playbackQualityCounterReset: boolean
+  processingDurationSumMs: number
+  processingSampleCount: number
+  processingDurationMeanMs: number | null
 }
 
 export interface PerformanceDiagnostics {
@@ -142,9 +170,10 @@ export function unhealthyReason(
   video: VideoPerformanceSample,
   requestedRate: number
 ): string | null {
-  if (xr.frameCount >= 30 && xr.actualFps < requestedRate * 0.88) return 'XR cadence'
-  if (xr.frameCount >= 30 && xr.p95FrameMs > (1000 / requestedRate) * 1.5) return 'frame time'
-  if (video.totalFrames >= 30 && video.droppedRatio !== null && video.droppedRatio > 0.02) return 'video drops'
+  if (!xr.continuous) return null
+  if (xr.callbackCount >= 30 && xr.callbackRateHz < requestedRate * 0.88) return 'XR cadence'
+  if (xr.callbackCount >= 30 && xr.frameIntervalP95Ms > (1000 / requestedRate) * 1.5) return 'frame time'
+  if ((video.totalVideoFrames ?? 0) >= 30 && video.droppedRatio !== null && video.droppedRatio > 0.02) return 'video drops'
   return null
 }
 

@@ -60,6 +60,19 @@ func validPlaybackChunk(now time.Time, sequence int, final bool) string {
 		timelineID, timelineSequence, start, end, start/1000, end/1000, startReason, endReason)
 }
 
+func validPlaybackChunkV3(now time.Time, sequence int, final bool) string {
+	body := validPlaybackChunk(now, sequence, final)
+	body = strings.Replace(body, `"schemaVersion":2`, `"schemaVersion":3`, 1)
+	start := 0
+	if sequence == 2 {
+		start = 2000
+	}
+	performance := `{"xrCallbackCount":72,"xrElapsedMs":1000,"xrCallbackRateHz":72,"xrFrameIntervalSumMs":1000,"xrFrameIntervalMeanMs":13.88888888888889,"xrFrameIntervalP95MsMax":14,"xrFrameIntervalMaxMs":16,"xrExcludedIntervalCount":0,"videoElapsedMs":1000,"videoPresentedFrameCount":60,"videoPresentedFrameRateHz":60,"rvfcCallbackCount":30,"rvfcCallbackRateHz":30,"coalescedCallbackCount":30,"totalVideoFrames":60,"droppedVideoFrames":0,"droppedRatio":0,"decodeProcessingDurationSumMs":1200,"decodeProcessingSampleCount":60,"decodeProcessingDurationMeanMs":20}`
+	sample := fmt.Sprintf(`{"windowStartOffsetMs":%d,"windowEndOffsetMs":%d,"partial":false,"xrCallbackCount":72,"xrElapsedMs":1000,"xrCallbackRateHz":72,"xrFrameIntervalSumMs":1000,"xrFrameIntervalMeanMs":13.88888888888889,"xrFrameIntervalP95Ms":14,"xrFrameIntervalMaxMs":16,"xrExcludedIntervalCount":0,"xrWindowContinuous":true,"videoElapsedMs":1000,"videoPresentedFrameCount":60,"videoPresentedFrameRateHz":60,"rvfcCallbackCount":30,"rvfcCallbackRateHz":30,"coalescedCallbackCount":30,"totalVideoFrames":60,"droppedVideoFrames":0,"droppedRatio":0,"playbackQualityAvailable":true,"playbackQualityCounterReset":false,"decodeProcessingDurationSumMs":1200,"decodeProcessingSampleCount":60,"decodeProcessingDurationMeanMs":20}`, start, start+1000)
+	body = strings.Replace(body, `"performance":null,"transfer":null,"samples":[]`, `"performance":`+performance+`,"transfer":null,"samples":[`+sample+`]`, 1)
+	return body
+}
+
 func setupTelemetryTest(t *testing.T) (*gin.Engine, *tracetest.SpanRecorder, time.Time) {
 	t.Helper()
 	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
@@ -216,6 +229,74 @@ func TestPlaybackTelemetryStrictValidation(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestPlaybackTelemetryV3PerformanceAndSchemaIsolation(t *testing.T) {
+	r, recorder, now := setupTelemetryTest(t)
+	v3 := validPlaybackChunkV3(now, 1, false)
+	if rec := putChunk(r, testChunk1ID, v3, ""); rec.Code != http.StatusCreated {
+		t.Fatalf("V3 status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	storedPath := filepath.Join(playbackSessionDir(testSessionID), "chunks", "0001-"+testChunk1ID+".json")
+	stored, err := os.ReadFile(storedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), `"xrCallbackRateHz": 72`) || strings.Contains(string(stored), `"actualFps"`) {
+		t.Fatalf("V3 persistence used wrong metric schema: %s", stored)
+	}
+
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"V3 rejects V2 metric", strings.Replace(v3, `"xrCallbackRateHz":72`, `"actualFps":72`, 1), http.StatusBadRequest},
+		{"V2 rejects V3 metric", strings.Replace(validPlaybackChunk(now, 2, true), `"performance":null`, `"performance":{"xrCallbackRateHz":72}`, 1), http.StatusBadRequest},
+		{"rate mismatch", strings.Replace(validPlaybackChunkV3(now, 2, true), `"xrCallbackRateHz":72`, `"xrCallbackRateHz":71`, 1), http.StatusUnprocessableEntity},
+		{"window outside timeline", strings.Replace(validPlaybackChunkV3(now, 2, true), `"windowStartOffsetMs":2000`, `"windowStartOffsetMs":1999`, 1), http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r2, _, _ := setupTelemetryTest(t)
+			chunkID := testChunk2ID
+			if strings.Contains(tc.body, `"sequence":1`) {
+				chunkID = testChunk1ID
+			}
+			rec := putChunk(r2, chunkID, tc.body, "")
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	_ = recorder
+}
+
+func TestPlaybackTelemetryV3OTelAttributes(t *testing.T) {
+	r, recorder, now := setupTelemetryTest(t)
+	if rec := putChunk(r, testChunk1ID, validPlaybackChunkV3(now, 1, false), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := putChunk(r, testChunk2ID, validPlaybackChunkV3(now, 2, true), ""); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := finalizeSession(r, "", ""); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	foundRootSchema, foundPresented, foundCallback := false, false, false
+	for _, span := range recorder.Ended() {
+		for _, attr := range span.Attributes() {
+			switch string(attr.Key) {
+			case "telemetry.schema_version":
+				foundRootSchema = attr.Value.AsInt64() == 3
+			case "video.presented_frame_rate_hz":
+				foundPresented = attr.Value.AsFloat64() == 60
+			case "video.rvfc.callback_rate_hz":
+				foundCallback = attr.Value.AsFloat64() == 30
+			}
+		}
+	}
+	if !foundRootSchema || !foundPresented || !foundCallback {
+		t.Fatalf("missing V3 OTel attrs: schema=%t presented=%t callback=%t", foundRootSchema, foundPresented, foundCallback)
 	}
 }
 

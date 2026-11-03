@@ -96,6 +96,20 @@ export type VRPlayerEvent<T extends VRPlayerEventType = VRPlayerEventType> = T e
 
 type Listener = (event: VRPlayerEvent) => void
 
+const HIGH_FREQUENCY_EVENTS = new Set<VRPlayerEventType>(['performance_sample', 'buffer_progress', 'playback_time_updated'])
+const readDebugLogging = () => {
+  try {
+    return localStorage.getItem('xbvr-vr-debug') === '1'
+  } catch {
+    return false
+  }
+}
+let debugLogging = readDebugLogging()
+
+export function setVRDebugLogging(enabled: boolean) {
+  debugLogging = enabled
+}
+
 const randomID = () => crypto.randomUUID()
 let mountedPlayers = 0
 let owner: { token: string; playerId: string; state: 'requesting' | 'granted' | 'adopting' | 'presenting' | 'closing' } | null = null
@@ -163,19 +177,19 @@ export class VRPlayerEventSource {
     return () => this.listeners.delete(listener)
   }
 
-  emit<T extends VRPlayerEventType>(type: T, data: EventData[T]) {
+  emit<T extends VRPlayerEventType>(type: T, data: EventData[T], atOffsetMs = performance.now()) {
     const event = {
       type,
       playerId: this.playerId,
       mediaGeneration: this.generation,
       sequence: ++this.sequence,
-      atOffsetMs: performance.now(),
+      atOffsetMs,
       data
     } as VRPlayerEvent<T>
     debugEvents.push(event)
     if (debugEvents.length > 500) debugEvents.splice(0, debugEvents.length - 500)
-    const quiet = type === 'performance_sample' || type === 'buffer_progress'
-    console[quiet ? 'debug' : 'info']('[vr-hooks]', type, event)
+    if (debugLogging) console.debug('[vr-hooks]', type, event)
+    else if (!HIGH_FREQUENCY_EVENTS.has(type)) console.info('[vr-hooks]', type, event)
     for (const listener of this.listeners) listener(event)
   }
 }
@@ -202,6 +216,7 @@ declare global {
       snapshot: () => unknown
       events: () => readonly VRPlayerEvent[]
       clear: () => void
+      debugLogging: (enabled?: boolean) => boolean
     }
   }
 }
@@ -209,5 +224,9 @@ declare global {
 window.__XBVR_VR_HOOKS__ = {
   snapshot: () => ({ owner, activePlayerCount: mountedPlayers, playerId: lastSource?.playerId ?? null, mediaGeneration: lastSource?.mediaGeneration ?? 0 }),
   events: () => debugEvents.slice(),
-  clear: () => { debugEvents.length = 0 }
+  clear: () => { debugEvents.length = 0 },
+  debugLogging: (enabled?: boolean) => {
+    if (enabled !== undefined) setVRDebugLogging(enabled)
+    return debugLogging
+  }
 }

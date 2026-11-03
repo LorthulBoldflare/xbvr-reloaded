@@ -429,14 +429,14 @@ export function ControlsPanel({
   const sharpenScaleRow = qualityScaleRow('SHARPEN', SHARPEN_SCALES, state.sharpenScale, actions.setSharpenScale, 0)
   const fmt = (n: number | null | undefined, digits = 1) => (n == null || !isFinite(n) ? '—' : n.toFixed(digits))
   const diagnosticLines = [
-    `XR  ${perf.preference === 'auto' ? 'Auto' : 'Manual'} · ${fmt(perf.activeRate, 0)} Hz    actual ${fmt(perf.xr?.actualFps)} fps`,
-    `Frame  avg ${fmt(perf.xr?.averageFrameMs)} ms    p95 ${fmt(perf.xr?.p95FrameMs)} ms    max ${fmt(perf.xr?.worstFrameMs)} ms`,
+    `XR  target ${fmt(perf.requestedRate, 0)} Hz · runtime ${fmt(perf.activeRate, 0)} Hz · app ${fmt(perf.xr?.callbackRateHz)} fps`,
+    `XR interval  avg ${fmt(perf.xr?.frameIntervalMeanMs)} ms · p95 ${fmt(perf.xr?.frameIntervalP95Ms)} ms · max ${fmt(perf.xr?.frameIntervalMaxMs)} ms`,
     `Video  ${(video.current?.videoWidth || 0)}×${(video.current?.videoHeight || 0)} · ${fmt(perf.sourceFps, 0)} fps · ${perf.codec || '—'}`,
-    `Present  ${fmt(perf.video?.presentedFps)} fps`,
+    `Video presented  ${fmt(perf.video?.presentedFrameRateHz)} fps · rVFC ${fmt(perf.video?.rvfcCallbackRateHz)} fps`,
     `Render  MSAA ${perf.msaa ? 'on' : 'off'} · foveation ${(perf.foveation ?? 0) > 0 ? 'on' : 'off'} · aniso ${perf.anisotropy ? 'on' : 'off'} · mipmap ${perf.mipmap ? 'on' : 'off'}`,
     `Quality  resolution ${perf.renderScale.toFixed(1)}x · sharpening ${perf.sharpenScale.toFixed(0)}x`,
-    `Decode  dropped ${perf.video?.droppedFrames ?? 0}/${perf.video?.totalFrames ?? 0} (${perf.video?.droppedRatio == null ? '—' : `${(perf.video.droppedRatio * 100).toFixed(2)}%`})`,
-    `Processing  ${fmt(perf.video?.processingMs)} ms    ${perf.lastReason ? `last drop: ${perf.lastReason}` : 'stable'}`
+    `Decode  dropped ${perf.video?.droppedVideoFrames ?? '—'}/${perf.video?.totalVideoFrames ?? '—'} (${perf.video?.droppedRatio == null ? '—' : `${(perf.video.droppedRatio * 100).toFixed(2)}%`})`,
+    `Decode ready  ${fmt(perf.video?.processingDurationMeanMs)} ms    ${perf.lastReason ? `last drop: ${perf.lastReason}` : 'stable'}`
   ]
   const diagnosticsRow = (
     <>

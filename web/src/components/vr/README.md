@@ -79,12 +79,17 @@ those artifacts must not be treated as solved here.
 - `performance.ts`: React- and A-Frame-independent refresh-rate policy,
   persisted preference, sample types, thresholds, and diagnostic defaults.
 - `events.ts`: Typed XR/media lifecycle hooks plus the exclusive WebXR launch
-  coordinator and development event inspection surface.
+  coordinator and development event inspection surface. High-frequency events
+  are only logged when verbose logging is enabled.
 - `trace.ts`: XR-session playback state machine and immutable one-minute/final
   V2 chunk production.
-- `telemetry.ts`: Fixed V2 chunk, epoch, timeline, seek, and sample contracts.
+- `telemetry.ts`: Backward-compatible V2 and corrected V3 chunk, epoch,
+  timeline, seek, and sample contracts.
 - `telemetryOutbox.ts`: Process-wide IndexedDB persistence, ownership leases,
   ordered PUT retries, explicit finalization, and recovery after restart.
+- `telemetrySerializer.ts` / `telemetrySerializer.worker.ts`: Off-main-thread
+  chunk JSON encoding and SHA-256 digesting, with a synchronous inline fallback
+  when module workers are unavailable.
 - `layout.ts`: Shared world-space dimensions, z layers, opacity values, font,
   panel placement constants, and clock formatting.
 - `theme.ts`: Web UI CSS-token bridge and synchronous hidden-canvas textures
@@ -161,6 +166,15 @@ visual area while retaining readable labels and non-overlapping hit targets.
   immutable after their session/sequence reservation transaction and all chunks,
   including acknowledged chunks, remain in IndexedDB until matching finalize
   success transactionally removes the session.
+- New telemetry sessions use V3 performance fields. Keep V2 upload and restart
+  recovery support for already-durable IndexedDB sessions. V3 distinguishes XR
+  application callback cadence, video presented-frame throughput, rVFC callback
+  cadence, and browser decode/drop counters; callback coalescing is never a drop.
+- Performance windows carry explicit start/end offsets and must fit wholly inside
+  one timeline. Flush and reset them before playback, seek, effective-settings,
+  visibility, chunk, media, and terminal boundaries. Timeline summaries use
+  additive count/time weighting and continue accumulating after detailed samples
+  reach their bounded retention limit.
 - Periodic boundaries are measured from the preceding 60-second boundary, not
   network completion. `pagehide` creates a non-final checkpoint. Startup,
   `online`, BFCache restore, XR entry, chunk persistence, and terminal completion
@@ -170,6 +184,13 @@ visual area while retaining readable labels and non-overlapping hit targets.
   a seek while playback is intended and ends only on `playing`. Preserve the
   last pre-seek media position from scrub/timeupdate events; native `seeking`
   already exposes the destination and must not overwrite the old endpoint.
+- Telemetry chunk JSON encoding and digesting run in the serializer module
+  worker. The inline fallback must produce byte-identical bodies and digests,
+  and a worker failure must never lose or block a chunk beyond its timeout.
+- `[vr-hooks]` logging is quiet by default: `playback_time_updated`,
+  `buffer_progress`, and `performance_sample` only log when verbose VR logging
+  is enabled via `localStorage['xbvr-vr-debug'] = '1'`,
+  `window.__XBVR_VR_HOOKS__.debugLogging(true)`, or the debug flag before load.
 - Do not claim rare retained frames or grid-stripe artifacts are fixed without
   device testing and corresponding updates to `PERFORMANCE.md`.
 
@@ -185,6 +206,7 @@ Usual static checks:
 
 ```sh
 mise x -- yarn typecheck
+mise x -- yarn test
 mise x -- yarn build
 ```
 

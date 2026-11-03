@@ -1,33 +1,23 @@
 import type { VRMediaIdentity, VRPlayerEvent, VRPlayerEventSource, VRSettingsSnapshot } from './events'
-import type { VideoPerformanceSample, XRPerformanceSample } from './performance'
+import { meanFromTotal, ratePerSecond, type VideoPerformanceSample, type XRPerformanceSample } from './performance'
 import { createTelemetrySession, persistTelemetryChunk, releaseTelemetrySession, triggerTelemetryUpload } from './telemetryOutbox'
-import type { MediaEpochFragmentV2, PerformanceSummaryV1, PlaybackTelemetryChunkV2, SeekEventV2, TelemetryEndReason, TimelineSampleV1, TimelineV1, XRLifecycleV2 } from './telemetry'
+import type { MediaEpochFragmentV3, PerformanceSummaryV3, PlaybackTelemetryChunkV3, SeekEventV2, TelemetryEndReason, TimelineSampleV3, TimelineV3, XRLifecycleV2 } from './telemetry'
 
 const CHUNK_INTERVAL_MS = 60_000
 const TERMINAL_COALESCE_MS = 250
 
-type OpenTimeline = TimelineV1 & { bufferStart?: number; bufferEnd?: number }
+type OpenTimeline = TimelineV3 & { bufferStart?: number; bufferEnd?: number }
 type EpochState = {
   generation: number
   playbackId: string
   media: VRMediaIdentity
   fragmentStartOffsetMs: number
   startsEpoch: boolean
-  pendingTimelines: TimelineV1[]
+  pendingTimelines: TimelineV3[]
 }
 
 const finite = (value: number | null | undefined): number | null => value != null && Number.isFinite(value) ? value : null
 const safeMediaTime = (value: number) => Number.isFinite(value) ? Math.max(0, value) : 0
-
-function freezeChunk(chunk: PlaybackTelemetryChunkV2): PlaybackTelemetryChunkV2 {
-  const freeze = (value: unknown): void => {
-    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
-    Object.freeze(value)
-    for (const child of Object.values(value)) freeze(child)
-  }
-  freeze(chunk)
-  return chunk
-}
 
 export class PlaybackTraceController {
   private unsubscribe: (() => void) | null
@@ -51,13 +41,13 @@ export class PlaybackTraceController {
   private intervalTimer: number | null = null
   private terminalTimer: number | null = null
   private pendingTerminal: { reason: TelemetryEndReason; at: number } | null = null
-  private pendingChunk: PlaybackTelemetryChunkV2 | null = null
+  private pendingChunk: PlaybackTelemetryChunkV3 | null = null
   private pendingContinuation: { kind: 'playing' | 'buffering'; at: number } | null = null
   private lastEventOffsetMs = 0
-  private xr: PlaybackTelemetryChunkV2['xr'] | null = null
+  private xr: PlaybackTelemetryChunkV3['xr'] | null = null
   private lifecycle: XRLifecycleV2 | null = null
 
-  constructor(private source: VRPlayerEventSource) {
+  constructor(private source: VRPlayerEventSource, private flushPerformance?: () => number) {
     this.unsubscribe = source.subscribe((event) => {
       if (event.type === 'xr_runtime_ended' || event.type === 'xr_application_exited' || event.type === 'player_disposed') {
         this.terminalRequested = true
@@ -148,7 +138,7 @@ export class PlaybackTraceController {
 
   private async start(event: VRPlayerEvent<'xr_entered'>) {
     if (this.sessionId && !this.terminal) await this.finish('unmount_timeout', event.atOffsetMs)
-    const xr: PlaybackTelemetryChunkV2['xr'] = {
+    const xr: PlaybackTelemetryChunkV3['xr'] = {
       mode: event.data.mode, userAgent: navigator.userAgent.slice(0, 2048), referenceSpace: 'local-floor',
       enabledFeatures: event.data.enabledFeatures.slice(0, 64), supportedFrameRates: event.data.supportedFrameRates.filter(Number.isFinite).slice(0, 32)
     }
@@ -162,16 +152,18 @@ export class PlaybackTraceController {
     if (this.pendingChunk) {
       this.intervalTimer = window.setTimeout(() => {
         this.intervalTimer = null
-        this.enqueue(async () => { try { await this.flush(boundary, 'interval', false) } finally { this.scheduleInterval() } })
+        const actualBoundary = this.flushPerformance?.() ?? performance.now()
+        this.enqueue(async () => { try { await this.flush(actualBoundary, 'interval', false) } finally { this.scheduleInterval() } })
       }, 1000)
       return
     }
     this.intervalTimer = window.setTimeout(() => {
       this.intervalTimer = null
       if (this.terminalRequested) return
+      const actualBoundary = this.flushPerformance?.() ?? performance.now()
       this.enqueue(async () => {
         if (this.terminalRequested) return
-        try { await this.flush(boundary, 'interval', false) } finally { this.scheduleInterval() }
+        try { await this.flush(actualBoundary, 'interval', false) } finally { this.scheduleInterval() }
       })
     }, Math.max(0, boundary - performance.now()))
   }
@@ -229,29 +221,62 @@ export class PlaybackTraceController {
   }
 
   private addPerformance(at: number, xr: XRPerformanceSample, video: VideoPerformanceSample) {
-    if (!this.timeline) return
-    const sample: TimelineSampleV1 = {
-      atOffsetMs: at, partial: false, actualFps: finite(xr.actualFps), averageFrameMs: finite(xr.averageFrameMs), p95FrameMs: finite(xr.p95FrameMs), worstFrameMs: finite(xr.worstFrameMs), frameCount: finite(xr.frameCount), elapsedMs: finite(xr.elapsedMs), presentedFps: finite(video.presentedFps), skippedPresentedFrames: finite(video.skippedPresentedFrames), droppedFrames: finite(video.droppedFrames), totalFrames: finite(video.totalFrames), droppedRatio: finite(video.droppedRatio), processingMs: finite(video.processingMs)
+    // Only playing spans describe playback health. Buffering windows are
+    // flushed at boundaries but discarded here so they neither pollute the
+    // 64-sample detail budget nor emit webxr.performance_sample events under
+    // webxr.buffering spans.
+    if (this.timeline?.kind !== 'playing') return
+    if (xr.windowStartOffsetMs < this.timeline.startOffsetMs || (xr.windowEndOffsetMs > this.timeline.endOffsetMs && this.timeline.endOffsetMs > this.timeline.startOffsetMs)) return
+    const sample: TimelineSampleV3 = {
+      windowStartOffsetMs: xr.windowStartOffsetMs, windowEndOffsetMs: xr.windowEndOffsetMs, partial: xr.partial,
+      xrCallbackCount: xr.callbackCount, xrElapsedMs: xr.elapsedMs, xrCallbackRateHz: xr.callbackRateHz,
+      xrFrameIntervalSumMs: xr.frameIntervalSumMs, xrFrameIntervalMeanMs: xr.frameIntervalMeanMs,
+      xrFrameIntervalP95Ms: xr.frameIntervalP95Ms, xrFrameIntervalMaxMs: xr.frameIntervalMaxMs,
+      xrExcludedIntervalCount: xr.excludedIntervalCount, xrWindowContinuous: xr.continuous,
+      videoElapsedMs: video.elapsedMs, videoPresentedFrameCount: video.presentedFrameCount,
+      videoPresentedFrameRateHz: finite(video.presentedFrameRateHz), rvfcCallbackCount: video.rvfcCallbackCount,
+      rvfcCallbackRateHz: finite(video.rvfcCallbackRateHz), coalescedCallbackCount: video.coalescedCallbackCount,
+      totalVideoFrames: finite(video.totalVideoFrames), droppedVideoFrames: finite(video.droppedVideoFrames),
+      droppedRatio: finite(video.droppedRatio), playbackQualityAvailable: video.playbackQualityAvailable,
+      playbackQualityCounterReset: video.playbackQualityCounterReset,
+      decodeProcessingDurationSumMs: video.processingDurationSumMs, decodeProcessingSampleCount: video.processingSampleCount,
+      decodeProcessingDurationMeanMs: finite(video.processingDurationMeanMs)
     }
     if (this.timeline.samples.length < 64) this.timeline.samples.push(sample)
     else this.timeline.droppedSamples += 1
-    const samples = this.timeline.samples
-    const values = (key: keyof TimelineSampleV1) => samples.map((item) => item[key]).filter((value): value is number => typeof value === 'number')
-    const sum = (key: keyof TimelineSampleV1) => values(key).reduce((total, value) => total + value, 0)
-    const average = (key: keyof TimelineSampleV1) => { const found = values(key); return found.length ? found.reduce((total, value) => total + value, 0) / found.length : null }
-    const maximum = (key: keyof TimelineSampleV1) => { const found = values(key); return found.length ? Math.max(...found) : null }
-    const totalFrames = sum('totalFrames')
-    const droppedFrames = sum('droppedFrames')
-    this.timeline.performance = {
-      actualFps: average('actualFps'), averageFrameMs: average('averageFrameMs'), p95FrameMsMax: maximum('p95FrameMs'), worstFrameMs: maximum('worstFrameMs'),
-      frameCount: sum('frameCount'), elapsedMs: sum('elapsedMs'), presentedFps: average('presentedFps'), skippedPresentedFrames: sum('skippedPresentedFrames'),
-      droppedFrames, totalFrames, droppedRatio: totalFrames > 0 ? droppedFrames / totalFrames : null, processingMs: average('processingMs')
-    } satisfies PerformanceSummaryV1
+    const p = this.timeline.performance ?? {
+      xrCallbackCount: 0, xrElapsedMs: 0, xrCallbackRateHz: null, xrFrameIntervalSumMs: 0, xrFrameIntervalMeanMs: null,
+      xrFrameIntervalP95MsMax: null, xrFrameIntervalMaxMs: null, xrExcludedIntervalCount: 0,
+      videoElapsedMs: 0, videoPresentedFrameCount: 0, videoPresentedFrameRateHz: null, rvfcCallbackCount: 0,
+      rvfcCallbackRateHz: null, coalescedCallbackCount: 0, totalVideoFrames: 0, droppedVideoFrames: 0,
+      droppedRatio: null, decodeProcessingDurationSumMs: 0, decodeProcessingSampleCount: 0, decodeProcessingDurationMeanMs: null
+    } satisfies PerformanceSummaryV3
+    p.xrCallbackCount += sample.xrCallbackCount
+    p.xrElapsedMs += sample.xrElapsedMs
+    p.xrFrameIntervalSumMs += sample.xrFrameIntervalSumMs
+    p.xrExcludedIntervalCount += sample.xrExcludedIntervalCount
+    p.xrFrameIntervalP95MsMax = Math.max(p.xrFrameIntervalP95MsMax ?? 0, sample.xrFrameIntervalP95Ms)
+    p.xrFrameIntervalMaxMs = Math.max(p.xrFrameIntervalMaxMs ?? 0, sample.xrFrameIntervalMaxMs)
+    p.videoElapsedMs += sample.videoElapsedMs
+    p.videoPresentedFrameCount += sample.videoPresentedFrameCount
+    p.rvfcCallbackCount += sample.rvfcCallbackCount
+    p.coalescedCallbackCount += sample.coalescedCallbackCount
+    p.totalVideoFrames = sample.totalVideoFrames == null || p.totalVideoFrames == null ? null : p.totalVideoFrames + sample.totalVideoFrames
+    p.droppedVideoFrames = sample.droppedVideoFrames == null || p.droppedVideoFrames == null ? null : p.droppedVideoFrames + sample.droppedVideoFrames
+    p.decodeProcessingDurationSumMs += sample.decodeProcessingDurationSumMs
+    p.decodeProcessingSampleCount += sample.decodeProcessingSampleCount
+    p.xrCallbackRateHz = ratePerSecond(p.xrCallbackCount, p.xrElapsedMs)
+    p.xrFrameIntervalMeanMs = meanFromTotal(p.xrFrameIntervalSumMs, p.xrCallbackCount)
+    p.videoPresentedFrameRateHz = ratePerSecond(p.videoPresentedFrameCount, p.videoElapsedMs)
+    p.rvfcCallbackRateHz = ratePerSecond(p.rvfcCallbackCount, p.videoElapsedMs)
+    p.droppedRatio = p.totalVideoFrames != null && p.totalVideoFrames > 0 && p.droppedVideoFrames != null ? p.droppedVideoFrames / p.totalVideoFrames : null
+    p.decodeProcessingDurationMeanMs = meanFromTotal(p.decodeProcessingDurationSumMs, p.decodeProcessingSampleCount)
+    this.timeline.performance = p
   }
 
-  private pendingFragments: MediaEpochFragmentV2[] = []
+  private pendingFragments: MediaEpochFragmentV3[] = []
 
-  private commitEpochFragment(at: number, endsEpoch: boolean, endReason: MediaEpochFragmentV2['endReason']) {
+  private commitEpochFragment(at: number, endsEpoch: boolean, endReason: MediaEpochFragmentV3['endReason']) {
     if (!this.epoch) return
     const hasData = this.epoch.pendingTimelines.length > 0 || this.epoch.startsEpoch || endsEpoch
     if (hasData) this.pendingFragments.push({
@@ -286,12 +311,12 @@ export class PlaybackTraceController {
       if (continuation) this.open(continuation.kind, at, continuation.reason)
       return
     }
-    const chunk = freezeChunk(structuredClone({
-      schemaVersion: 2, sessionId: this.sessionId, chunkId: crypto.randomUUID(), sequence: this.nextChunkSequence, final,
+    const chunk = Object.freeze(structuredClone({
+      schemaVersion: 3, sessionId: this.sessionId, chunkId: crypto.randomUUID(), sequence: this.nextChunkSequence, final,
       timeOriginUnixMs: this.source.timeOriginUnixMs, sessionStartOffsetMs: this.sessionStartOffsetMs,
       chunkStartOffsetMs: this.chunkStartOffsetMs, chunkEndOffsetMs: Math.max(this.chunkStartOffsetMs, at), sentAtUnixMs: Date.now(),
       endReason: reason, xr: this.xr, lifecycle: { ...this.lifecycle }, mediaEpochs: this.pendingFragments, seeks: this.pendingSeeks
-    } satisfies PlaybackTelemetryChunkV2))
+    } satisfies PlaybackTelemetryChunkV3))
     this.pendingChunk = chunk
     this.pendingContinuation = !final && continuation ? { kind: continuation.kind, at } : null
     try {
@@ -306,7 +331,7 @@ export class PlaybackTraceController {
     this.commitPersistedChunk(chunk)
   }
 
-  private commitPersistedChunk(chunk: PlaybackTelemetryChunkV2) {
+  private commitPersistedChunk(chunk: PlaybackTelemetryChunkV3) {
     this.nextChunkSequence += 1
     this.pendingFragments = []
     this.pendingSeeks = []
@@ -366,7 +391,7 @@ export class PlaybackTraceController {
     at: number,
     media: VRMediaIdentity,
     playbackId: string,
-    xr: PlaybackTelemetryChunkV2['xr'],
+    xr: PlaybackTelemetryChunkV3['xr'],
     settings: VRSettingsSnapshot,
     expectsPlayback: boolean
   ) {
@@ -393,7 +418,7 @@ export class PlaybackTraceController {
     this.openEpoch(media, playbackId, at)
     if (expectsPlayback) this.open('buffering', at, 'playback_starting')
     await createTelemetrySession(sessionId, {
-      timeOriginUnixMs: this.source.timeOriginUnixMs, sessionStartOffsetMs: at, xr: this.xr, lifecycle: { ...this.lifecycle },
+      schemaVersion: 3, timeOriginUnixMs: this.source.timeOriginUnixMs, sessionStartOffsetMs: at, xr: this.xr, lifecycle: { ...this.lifecycle },
       generation: this.source.mediaGeneration, playbackId, media: { ...media }
     })
     triggerTelemetryUpload()
