@@ -1,7 +1,7 @@
 package tasks
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -69,16 +69,53 @@ var transcodeQueue = struct {
 	processAll bool
 	queued     map[string]bool // variant (fileID:device) queued or in flight (dedup)
 	inFlightItems map[string]transcodeItem // variants currently being processed
+	progressByVariant map[string]transcodeProgress // per-variant live progress (in-memory only)
 	status     TranscodeQueueStatus
 }{
 	queued:        make(map[string]bool),
 	inFlightItems: make(map[string]transcodeItem),
+	progressByVariant: make(map[string]transcodeProgress),
+}
+
+// transcodeProgress is the live progress of one in-flight transcode, parsed
+// from ffmpeg's `-progress pipe:2` output. In-memory only — never persisted.
+type transcodeProgress struct {
+	OutSeconds float64 // output runtime written so far
+	Duration   float64 // source runtime
+	Percent    float64 // OutSeconds/Duration*100 (capped at 100)
+	Speed      string  // ffmpeg's speed report, e.g. "1.3x"
 }
 
 // variantKey identifies one transcode variant (source file × target device).
 // The same source file may hold one queue item per quality level.
 func variantKey(it transcodeItem) string {
 	return fmt.Sprintf("%d:%s", it.file.ID, it.plan.Device)
+}
+
+// setTranscodeProgress updates the live progress of one in-flight variant
+// from a parsed ffmpeg `out_time`/`speed` line. outSec < 0 means "only the
+// speed changed — keep the accumulated runtime".
+func setTranscodeProgress(key string, duration, outSec float64, speed string) {
+	transcodeQueue.Lock()
+	defer transcodeQueue.Unlock()
+	p := transcodeQueue.progressByVariant[key]
+	p.Duration = duration
+	if outSec >= 0 {
+		p.OutSeconds = outSec
+		if duration > 0 {
+			p.Percent = outSec / duration * 100
+			if p.Percent > 100 {
+				p.Percent = 100
+			}
+			if p.Percent < 0 {
+				p.Percent = 0
+			}
+		}
+	}
+	if speed != "" {
+		p.Speed = speed
+	}
+	transcodeQueue.progressByVariant[key] = p
 }
 
 // GetTranscodeQueueStatus returns a snapshot of the transcode queue.
@@ -91,7 +128,8 @@ func GetTranscodeQueueStatus(ctx context.Context) TranscodeQueueStatus {
 }
 
 // TranscodeQueueItem describes one queued or in-flight transcode variant,
-// returned by GET /api/task/transcode/queue for the UI's per-variant markers.
+// returned by GET /api/task/transcode/queue for the UI's per-variant markers
+// and live progress.
 type TranscodeQueueItem struct {
 	SceneID     string `json:"sceneId"`
 	ScenePK     uint   `json:"scenePk"`
@@ -101,6 +139,11 @@ type TranscodeQueueItem struct {
 	OutFilename string `json:"outFilename"`
 	Manual      bool   `json:"manual"`
 	InFlight    bool   `json:"inFlight"`
+	// Live progress (in-flight only; zero for queued items).
+	Percent    float64 `json:"percent"`
+	Speed      string  `json:"speed"`
+	OutSeconds float64 `json:"outSeconds"`
+	Duration   float64 `json:"duration"`
 }
 
 // GetTranscodeQueueItems returns a snapshot of the queued and in-flight
@@ -112,7 +155,7 @@ func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
 	defer transcodeQueue.Unlock()
 	out := make([]TranscodeQueueItem, 0, len(transcodeQueue.items)+transcodeQueue.inFlight)
 	toItem := func(it transcodeItem, inFlight bool) TranscodeQueueItem {
-		return TranscodeQueueItem{
+		qi := TranscodeQueueItem{
 			SceneID:     it.scene.SceneID,
 			ScenePK:     it.scene.ID,
 			FileID:      it.file.ID,
@@ -121,7 +164,19 @@ func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
 			OutFilename: it.plan.OutFilename,
 			Manual:      it.manual,
 			InFlight:    inFlight,
+			Duration:    it.file.VideoDuration,
 		}
+		if inFlight {
+			if p, ok := transcodeQueue.progressByVariant[variantKey(it)]; ok {
+				qi.Percent = p.Percent
+				qi.Speed = p.Speed
+				qi.OutSeconds = p.OutSeconds
+				if p.Duration > 0 {
+					qi.Duration = p.Duration
+				}
+			}
+		}
+		return qi
 	}
 	for _, it := range transcodeQueue.items {
 		out = append(out, toItem(it, false))
@@ -322,6 +377,7 @@ func runTranscodeWorker() {
 				transcodeQueue.Lock()
 				delete(transcodeQueue.queued, variantKey(it))
 				delete(transcodeQueue.inFlightItems, variantKey(it))
+				delete(transcodeQueue.progressByVariant, variantKey(it))
 				transcodeQueue.inFlight--
 				transcodeQueue.status.Completed++
 				transcodeQueue.status.Remaining--
@@ -633,7 +689,9 @@ func runTranscode(ctx context.Context, src models.File, scene models.Scene, plan
 		return err
 	}
 
-	args := []string{"-y"}
+	// -nostats silences the \r frame chatter; -progress pipe:2 emits machine
+	// progress lines we parse for per-variant percent + speed.
+	args := []string{"-y", "-nostats", "-progress", "pipe:2"}
 	if hwDecode != "" {
 		args = append(args, "-hwaccel", hwDecode)
 	}
@@ -686,7 +744,8 @@ func runTranscode(ctx context.Context, src models.File, scene models.Scene, plan
 		"width", plan.Width, "height", plan.Height,
 		"fps", plan.FPS, "device", plan.Device, "alpha", needAlpha)
 
-	return runTranscodeFFmpeg(ctx, ffmpegPath, args...)
+	key := fmt.Sprintf("%d:%s", src.ID, plan.Device)
+	return runTranscodeFFmpeg(ctx, key, src.VideoDuration, ffmpegPath, args...)
 }
 
 // pickEncoder selects the HEVC encoder and the pixel format/profile for a
@@ -829,9 +888,12 @@ func sourceAudioCodec(ctx context.Context, path string) string {
 }
 
 // runTranscodeFFmpeg runs ffmpeg at lowered priority with a generous timeout
-// and a stop-request watcher. Mirrors runFFmpeg from preview_transcode.go
-// but with transcodeTimeout and the transcode stop flag.
-func runTranscodeFFmpeg(ctx context.Context, path string, args ...string) (retErr error) {
+// and a stop-request watcher. It feeds ffmpeg `-nostats -progress pipe:2` and
+// scans stderr for out_time/speed key=value lines, updating the in-memory
+// per-variant progress (converted runtime as a percentage of the source
+// runtime, plus ffmpeg's speed report). Mirrors runFFmpeg from
+// preview_transcode.go but with transcodeTimeout and the transcode stop flag.
+func runTranscodeFFmpeg(ctx context.Context, key string, durationSeconds float64, path string, args ...string) (retErr error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.runTranscodeFFmpeg")
 	defer span.End()
 	defer func() {
@@ -864,22 +926,83 @@ func runTranscodeFFmpeg(ctx context.Context, path string, args ...string) (retEr
 	}()
 
 	cmd := buildCmdContext(ctx, path, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("ffmpeg stderr pipe: %w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("ffmpeg failed to start: %w", err)
 	}
 	lowerProcessPriority(ctx, cmd)
+
+	// Scan stderr: -nostats keeps the frame-line chatter out, so what's left
+	// are -progress key=value lines and real diagnostics. out_time keys come
+	// in three forms: out_time_us (µs), out_time_ms (also µs), and
+	// out_time (HH:MM:SS.ffffff). Non-progress lines are kept as a bounded
+	// error tail.
+	scanDone := make(chan struct{})
+	var errLines []string
+	go func() {
+		defer close(scanDone)
+		scanner := bufio.NewScanner(stderrPipe)
+		for scanner.Scan() {
+			l := strings.TrimSpace(scanner.Text())
+			switch {
+			case strings.HasPrefix(l, "out_time_us=") || strings.HasPrefix(l, "out_time_ms="):
+				v := l[strings.Index(l, "=")+1:]
+				if us, err := strconv.ParseFloat(v, 64); err == nil {
+					setTranscodeProgress(key, durationSeconds, us/1e6, "")
+				}
+			case strings.HasPrefix(l, "out_time="):
+				if secs, err := parseProgressTime(l[strings.Index(l, "=")+1:]); err == nil {
+					setTranscodeProgress(key, durationSeconds, secs, "")
+				}
+			case strings.HasPrefix(l, "speed="):
+				speed := strings.TrimSpace(strings.TrimSuffix(l[strings.Index(l, "=")+1:], "x"))
+				if speed != "" {
+					setTranscodeProgress(key, durationSeconds, -1, speed+"x")
+				}
+			case l != "" && !strings.Contains(l, "="):
+				errLines = append(errLines, l)
+				if len(errLines) > 20 {
+					errLines = errLines[1:]
+				}
+			}
+		}
+	}()
+
 	if err := cmd.Wait(); err != nil {
+		<-scanDone
+		tail := strings.Join(errLines, "\n")
+		if len(tail) > 500 {
+			tail = "..." + tail[len(tail)-500:]
+		}
 		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("ffmpeg timed out after %v: %s", transcodeTimeout, tailString(ctx, stderr.String(), 500))
+			return fmt.Errorf("ffmpeg timed out after %v: %s", transcodeTimeout, tail)
 		}
 		if ctx.Err() == context.Canceled {
 			return fmt.Errorf("ffmpeg stopped by user request")
 		}
-		return fmt.Errorf("ffmpeg failed: %w: %s", err, tailString(ctx, stderr.String(), 500))
+		return fmt.Errorf("ffmpeg failed: %w: %s", err, tail)
 	}
+	<-scanDone
 	return nil
+}
+
+// parseProgressTime parses ffmpeg's out_time value ("HH:MM:SS.ffffff") into
+// seconds.
+func parseProgressTime(s string) (float64, error) {
+	parts := strings.SplitN(strings.TrimSpace(s), ":", 3)
+	if len(parts) != 3 {
+		return 0, fmt.Errorf("bad out_time %q", s)
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	sec, err3 := strconv.ParseFloat(parts[2], 64)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, fmt.Errorf("bad out_time %q", s)
+	}
+	return float64(h*3600+m*60) + sec, nil
 }
 
 // FFmpegInfo describes the ffmpeg binary used for transcoding, returned by

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../../../api/client'
-import type { FFmpegInfo, TranscodeQueueStatus } from '../../../api/types'
+import type { FFmpegInfo, TranscodeQueueItem, TranscodeQueueStatus } from '../../../api/types'
 import { useOptionsState } from '../../../api/hooks'
 import { useToastStore } from '../../../store/toasts'
 import { Toggle } from '../../../components/Toggle'
@@ -22,6 +22,18 @@ export function TranscodingSection() {
     refetchInterval: (query) => ((query.state.data as TranscodeQueueStatus | undefined)?.running ?? false) ? 2000 : false
   })
   const q = status
+
+  // Per-variant items with live progress; polled while the queue is busy.
+  const { data: queueItems } = useQuery({
+    queryKey: ['transcodeQueue'],
+    queryFn: () => api.get<TranscodeQueueItem[]>('/task/transcode/queue'),
+    refetchInterval: (query) => {
+      const s = status
+      const items = (query.state.data as TranscodeQueueItem[] | undefined) ?? []
+      if (s?.running || s?.stopping || items.some((i) => i.inFlight) || items.length > 0) return 2000
+      return false
+    }
+  })
 
   const { data: ffmpeg } = useQuery({
     queryKey: ['transcodeFfmpegInfo'],
@@ -151,6 +163,35 @@ export function TranscodingSection() {
         {q && q.total > 0 && (
           <div className="mt-2 h-2 max-w-md overflow-hidden rounded-full bg-surface-3">
             <div className="h-full bg-accent transition-all" style={{ width: `${(q.completed / q.total) * 100}%` }} />
+          </div>
+        )}
+        {(queueItems ?? []).length > 0 && (
+          <div className="mt-3 max-w-lg space-y-1.5">
+            {(queueItems ?? []).map((it) => (
+              <div
+                key={`${it.fileId}:${it.device}`}
+                className="rounded-lg border border-line bg-surface-2 px-3 py-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 truncate font-medium text-fg">
+                    {it.sceneId} → {it.label}
+                  </span>
+                  <span className="shrink-0 text-muted">
+                    {it.inFlight
+                      ? `${it.percent.toFixed(0)}%${it.speed ? ` · ${it.speed}` : ''}`
+                      : 'queued'}
+                  </span>
+                </div>
+                {it.inFlight && (
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
+                    <div
+                      className="h-full bg-accent transition-all"
+                      style={{ width: `${Math.min(100, Math.max(0, it.percent))}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </SectionCard>

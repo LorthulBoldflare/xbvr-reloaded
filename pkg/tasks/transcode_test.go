@@ -15,6 +15,7 @@ func resetTranscodeQueueForTest() {
 	transcodeQueue.items = nil
 	transcodeQueue.queued = make(map[string]bool)
 	transcodeQueue.inFlightItems = make(map[string]transcodeItem)
+	transcodeQueue.progressByVariant = make(map[string]transcodeProgress)
 	transcodeQueue.inFlight = 0
 	transcodeQueue.stop = false
 	transcodeQueue.processAll = false

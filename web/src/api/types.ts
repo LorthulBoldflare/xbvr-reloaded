@@ -560,6 +560,10 @@ export interface TranscodeQueueItem {
   outFilename: string
   manual: boolean
   inFlight: boolean
+  percent: number
+  speed: string
+  outSeconds: number
+  duration: number
 }
 
 export interface TranscodeSceneResponse {
