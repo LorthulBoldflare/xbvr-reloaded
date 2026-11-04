@@ -70,6 +70,7 @@ func (i TaskResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.GET("/transcode/run", i.transcodeRun)
 	r.GET("/transcode/stop", i.transcodeStop)
 	r.GET("/transcode/status", i.transcodeStatus)
+	r.GET("/transcode/queue", i.transcodeQueueItems)
 	r.GET("/transcode/scene/:scene-id", i.transcodeScene)
 	r.GET("/funscript/export-all", i.exportAllFunscripts)
 	r.GET("/funscript/export-new", i.exportNewFunscripts)
@@ -377,6 +378,15 @@ func (i TaskResource) transcodeStatus(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeStatus")
 	defer span.End()
 	c.JSON(http.StatusOK, tasks.GetTranscodeQueueStatus(ctx))
+}
+
+// transcodeQueueItems returns the queued + in-flight transcode variants for
+// the UI's per-variant markers.
+func (i TaskResource) transcodeQueueItems(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeQueueItems")
+	defer span.End()
+	c.JSON(http.StatusOK, tasks.GetTranscodeQueueItems(ctx))
 }
 
 // transcodeScene queues the transcode of a single scene's best candidate

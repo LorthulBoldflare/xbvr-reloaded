@@ -70,7 +70,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"GET", "/api/task/preview/generate"}, {"GET", "/api/task/preview/stop"},
 	{"GET", "/api/task/preview/status"},
 	{"GET", "/api/task/transcode/run"}, {"GET", "/api/task/transcode/stop"},
-	{"GET", "/api/task/transcode/status"},
+	{"GET", "/api/task/transcode/status"}, {"GET", "/api/task/transcode/queue"},
 	{"GET", "/api/task/transcode/scene/:scene-id"},
 	{"GET", "/api/task/funscript/export-all"},
 	{"GET", "/api/task/funscript/export-new"},

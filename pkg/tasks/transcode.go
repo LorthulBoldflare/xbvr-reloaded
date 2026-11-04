@@ -67,10 +67,18 @@ var transcodeQueue = struct {
 	// trigger), only manual items are processed; non-manual batch items stay
 	// queued untouched for the next auto run.
 	processAll bool
-	queued     map[uint]bool // file IDs already queued or in flight (dedup)
+	queued     map[string]bool // variant (fileID:device) queued or in flight (dedup)
+	inFlightItems map[string]transcodeItem // variants currently being processed
 	status     TranscodeQueueStatus
 }{
-	queued: make(map[uint]bool),
+	queued:        make(map[string]bool),
+	inFlightItems: make(map[string]transcodeItem),
+}
+
+// variantKey identifies one transcode variant (source file × target device).
+// The same source file may hold one queue item per quality level.
+func variantKey(it transcodeItem) string {
+	return fmt.Sprintf("%d:%s", it.file.ID, it.plan.Device)
 }
 
 // GetTranscodeQueueStatus returns a snapshot of the transcode queue.
@@ -80,6 +88,48 @@ func GetTranscodeQueueStatus(ctx context.Context) TranscodeQueueStatus {
 	transcodeQueue.Lock()
 	defer transcodeQueue.Unlock()
 	return transcodeQueue.status
+}
+
+// TranscodeQueueItem describes one queued or in-flight transcode variant,
+// returned by GET /api/task/transcode/queue for the UI's per-variant markers.
+type TranscodeQueueItem struct {
+	SceneID     string `json:"sceneId"`
+	ScenePK     uint   `json:"scenePk"`
+	FileID      uint   `json:"fileId"`
+	Device      string `json:"device"`
+	Label       string `json:"label"`
+	OutFilename string `json:"outFilename"`
+	Manual      bool   `json:"manual"`
+	InFlight    bool   `json:"inFlight"`
+}
+
+// GetTranscodeQueueItems returns a snapshot of the queued and in-flight
+// transcode variants.
+func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.GetTranscodeQueueItems")
+	defer span.End()
+	transcodeQueue.Lock()
+	defer transcodeQueue.Unlock()
+	out := make([]TranscodeQueueItem, 0, len(transcodeQueue.items)+transcodeQueue.inFlight)
+	toItem := func(it transcodeItem, inFlight bool) TranscodeQueueItem {
+		return TranscodeQueueItem{
+			SceneID:     it.scene.SceneID,
+			ScenePK:     it.scene.ID,
+			FileID:      it.file.ID,
+			Device:      it.plan.Device,
+			Label:       it.plan.Label,
+			OutFilename: it.plan.OutFilename,
+			Manual:      it.manual,
+			InFlight:    inFlight,
+		}
+	}
+	for _, it := range transcodeQueue.items {
+		out = append(out, toItem(it, false))
+	}
+	for _, it := range transcodeQueue.inFlightItems {
+		out = append(out, toItem(it, true))
+	}
+	return out
 }
 
 // StopTranscodeGeneration requests the queue to stop after the current file.
@@ -104,22 +154,23 @@ func transcodeStopRequested() bool {
 // head so manually-triggered transcodes jump ahead of an in-flight cron
 // batch) and starts the worker if it is idle. front=true items are manual;
 // front=false is the auto/cron batch. It is safe to call from many
-// goroutines. Duplicates (same file already queued or in flight) are
-// skipped. Returns the number of items actually queued.
+// goroutines. Duplicates (the same variant = file × device already queued or
+// in flight) are skipped; the same source file may hold one item per quality
+// level. Returns the number of items actually queued.
 func enqueueTranscodes(items []transcodeItem, front bool) int {
 	if len(items) == 0 {
 		return 0
 	}
 	transcodeQueue.Lock()
-	// Manual trigger for a file that's already queued as a batch item: promote
-	// it — remove the batch entry so it can be re-inserted at the front as a
-	// manual item (the user wants this one NOW, alone).
+	// Manual trigger for a variant that's already queued as a batch item:
+	// promote it — remove the batch entry so it can be re-inserted at the
+	// front as a manual item (the user wants this one NOW, alone).
 	if front {
 		kept := transcodeQueue.items[:0]
 		for _, ex := range transcodeQueue.items {
 			isDup := false
 			for _, it := range items {
-				if ex.file.ID == it.file.ID && !ex.manual {
+				if !ex.manual && variantKey(ex) == variantKey(it) {
 					isDup = true
 					break
 				}
@@ -127,15 +178,11 @@ func enqueueTranscodes(items []transcodeItem, front bool) int {
 			if !isDup {
 				kept = append(kept, ex)
 			} else {
-				for _, it := range items {
-					if ex.file.ID == it.file.ID {
-						delete(transcodeQueue.queued, ex.file.ID)
-						transcodeQueue.status.Total--
-						transcodeQueue.status.Remaining--
-						if transcodeQueue.status.Remaining < 0 {
-							transcodeQueue.status.Remaining = 0
-						}
-					}
+				delete(transcodeQueue.queued, variantKey(ex))
+				transcodeQueue.status.Total--
+				transcodeQueue.status.Remaining--
+				if transcodeQueue.status.Remaining < 0 {
+					transcodeQueue.status.Remaining = 0
 				}
 			}
 		}
@@ -143,8 +190,8 @@ func enqueueTranscodes(items []transcodeItem, front bool) int {
 	}
 	add := make([]transcodeItem, 0, len(items))
 	for _, it := range items {
-		if !transcodeQueue.queued[it.file.ID] {
-			transcodeQueue.queued[it.file.ID] = true
+		if !transcodeQueue.queued[variantKey(it)] {
+			transcodeQueue.queued[variantKey(it)] = true
 			add = append(add, it)
 		}
 	}
@@ -263,6 +310,7 @@ func runTranscodeWorker() {
 		}
 		transcodeQueue.items = transcodeQueue.items[1:]
 		transcodeQueue.inFlight++
+		transcodeQueue.inFlightItems[variantKey(item)] = item
 		transcodeQueue.status.CurrentScene = item.scene.SceneID
 		transcodeQueue.Unlock()
 
@@ -272,7 +320,8 @@ func runTranscodeWorker() {
 			defer func() { <-sem }() // release the concurrency slot
 			defer func() {
 				transcodeQueue.Lock()
-				delete(transcodeQueue.queued, it.file.ID)
+				delete(transcodeQueue.queued, variantKey(it))
+				delete(transcodeQueue.inFlightItems, variantKey(it))
 				transcodeQueue.inFlight--
 				transcodeQueue.status.Completed++
 				transcodeQueue.status.Remaining--
@@ -345,7 +394,7 @@ func EnqueueSceneTranscode(ctx context.Context, scene models.Scene, device strin
 	plan := target.PlanTranscode(f, scene.SceneID)
 	added := enqueueTranscodes([]transcodeItem{{scene: scene, file: f, plan: plan, manual: true}}, true)
 	if added == 0 {
-		return f, plan, errors.New("this file is already in the transcode queue")
+		return f, plan, fmt.Errorf("already queued for %s", target.Label)
 	}
 	return f, plan, nil
 }

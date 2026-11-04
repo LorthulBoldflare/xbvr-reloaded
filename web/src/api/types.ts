@@ -551,6 +551,17 @@ export interface TranscodeQueueStatus {
   currentScene: string
 }
 
+export interface TranscodeQueueItem {
+  sceneId: string
+  scenePk: number
+  fileId: number
+  device: string
+  label: string
+  outFilename: string
+  manual: boolean
+  inFlight: boolean
+}
+
 export interface TranscodeSceneResponse {
   file_id: number
   filename: string
