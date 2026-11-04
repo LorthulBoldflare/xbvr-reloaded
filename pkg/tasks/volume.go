@@ -375,7 +375,7 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 					var fl models.File
 					fl, err = gorm.G[models.File](db).Where("path = ? AND filename = ?", filepath.Dir(path), filepath.Base(path)).First(ctx)
 
-					if errors.Is(err, gorm.ErrRecordNotFound) || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) || fl.VideoProfile == "" || fl.VideoPixFmt == "" {
+					if errors.Is(err, gorm.ErrRecordNotFound) || fl.VolumeID == 0 || fl.VideoDuration == 0 || fl.VideoProjection == "" || fl.Size != f.Size() || fl.OsHash == "" || needsCreationTimeRefresh(ctx, fl.CreatedTime) || fl.VideoProfile == "" || fl.VideoPixFmt == "" || fl.TranscodeStatus == 0 {
 						videoProcList = append(videoProcList, path)
 					}
 				}
@@ -490,6 +490,11 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 						}
 
 						fl.CalculateFramerate(ctx)
+
+						// Quest-target candidate classification (all probe
+						// fields incl. fps are populated by this point).
+						target, _ := models.TranscodeTargetForDevice(config.Config.Library.Transcoding.TargetDevice)
+						fl.TranscodeStatus = int(models.ClassifyFile(fl, target))
 					}
 				}
 

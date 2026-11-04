@@ -67,6 +67,10 @@ func (i TaskResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.GET("/preview/generate", i.previewGenerate)
 	r.GET("/preview/stop", i.previewStop)
 	r.GET("/preview/status", i.previewStatus)
+	r.GET("/transcode/run", i.transcodeRun)
+	r.GET("/transcode/stop", i.transcodeStop)
+	r.GET("/transcode/status", i.transcodeStatus)
+	r.GET("/transcode/scene/:scene-id", i.transcodeScene)
 	r.GET("/funscript/export-all", i.exportAllFunscripts)
 	r.GET("/funscript/export-new", i.exportNewFunscripts)
 	r.GET("/bundle/backup", i.backupBundle)
@@ -347,6 +351,72 @@ func (i TaskResource) previewStatus(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.previewStatus")
 	defer span.End()
 	c.JSON(http.StatusOK, tasks.GetPreviewQueueStatus(ctx))
+}
+
+func (i TaskResource) transcodeRun(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeRun")
+	defer span.End()
+	go func() {
+		ctx, span := DetachedSpan(ctx, "api.TaskResource.transcodeRun.worker")
+		defer span.End()
+		tasks.GenerateTranscodes(ctx, nil)
+	}()
+}
+
+func (i TaskResource) transcodeStop(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeStop")
+	defer span.End()
+	tasks.StopTranscodeGeneration(ctx)
+	c.Status(http.StatusOK)
+}
+
+func (i TaskResource) transcodeStatus(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeStatus")
+	defer span.End()
+	c.JSON(http.StatusOK, tasks.GetTranscodeQueueStatus(ctx))
+}
+
+// transcodeScene queues the transcode of a single scene's best candidate
+// (the largest non-transcode red/orange file) for an explicit target device
+// supplied via the ?device= query parameter — the manual trigger never
+// reads the config default. The path param is the string scene_id (same as
+// GET /api/scene/{id}); it is resolved via GetIfExist.
+func (i TaskResource) transcodeScene(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeScene")
+	defer span.End()
+	device := c.Query("device")
+	if device == "" {
+		APIError(c, http.StatusBadRequest, errors.New("a target device is required (?device=)"))
+		return
+	}
+	if _, ok := models.TranscodeTargetForDevice(device); !ok {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown target device %q", device))
+		return
+	}
+	sceneID := c.Param("scene-id")
+	var scene models.Scene
+	if err := scene.GetIfExist(ctx, sceneID); err != nil {
+		APIError(c, http.StatusNotFound, fmt.Errorf("scene not found: %s", sceneID))
+		return
+	}
+	file, plan, err := tasks.EnqueueSceneTranscode(ctx, scene, device)
+	if err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"file_id":         file.ID,
+		"filename":        file.Filename,
+		"output_filename": plan.OutFilename,
+		"device":          plan.Device,
+		"label":           plan.Label,
+		"width":           plan.Width,
+		"height":          plan.Height,
+	})
 }
 
 func (i TaskResource) scrapeJAVR(c *gin.Context) {

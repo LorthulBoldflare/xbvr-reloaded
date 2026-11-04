@@ -138,6 +138,29 @@ type ObjectConfig struct {
 			Resolution    int     `default:"400" json:"resolution"`
 			ExtraSnippet  bool    `default:"false" json:"extraSnippet"`
 		} `json:"preview"`
+		Transcoding struct {
+			// TargetDevice is one of models.TranscodeTargets().Device
+			// (metaquest2_high / metaquest2_medium / metaquest2_low /
+			// metaquest3) and drives both the per-file candidate
+			// classification and the cron/on-match transcode output profile.
+			// Transcoding is always enabled (classification + manual
+			// transcodes work regardless); this selects the default device.
+			TargetDevice string `default:"metaquest3" json:"targetDevice"`
+			// TranscodeOnMatch, when enabled, enqueues a transcode for a
+			// freshly-matched file if it is a red/orange candidate (duplicate
+			// transcodes are skipped by the output-exists check).
+			TranscodeOnMatch bool `default:"true" json:"transcodeOnMatch"`
+			// IgnoreAlpha drops the alpha channel during transcode (treats
+			// the source as opaque, using the fast nv12/p010le HW path).
+			// When false, alpha sources are transcoded with bgra to attempt
+			// preservation.
+			IgnoreAlpha bool `default:"false" json:"ignoreAlpha"`
+			// Concurrency is the number of ffmpeg transcodes to run in
+			// parallel. The HEVC hardware encoder parallelizes well (Apple
+			// VideoToolbox services multiple sessions concurrently); 3 is a
+			// good default, beyond which throughput plateaus.
+			Concurrency int `default:"3" json:"concurrency"`
+		} `json:"transcoding"`
 	} `json:"library"`
 	Cron struct {
 		RescrapeSchedule struct {
@@ -167,6 +190,15 @@ type ObjectConfig struct {
 			HourEnd         int  `default:"23" json:"hourEnd"`
 			RunAtStartDelay int  `default:"0" json:"runAtStartDelay"`
 		} `json:"previewSchedule"`
+		TranscodeSchedule struct {
+			Enabled         bool `default:"false" json:"enabled"`
+			HourInterval    int  `default:"2" json:"hourInterval"`
+			UseRange        bool `default:"false" json:"useRange"`
+			MinuteStart     int  `default:"0" json:"minuteStart"`
+			HourStart       int  `default:"0" json:"hourStart"`
+			HourEnd         int  `default:"23" json:"hourEnd"`
+			RunAtStartDelay int  `default:"0" json:"runAtStartDelay"`
+		} `json:"transcodeSchedule"`
 		ActorRescrapeSchedule struct {
 			Enabled         bool `default:"false" json:"enabled"`
 			HourInterval    int  `default:"12" json:"hourInterval"`

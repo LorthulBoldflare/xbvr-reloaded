@@ -163,6 +163,11 @@ export interface File {
   has_heatmap: boolean
   is_selected_script: boolean
   is_exported: boolean
+  // Quest-target candidate classification (0 none, 1 blue, 2 red, 3 orange,
+  // 4 green) — see lib/transcode.ts.
+  transcode_status: number
+  // Player-facing quality label set on transcoded variants; empty = derive.
+  display_name: string
 }
 
 export interface Volume {
@@ -486,6 +491,12 @@ export interface ObjectConfig {
       resolution: number
       extraSnippet: boolean
     }
+    transcoding: {
+      targetDevice: string
+      transcodeOnMatch: boolean
+      ignoreAlpha: boolean
+      concurrency: number
+    }
   }
   cron: Record<string, CronSchedule>
   storage: { match_ohash: boolean; video_ext: string[] }
@@ -529,6 +540,34 @@ export interface PreviewQueueStatus {
   completed: number
   remaining: number
   currentScene: string
+}
+
+export interface TranscodeQueueStatus {
+  running: boolean
+  stopping: boolean
+  total: number
+  completed: number
+  remaining: number
+  currentScene: string
+}
+
+export interface TranscodeSceneResponse {
+  file_id: number
+  filename: string
+  output_filename: string
+  device: string
+  label: string
+  width: number
+  height: number
+}
+
+export interface FFmpegInfo {
+  path: string
+  version: string
+  encoders: string[]
+  hwOffload: string
+  available: boolean
+  pixelFormats: { sdr: string; hdr: string; alpha: string } | null
 }
 
 export interface CollectorConfig {

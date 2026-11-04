@@ -1,7 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { api } from '../../api/client'
-import type { File, Scene } from '../../api/types'
+import type { File, Scene, TranscodeSceneResponse } from '../../api/types'
+import { useOptionsState } from '../../api/hooks'
+import { useToastStore } from '../../store/toasts'
 import { formatDate, humanizeSeconds, prettyBytes } from '../../lib/format'
+import { hasTranscodableCandidate, TRANSCODE_STATUS_META, TRANSCODE_TARGETS, transcodeTargetLabel } from '../../lib/transcode'
 import { useUIStore } from '../../store/ui'
 import { ExternalLinkIcon, GogglesIcon, PlayIcon, PulseIcon, SubtitlesIcon, TrashIcon } from '../../components/icons'
 
@@ -27,6 +31,10 @@ export function SceneFilesSection({
 }) {
   const queryClient = useQueryClient()
   const askConfirm = useUIStore((s) => s.askConfirm)
+  const toast = useToastStore.getState()
+  const { data: state } = useOptionsState()
+  const configDevice = state?.config?.library?.transcoding?.targetDevice
+  const [deviceOpen, setDeviceOpen] = useState(false)
   const files = [...(scene.file ?? [])].sort((a, b) => (a.type === 'video' ? -1 : b.type === 'video' ? 1 : 0))
 
   const invalidate = () => {
@@ -46,13 +54,59 @@ export function SceneFilesSection({
     mutationFn: (fileId: number) => api.delete(`/files/file/${fileId}`),
     onSuccess: invalidate
   })
+  const transcodeScene = useMutation({
+    mutationFn: (device: string) => api.get<TranscodeSceneResponse>(`/task/transcode/scene/${scene.scene_id}?device=${device}`),
+    onSuccess: (body, device) => {
+      toast.success(`Queued transcode (${TRANSCODE_TARGETS.find((t) => t.id === device)?.label ?? device}) → ${body?.output_filename ?? ''}`)
+    }
+  })
 
   if (files.length === 0) {
     return <div className="text-sm text-muted">No files matched to this scene.</div>
   }
 
+  const showTranscodeButton = hasTranscodableCandidate(files)
+
   return (
     <div className="space-y-1">
+      {showTranscodeButton && (
+        <div className="mb-1 flex items-center justify-end">
+          <div className="relative">
+            <button
+              onClick={() => setDeviceOpen((v) => !v)}
+              disabled={transcodeScene.isPending}
+              className="rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-accent-fg"
+              title="Transcode the largest non-transcode source file. Choose the target device — this never uses the config default."
+            >
+              Transcode to Optimize ▾
+            </button>
+            {deviceOpen && (
+              <div className="absolute right-0 z-20 mt-1 w-56 rounded-lg border border-line bg-surface-2 p-1 shadow-lg">
+                {TRANSCODE_TARGETS.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={async () => {
+                      setDeviceOpen(false)
+                      if (
+                        await askConfirm({
+                          title: 'Transcode this scene?',
+                          message: `Queues the largest source file for ${t.label} (HEVC Main 10, CRF 21). The output is written next to the source.`,
+                          confirmLabel: 'Transcode'
+                        })
+                      )
+                        transcodeScene.mutate(t.id)
+                    }}
+                    className={`block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-surface-3 ${t.id === configDevice ? 'text-accent' : 'text-fg'}`}
+                  >
+                    {t.label}
+                    {t.id === configDevice && <span className="float-right text-[10px] text-muted">default</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {files.map((f) => (
         <div key={f.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2">
           <span className="flex items-center gap-1 text-xs font-semibold uppercase text-muted">
@@ -62,6 +116,15 @@ export function SceneFilesSection({
             {f.type === 'subtitles' && <SubtitlesIcon />}
             {f.type}
           </span>
+          {f.type === 'video' && f.transcode_status > 1 && TRANSCODE_STATUS_META[f.transcode_status] && (
+            <span
+              title={`Playback on ${configDevice ? transcodeTargetLabel(configDevice) : 'target'}: ${TRANSCODE_STATUS_META[f.transcode_status].label}`}
+              className={`flex items-center gap-1 text-[11px] font-semibold ${TRANSCODE_STATUS_META[f.transcode_status].chip}`}
+            >
+              <span className={`inline-block h-2 w-2 rounded-full ${TRANSCODE_STATUS_META[f.transcode_status].dot}`} />
+              {f.display_name && <span className="text-muted">{f.display_name}</span>}
+            </span>
+          )}
           <span className="min-w-0 flex-1">
             <span className="block truncate font-mono text-xs">{f.filename}</span>
             <span className="block truncate text-[11px] text-muted">{f.path}</span>

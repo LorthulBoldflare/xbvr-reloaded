@@ -254,7 +254,7 @@ func (i HeresphereResource) getHeresphereFile(c *gin.Context) {
 
 	var media []HeresphereMedia
 	media = append(media, HeresphereMedia{
-		Name: fileEncodingLabel(0, 1, file),
+		Name: fileVariantLabel(0, 1, file),
 		Sources: []HeresphereSource{
 			{
 				Resolution:   StringOrInt(resolution),
@@ -377,7 +377,7 @@ func (i HeresphereResource) getHeresphereScene(c *gin.Context) {
 		}
 
 		mediafile := HeresphereMedia{
-			Name: fileEncodingLabel(i, len(videoFiles), file),
+			Name: fileVariantLabel(i, len(videoFiles), file),
 			Sources: []HeresphereSource{
 				{
 					Resolution:   StringOrInt(resolution),

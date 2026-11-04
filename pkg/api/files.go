@@ -17,6 +17,7 @@ import (
 	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"github.com/xbapps/xbvr/pkg/tasks"
 	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
@@ -271,6 +272,17 @@ func MatchFileToScene(ctx context.Context, sceneID string, fileID uint) (retErr 
 
 	// Finally, update scene available/accessible status
 	scene.UpdateStatus(ctx)
+
+	// "Transcode on Match": if enabled and the matched file is a red/orange
+	// candidate, enqueue a transcode for it (duplicate outputs are skipped
+	// by the executor). Detached so the match response is not delayed.
+	if f.ID != 0 {
+		go func(scene models.Scene, file models.File) {
+			ctx, span := DetachedSpan(ctx, "api.MatchFileToScene.transcodeOnMatch")
+			defer span.End()
+			tasks.EnqueueTranscodeOnMatch(ctx, scene, file)
+		}(scene, f)
+	}
 
 	return nil
 }

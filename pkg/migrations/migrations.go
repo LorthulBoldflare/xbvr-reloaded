@@ -2514,6 +2514,14 @@ func Migrate(ctx context.Context, migrateTo string) {
 				return tx.AutoMigrate(&models.File{})
 			},
 		},
+		{
+			ID: "0091-add-file-transcode-status",
+			Migrate: func(tx *gorm.DB) error {
+				// Quest-target transcode candidate classification (int enum)
+				// plus the player-facing display name for transcoded variants.
+				return tx.AutoMigrate(&models.File{})
+			},
+		},
 	}
 
 	if err := migrateLedger(ctx, db, migrateTo, migrations); err != nil {

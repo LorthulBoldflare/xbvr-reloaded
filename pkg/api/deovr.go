@@ -373,7 +373,7 @@ func (i DeoVRResource) getDeoFile(c *gin.Context) {
 	width := file.VideoWidth
 	var sources []DeoSceneEncoding
 	sources = append(sources, DeoSceneEncoding{
-		Name: fileEncodingLabel(0, 1, file),
+		Name: fileVariantLabel(0, 1, file),
 		VideoSources: []DeoSceneVideoSource{
 			{
 				Resolution:   height,
@@ -505,7 +505,7 @@ func buildDeoScenePayload(ctx context.Context, sceneID string, baseURL string) (
 		height := file.VideoHeight
 		width := file.VideoWidth
 		source := DeoSceneEncoding{
-			Name: fileEncodingLabel(i, len(videoFiles), file),
+			Name: fileVariantLabel(i, len(videoFiles), file),
 			VideoSources: []DeoSceneVideoSource{
 				{
 					Resolution:   height,

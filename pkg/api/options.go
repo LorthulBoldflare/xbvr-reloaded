@@ -168,6 +168,13 @@ type GetFunscriptCountResponse struct {
 	Updated int64 `json:"updated"`
 }
 
+type RequestSaveOptionsTranscoding struct {
+	TargetDevice     string `json:"targetDevice"`
+	TranscodeOnMatch  bool   `json:"transcodeOnMatch"`
+	IgnoreAlpha      bool   `json:"ignoreAlpha"`
+	Concurrency      int    `json:"concurrency"`
+}
+
 type RequestSaveOptionsTaskSchedule struct {
 	RescrapeEnabled      bool `json:"rescrapeEnabled"`
 	RescrapeHourInterval int  `json:"rescrapeHourInterval"`
@@ -214,6 +221,14 @@ type RequestSaveOptionsTaskSchedule struct {
 	LinkScenesHourStart    int  `json:"linkScenesHourStart"`
 	LinkScenesHourEnd      int  `json:"linkScenesHourEnd"`
 	LinkScenesStartDelay   int  `json:"linkScenesStartDelay"`
+
+	TranscodeEnabled      bool `json:"transcodeEnabled"`
+	TranscodeHourInterval int  `json:"transcodeHourInterval"`
+	TranscodeUseRange     bool `json:"transcodeUseRange"`
+	TranscodeMinuteStart  int  `json:"transcodeMinuteStart"`
+	TranscodeHourStart    int  `json:"transcodeHourStart"`
+	TranscodeHourEnd      int  `json:"transcodeHourEnd"`
+	TranscodeStartDelay   int  `json:"transcodeStartDelay"`
 }
 type RequestSaveSiteMatchParams struct {
 	SiteId      string                   `json:"site"`
@@ -296,6 +311,10 @@ func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
 	// "Previews" section endpoints
 	r.PUT("/previews", i.saveOptionsPreviews)
 	r.POST("/previews/test", i.generateTestPreview)
+
+	// "Transcoding" section endpoint
+	r.PUT("/transcoding", i.saveOptionsTranscoding)
+	r.GET("/transcoding/ffmpeg-info", i.getTranscodingFFmpegInfo)
 
 	// Task schedule
 	r.POST("/task-schedule", i.saveOptionsTaskSchedule)
@@ -1021,6 +1040,46 @@ func (i ConfigResource) saveOptionsPreviews(c *gin.Context) {
 	c.JSON(http.StatusOK, r)
 }
 
+func (i ConfigResource) saveOptionsTranscoding(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsTranscoding")
+	defer span.End()
+	var r RequestSaveOptionsTranscoding
+	if err := c.ShouldBindJSON(&r); err != nil {
+		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
+		return
+	}
+	// Reject an unknown device key so a typo can't silently fall back to the
+	// Quest 3 default and reclassify the whole library against the wrong caps.
+	if _, ok := models.TranscodeTargetForDevice(r.TargetDevice); !ok {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown target device %q", r.TargetDevice))
+		return
+	}
+
+	previous := config.Config.Library.Transcoding.TargetDevice
+	config.Config.Library.Transcoding.TargetDevice = r.TargetDevice
+	config.Config.Library.Transcoding.TranscodeOnMatch = r.TranscodeOnMatch
+	config.Config.Library.Transcoding.IgnoreAlpha = r.IgnoreAlpha
+	if r.Concurrency < 1 {
+		r.Concurrency = 1
+	}
+	config.Config.Library.Transcoding.Concurrency = r.Concurrency
+	config.SaveConfig(ctx)
+
+	// A device change moves files between tiers (e.g. L6.1 is orange on
+	// quest2-high but red on quest2-medium); recompute the stored enum without
+	// a full rescan, detached so the response is not blocked.
+	if r.TargetDevice != previous {
+		go func() {
+			ctx, span := DetachedSpan(ctx, "api.ConfigResource.saveOptionsTranscoding.reclassify")
+			defer span.End()
+			tasks.ReclassifyTranscodeStatuses(ctx)
+		}()
+	}
+
+	c.JSON(http.StatusOK, r)
+}
+
 func (i ConfigResource) generateTestPreview(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.generateTestPreview")
@@ -1141,6 +1200,9 @@ func (i ConfigResource) saveOptionsTaskSchedule(c *gin.Context) {
 	if r.PreviewHourEnd > 23 {
 		r.PreviewHourEnd -= 24
 	}
+	if r.TranscodeHourEnd > 23 {
+		r.TranscodeHourEnd -= 24
+	}
 
 	config.Config.Cron.RescrapeSchedule.Enabled = r.RescrapeEnabled
 	config.Config.Cron.RescrapeSchedule.HourInterval = r.RescrapeHourInterval
@@ -1190,9 +1252,27 @@ func (i ConfigResource) saveOptionsTaskSchedule(c *gin.Context) {
 	config.Config.Cron.LinkScenesSchedule.HourEnd = r.LinkScenesHourEnd
 	config.Config.Cron.LinkScenesSchedule.RunAtStartDelay = r.LinkScenesStartDelay
 
+	config.Config.Cron.TranscodeSchedule.Enabled = r.TranscodeEnabled
+	config.Config.Cron.TranscodeSchedule.HourInterval = r.TranscodeHourInterval
+	config.Config.Cron.TranscodeSchedule.UseRange = r.TranscodeUseRange
+	config.Config.Cron.TranscodeSchedule.MinuteStart = r.TranscodeMinuteStart
+	config.Config.Cron.TranscodeSchedule.HourStart = r.TranscodeHourStart
+	config.Config.Cron.TranscodeSchedule.HourEnd = r.TranscodeHourEnd
+	config.Config.Cron.TranscodeSchedule.RunAtStartDelay = r.TranscodeStartDelay
+
 	config.SaveConfig(ctx)
 
 	c.JSON(http.StatusOK, r)
+}
+
+// getTranscodingFFmpegInfo reports the resolved ffmpeg binary, its version,
+// the available HEVC encoders, and the hardware offload chosen for the
+// settings UI.
+func (i ConfigResource) getTranscodingFFmpegInfo(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getTranscodingFFmpegInfo")
+	defer span.End()
+	c.JSON(http.StatusOK, tasks.GetFFmpegInfo(ctx))
 }
 
 func (i ConfigResource) getDefaultCuepoints(c *gin.Context) {

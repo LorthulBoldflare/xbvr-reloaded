@@ -50,6 +50,14 @@ type File struct {
 	VideoProjection      string  `json:"projection" xbvrbackup:"projection"`
 	HasAlpha             bool    `json:"has_alpha" xbvrbackup:"has_alpha"`
 
+	// TranscodeStatus is the Quest-target candidate classification
+	// (models.TranscodeStatus: 0 none, 1 blue, 2 red, 3 orange, 4 green),
+	// computed at scan time against the configured target device.
+	TranscodeStatus int `json:"transcode_status" xbvrbackup:"transcode_status"`
+	// DisplayName is the player-facing quality label (e.g. "Quest 2 high
+	// (3072p)") set on transcoded variants; empty = derive from encoding.
+	DisplayName string `json:"display_name" xbvrbackup:"display_name"`
+
 	HasHeatmap          bool `json:"has_heatmap" xbvrbackup:"-"`
 	IsSelectedScript    bool `json:"is_selected_script" xbvrbackup:"is_selected_script"`
 	IsExported          bool `json:"is_exported" xbvrbackup:"-"`

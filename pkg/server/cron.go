@@ -23,6 +23,7 @@ var previewTask cron.EntryID
 var actorScrapeTask cron.EntryID
 var stashdbScrapeTask cron.EntryID
 var linkScenesTask cron.EntryID
+var transcodeTask cron.EntryID
 
 func SetupCron(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "server.SetupCron")
@@ -79,6 +80,9 @@ func SetupCron(ctx context.Context) {
 	if config.Config.Cron.LinkScenesSchedule.Enabled {
 		linkScenesTask = addCron("Link Scenes", config.CronSchedule(config.Config.Cron.LinkScenesSchedule), func() { linkScenesCron(ctx) })
 	}
+	if config.Config.Cron.TranscodeSchedule.Enabled {
+		transcodeTask = addCron("Transcoding", config.CronSchedule(config.Config.Cron.TranscodeSchedule), func() { transcodeCron(ctx) })
+	}
 	cronInstance.Start()
 
 	go func() {
@@ -110,6 +114,9 @@ func SetupCron(ctx context.Context) {
 	if config.Config.Cron.LinkScenesSchedule.RunAtStartDelay > 0 {
 		time.AfterFunc(time.Duration(config.Config.Cron.LinkScenesSchedule.RunAtStartDelay)*time.Minute, func() { linkScenesCron(ctx) })
 	}
+	if config.Config.Cron.TranscodeSchedule.RunAtStartDelay > 0 {
+		time.AfterFunc(time.Duration(config.Config.Cron.TranscodeSchedule.RunAtStartDelay)*time.Minute, func() { transcodeCron(ctx) })
+	}
 
 	slog.InfoContext(ctx, "Next Rescrape Task at "+fmt.Sprint(cronInstance.Entry(rescrapTask).Next))
 	slog.InfoContext(ctx, "Next Rescan Task at "+fmt.Sprint(cronInstance.Entry(rescanTask).Next))
@@ -117,6 +124,7 @@ func SetupCron(ctx context.Context) {
 	slog.InfoContext(ctx, "Next Actor Rescripe Task at "+fmt.Sprint(cronInstance.Entry(actorScrapeTask).Next))
 	slog.InfoContext(ctx, "Next Stashdb Rescrape Task at "+fmt.Sprint(cronInstance.Entry(stashdbScrapeTask).Next))
 	slog.InfoContext(ctx, "Next Link Scenes Task at "+fmt.Sprint(cronInstance.Entry(linkScenesTask).Next))
+	slog.InfoContext(ctx, "Next Transcoding Task at "+fmt.Sprint(cronInstance.Entry(transcodeTask).Next))
 }
 
 // newCronSpan starts the trace for one cron job execution. The cron schedule
@@ -191,6 +199,28 @@ func generatePreviewCron(ctx context.Context) {
 		}
 	}
 	slog.InfoContext(ctx, "Next Preview Generation Task at "+fmt.Sprint(cronInstance.Entry(previewTask).Next))
+}
+
+var transcodeInProgress = false
+
+func transcodeCron(ctx context.Context) {
+	ctx, span := newCronSpan(ctx, "server.transcodeCron")
+	defer span.End()
+	if !session.HasActiveSession(ctx) || !transcodeInProgress {
+		transcodeInProgress = true
+		defer func() {
+			transcodeInProgress = false
+		}()
+
+		if !config.Config.Cron.TranscodeSchedule.UseRange {
+			tasks.GenerateTranscodes(ctx, nil)
+		} else {
+			endTime := calcEndTime(ctx, config.Config.Cron.TranscodeSchedule.HourStart, config.Config.Cron.TranscodeSchedule.HourEnd, config.Config.Cron.TranscodeSchedule.MinuteStart)
+			slog.InfoContext(ctx, "Transcoding will stop at "+fmt.Sprint(endTime))
+			tasks.GenerateTranscodes(ctx, &endTime)
+		}
+	}
+	slog.InfoContext(ctx, "Next Transcoding Task at "+fmt.Sprint(cronInstance.Entry(transcodeTask).Next))
 }
 func formatCronSchedule(ctx context.Context, schedule config.CronSchedule) string {
 	ctx,

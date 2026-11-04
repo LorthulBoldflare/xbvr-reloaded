@@ -48,6 +48,16 @@ func encodingSpecParts(f models.File) []string {
 	return parts
 }
 
+// fileVariantLabel returns the player-facing label for a variant source,
+// preferring the explicit DisplayName stored on transcoded outputs (e.g.
+// "Quest 2 high (3072p)") and falling back to the encoding-derived label.
+func fileVariantLabel(i, n int, f models.File) string {
+	if f.DisplayName != "" {
+		return f.DisplayName
+	}
+	return fileEncodingLabel(i, n, f)
+}
+
 // fileEncodingLabel builds the player-facing picker label for file i of n
 // (1-based), e.g. "File 1/2 · 4096p · HEVC Main L6.1 · 8-bit · 62.6 Mb/s · 13 GB".
 func fileEncodingLabel(i, n int, f models.File) string {

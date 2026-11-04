@@ -11,6 +11,7 @@ const SCHEDULES: { key: string; label: string; disabledNote?: (state: ReturnType
   { key: 'rescrapeSchedule', label: 'Rescrape' },
   { key: 'rescanSchedule', label: 'Rescan' },
   { key: 'previewSchedule', label: 'Preview generation' },
+  { key: 'transcodeSchedule', label: 'Transcoding' },
   { key: 'actorRescrapeSchedule', label: 'Actor rescrape' },
   {
     key: 'stashdbRescrapeSchedule',
@@ -20,7 +21,7 @@ const SCHEDULES: { key: string; label: string; disabledNote?: (state: ReturnType
   { key: 'linkScenesSchedule', label: 'Link scenes' }
 ]
 
-// Six cron schedules with an identical control set. Note: schedule changes
+// Seven cron schedules with an identical control set. Note: schedule changes
 // require a restart to take effect (same as the old UI).
 export function SchedulesSection() {
   const { data: state } = useOptionsState()

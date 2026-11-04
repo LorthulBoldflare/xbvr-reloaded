@@ -25,3 +25,4 @@ mise.local.toml
 /bin/
 /devnotes.md
 /.playwright-mcp
+opencode*

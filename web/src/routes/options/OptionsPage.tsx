@@ -7,6 +7,7 @@ const lazySection = <T extends Record<string, ComponentType>>(loader: () => Prom
 const FilesSection = lazySection(() => import('./sections/FilesSection'), 'FilesSection')
 const StorageSection = lazySection(() => import('./sections/StorageSection'), 'StorageSection')
 const PreviewsSection = lazySection(() => import('./sections/PreviewsSection'), 'PreviewsSection')
+const TranscodingSection = lazySection(() => import('./sections/TranscodingSection'), 'TranscodingSection')
 const CacheSection = lazySection(() => import('./sections/CacheSection'), 'CacheSection')
 const SchedulesSection = lazySection(() => import('./sections/SchedulesSection'), 'SchedulesSection')
 const ScrapersSection = lazySection(() => import('./sections/ScrapersSection'), 'ScrapersSection')
@@ -26,6 +27,7 @@ const GROUPS: { name: string; sections: { id: string; label: string; component: 
       { id: 'files', label: 'Files', component: () => <FilesSection /> },
       { id: 'storage', label: 'Storage', component: () => <StorageSection /> },
       { id: 'previews', label: 'Previews', component: () => <PreviewsSection /> },
+      { id: 'transcoding', label: 'Transcoding', component: () => <TranscodingSection /> },
       { id: 'cache', label: 'Cache', component: () => <CacheSection /> },
       { id: 'schedules', label: 'Task Schedules', component: () => <SchedulesSection /> }
     ]

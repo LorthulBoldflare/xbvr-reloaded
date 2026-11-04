@@ -2,9 +2,11 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { useOptionsState } from '../api/hooks'
 import type { AlternateSource, Scene, WebOptions } from '../api/types'
 import { getImageURL, altSourceIconContext, sceneContext } from '../lib/image'
 import { formatDate, safeHref } from '../lib/format'
+import { sceneTranscodeStatus, TRANSCODE_STATUS_META, transcodeTargetLabel } from '../lib/transcode'
 import { SceneFlagButtons, useSceneToggle } from './SceneFlagButtons'
 import {
   BookmarkIcon, ClockIcon, CloudOffIcon, CuepointIcon, EyeIcon, FileIcon, GogglesIcon, HeartIcon, LinkIcon, PlayIcon, PulseIcon, StarIcon, StorageOffIcon, SubtitlesIcon
@@ -78,6 +80,7 @@ export const SceneCard = memo(function SceneCard({
   const hoverTimer = useRef<number | null>(null)
   const queryClient = useQueryClient()
   const toggle = useSceneToggle()
+  const { data: state } = useOptionsState()
 
   useEffect(
     () => () => {
@@ -114,6 +117,9 @@ export const SceneCard = memo(function SceneCard({
   const scriptFiles = files.filter((f) => f.type === 'script')
   const hspCount = files.filter((f) => f.type === 'hsp').length
   const subCount = files.filter((f) => f.type === 'subtitles').length
+  const tStatus = sceneTranscodeStatus(files)
+  const tMeta = TRANSCODE_STATUS_META[tStatus]
+  const tDevice = state?.config?.library?.transcoding?.targetDevice
 
   // Fixed 16:9 card frame; content fills the width, keeps its natural
   // proportions, and is vertically centered (overflow cropped).
@@ -229,6 +235,11 @@ export const SceneCard = memo(function SceneCard({
 
         {/* top-right: info badges, watched, rating, watchlist + favourite toggles */}
         <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
+          {tMeta && (
+            <Badge title={`Playback on ${tDevice ? transcodeTargetLabel(tDevice) : 'target'}: ${tMeta.label}`}>
+              <span className={`inline-block h-2 w-2 rounded-full ${tMeta.dot}`} />
+            </Badge>
+          )}
           {videoCount > 1 && !scene.is_multipart && (
             <Badge title={`${videoCount} video files`}>
               <FileIcon /> {videoCount}

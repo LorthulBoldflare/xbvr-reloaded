@@ -1,0 +1,159 @@
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { api } from '../../../api/client'
+import type { FFmpegInfo, TranscodeQueueStatus } from '../../../api/types'
+import { useOptionsState } from '../../../api/hooks'
+import { useToastStore } from '../../../store/toasts'
+import { Toggle } from '../../../components/Toggle'
+import { SectionCard, Field, SaveButton, btnCls, inputCls } from '../common'
+import { TRANSCODE_TARGETS } from '../../../lib/transcode'
+
+// Transcoding settings + ffmpeg info + queue control. Transcoding is always
+// enabled (classification + manual transcodes work regardless); this selects
+// the default target device, the on-match auto-enqueue toggle, and exposes
+// the cron schedule under Task Schedules.
+export function TranscodingSection() {
+  const { data: state } = useOptionsState()
+  const toast = useToastStore.getState()
+
+  const { data: status } = useQuery({
+    queryKey: ['transcodeStatus'],
+    queryFn: () => api.get<TranscodeQueueStatus>('/task/transcode/status'),
+    refetchInterval: (query) => ((query.state.data as TranscodeQueueStatus | undefined)?.running ?? false) ? 2000 : false
+  })
+  const q = status
+
+  const { data: ffmpeg } = useQuery({
+    queryKey: ['transcodeFfmpegInfo'],
+    queryFn: () => api.get<FFmpegInfo>('/options/transcoding/ffmpeg-info'),
+    staleTime: 60 * 1000
+  })
+
+  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false, concurrency: 3 })
+
+  useEffect(() => {
+    if (state?.config?.library?.transcoding) setForm(state.config.library.transcoding)
+  }, [state?.config?.library?.transcoding])
+
+  const save = useMutation({
+    mutationFn: () => api.put('/options/transcoding', form),
+    onSuccess: () => toast.success('Transcoding settings saved — a restart is required for schedule changes to take effect')
+  })
+
+  const selected = TRANSCODE_TARGETS.find((t) => t.id === form.targetDevice)
+
+  return (
+    <div className="space-y-4">
+      <SectionCard title="Transcoding">
+        <div className="grid max-w-lg grid-cols-1 gap-3">
+          <Field label="Default target device">
+            <select
+              value={form.targetDevice}
+              onChange={(e) => setForm({ ...form, targetDevice: e.target.value })}
+              className={inputCls}
+            >
+              {TRANSCODE_TARGETS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Toggle
+            checked={form.transcodeOnMatch}
+            onChange={(v) => setForm({ ...form, transcodeOnMatch: v })}
+            label="Transcode on Match — enqueue a transcode when a file is matched to a scene (if it is a red/orange candidate)"
+          />
+          <Toggle
+            checked={form.ignoreAlpha}
+            onChange={(v) => setForm({ ...form, ignoreAlpha: v })}
+            label="Ignore alpha on transcodes — drop the alpha channel (treat sources as opaque, fast nv12/p010le path). When off, alpha sources use bgra to attempt preservation."
+          />
+          <Field label={`Parallel transcodes: ${form.concurrency}`}>
+            <input
+              type="range"
+              min={1}
+              max={8}
+              value={form.concurrency}
+              onChange={(e) => setForm({ ...form, concurrency: Number(e.target.value) })}
+              className="w-full"
+            />
+          </Field>
+          <p className="text-xs text-muted">
+            Files are classified (red / orange / green) against this device. Manual transcodes pick their own device at
+            the button; the cron schedule lives in <em>Task Schedules</em>.
+          </p>
+        </div>
+        <div className="mt-3">
+          <SaveButton onClick={() => save.mutate()} pending={save.isPending} />
+        </div>
+      </SectionCard>
+
+      <SectionCard title="ffmpeg">
+        {ffmpeg?.available ? (
+          <div className="space-y-1 text-xs text-muted">
+            <div><span className="text-fg">Binary:</span> <code className="font-mono">{ffmpeg.path}</code></div>
+            <div><span className="text-fg">Version:</span> ffmpeg {ffmpeg.version}</div>
+            <div><span className="text-fg">HEVC encoders:</span> {ffmpeg.encoders.join(', ') || 'none'}</div>
+            <div><span className="text-fg">Hardware offload:</span> {ffmpeg.hwOffload}</div>
+            {ffmpeg.pixelFormats && (
+              <div className="mt-1 grid grid-cols-1 gap-0.5 rounded border border-line bg-surface-3 p-2">
+                <div className="text-fg font-semibold">Pixel formats (HW-native)</div>
+                <div><span className="text-muted">SDR (8-bit):</span> <code>{ffmpeg.pixelFormats.sdr}</code></div>
+                <div><span className="text-muted">HDR / 10-bit:</span> <code>{ffmpeg.pixelFormats.hdr}</code></div>
+                <div><span className="text-muted">Alpha:</span> <code>{ffmpeg.pixelFormats.alpha}</code></div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-danger">ffmpeg was not found — transcoding is unavailable.</div>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Target output profile">
+        {selected && (
+          <div className="space-y-1 text-xs text-muted">
+            <div><span className="text-fg">Codec:</span> H.265/HEVC, Main (8-bit) / Main 10 (10-bit)</div>
+            <div><span className="text-fg">Pixel formats:</span> {ffmpeg?.pixelFormats ? `SDR ${ffmpeg.pixelFormats.sdr}, HDR ${ffmpeg.pixelFormats.hdr}, alpha ${ffmpeg.pixelFormats.alpha}` : 'yuv420p / yuv420p10le'}</div>
+            <div><span className="text-fg">Rate control:</span> CRF 21, preset slow (libx265) / quality-equivalent (HW)</div>
+            <div><span className="text-fg">Framerate:</span> kept as-is (halved only as a level-driven tradeoff for medium/low)</div>
+            <div><span className="text-fg">Alpha:</span> {form.ignoreAlpha ? 'dropped (ignore alpha on)' : 'preserved via bgra when present (best-effort)'}</div>
+            <div><span className="text-fg">Audio:</span> AAC passthrough when already AAC, else AAC 256 kb/s</div>
+            <div><span className="text-fg">Width:</span> multiple of 512, capped to the device limit</div>
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Queue">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => api.get('/task/transcode/run').then(() => toast.info('Transcode queue started'))}
+            className={btnCls}
+          >
+            Start
+          </button>
+          <button
+            onClick={() => api.get('/task/transcode/stop').then(() => toast.info('Stopping…'))}
+            className={btnCls}
+          >
+            Stop
+          </button>
+          {q && (
+            <span className="text-sm text-muted">
+              {q.running
+                ? `Running: ${q.completed}/${q.total} (${q.currentScene})`
+                : q.stopping
+                  ? 'Stopping…'
+                  : 'Not running'}
+            </span>
+          )}
+        </div>
+        {q && q.total > 0 && (
+          <div className="mt-2 h-2 max-w-md overflow-hidden rounded-full bg-surface-3">
+            <div className="h-full bg-accent transition-all" style={{ width: `${(q.completed / q.total) * 100}%` }} />
+          </div>
+        )}
+      </SectionCard>
+    </div>
+  )
+}
