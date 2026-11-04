@@ -155,6 +155,11 @@ type ObjectConfig struct {
 			// When false, alpha sources are transcoded with bgra to attempt
 			// preservation.
 			IgnoreAlpha bool `default:"false" json:"ignoreAlpha"`
+			// Scaler selects the software downscale filter used when the plan
+			// reduces resolution (the `flags=` value passed to the scale
+			// filter). Use one of the values in TranscodeScalers() (e.g.
+			// "lanczos" / "bilinear"). Defaults to "lanczos".
+			Scaler string `default:"lanczos" json:"scaler"`
 			// Concurrency is the number of ffmpeg transcodes to run in
 			// parallel. The HEVC hardware encoder parallelizes well (Apple
 			// VideoToolbox services multiple sessions concurrently); 3 is a

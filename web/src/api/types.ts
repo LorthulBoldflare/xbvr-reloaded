@@ -496,6 +496,7 @@ export interface ObjectConfig {
       transcodeOnMatch: boolean
       ignoreAlpha: boolean
       concurrency: number
+      scaler: string
     }
   }
   cron: Record<string, CronSchedule>
@@ -576,6 +577,11 @@ export interface TranscodeSceneResponse {
   height: number
 }
 
+export interface ScalerInfo {
+  value: string
+  display: string
+}
+
 export interface FFmpegInfo {
   path: string
   version: string
@@ -583,6 +589,7 @@ export interface FFmpegInfo {
   hwOffload: string
   available: boolean
   pixelFormats: { sdr: string; hdr: string; alpha: string } | null
+  scalers?: ScalerInfo[]
 }
 
 export interface CollectorConfig {

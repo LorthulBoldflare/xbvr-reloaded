@@ -3,6 +3,7 @@ package tasks
 import (
 	"testing"
 
+	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -127,4 +128,109 @@ func TestTranscodeQueueFreshRunMode(t *testing.T) {
 		t.Fatalf("auto-started run must be processAll=true")
 	}
 	resetTranscodeQueueForTest()
+}
+
+func TestHevcRateControlArgs(t *testing.T) {
+	// Verifies the rate-control math in hevcRateControlArgs against the
+	// documented examples. Factor = (outW*outH*outFPS)/(srcW*srcH*srcFPS);
+	// target = srcBitrate*factor; ceiling = min(srcBitrate, target*2);
+	// bufsize = ceiling*1.5.
+	cases := []struct {
+		name string
+		src  models.File
+		plan models.TranscodePlan
+		want []string
+	}{
+		{
+			// 1024x512@120 at 60Mbps -> 1024x512@60: factor 0.5 -> 30M/60M/90M.
+			name: "halve-fps",
+			src:  models.File{VideoWidth: 1024, VideoHeight: 512, VideoAvgFrameRateVal: 120, VideoBitRate: 60_000_000},
+			plan: models.TranscodePlan{Width: 1024, Height: 512, FPS: 60},
+			want: []string{"-b:v", "30000K", "-maxrate", "60000K", "-bufsize", "90000K"},
+		},
+		{
+			// 8192x4096@60 at 83Mbps -> 4096x2048@60: factor 0.25 -> ~21M/42M/63M.
+			name: "quarter-pixels",
+			src:  models.File{VideoWidth: 8192, VideoHeight: 4096, VideoAvgFrameRateVal: 60, VideoBitRate: 83_000_000},
+			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
+			want: []string{"-b:v", "20750K", "-maxrate", "41500K", "-bufsize", "62250K"},
+		},
+		{
+			// No downscale, same fps: bitrate unchanged.
+			name: "unchanged",
+			src:  models.File{VideoWidth: 4096, VideoHeight: 2048, VideoAvgFrameRateVal: 60, VideoBitRate: 12_000_000},
+			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
+			want: []string{"-b:v", "12000K", "-maxrate", "12000K", "-bufsize", "18000K"},
+		},
+		{
+			// Source bitrate unknown -> no rate-control flags.
+			name: "no-bitrate",
+			src:  models.File{VideoWidth: 8192, VideoHeight: 4096, VideoAvgFrameRateVal: 60, VideoBitRate: 0},
+			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
+			want: nil,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := hevcRateControlArgs(t.Context(), c.src, c.plan)
+			if c.want == nil {
+				if got != nil {
+					t.Fatalf("expected nil, got %v", got)
+				}
+				return
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+			for i := range got {
+				if got[i] != c.want[i] {
+					t.Fatalf("got %v, want %v", got, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestTranscodeScalers(t *testing.T) {
+	// The scaler list must always offer lanczos (the default) and the values
+	// must be the literal libswscale flags= names.
+	values := []string{}
+	for _, s := range transcodeScalers() {
+		values = append(values, s.Value)
+		if s.Display == "" {
+			t.Fatalf("scaler %q has empty display text", s.Value)
+		}
+	}
+	if !IsValidTranscodeScaler("lanczos") {
+		t.Fatalf("lanczos must remain a valid scaler (and is the documented default); got %v", values)
+	}
+	if IsValidTranscodeScaler("not-a-scaler") {
+		t.Fatalf("unknown scaler must be rejected")
+	}
+	if effectiveTranscodeScaler() != "lanczos" {
+		t.Fatalf("default effective scaler should be lanczos, got %q", effectiveTranscodeScaler())
+	}
+}
+
+func TestScalerFilterArgs(t *testing.T) {
+	// The scaler filter chain should honor the configured scaler in the scale
+	// filter, apply the plan's fps filter, and end with the encoder's pixfmt.
+	config.Config.Library.Transcoding.Scaler = "bilinear"
+	t.Cleanup(func() { config.Config.Library.Transcoding.Scaler = "lanczos" })
+
+	plan := models.TranscodePlan{
+		Width: 4096, Height: 2048, Downscale: true, FPSFilter: "framestep=2",
+	}
+	got := scalerFilterArgs(plan, "p010le")
+	want := "scale=4096:2048:flags=bilinear,framestep=2,format=p010le"
+	if got != want {
+		t.Fatalf("scalerFilterArgs:\n got %q\nwant %q", got, want)
+	}
+
+	// No downscale, no fps filter -> only the format.
+	plan = models.TranscodePlan{Width: 8192, Height: 4096, Downscale: false}
+	if got := scalerFilterArgs(plan, "nv12"); got != "format=nv12" {
+		t.Fatalf("no-downscale chain: got %q", got)
+	}
 }

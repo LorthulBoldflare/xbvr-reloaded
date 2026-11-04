@@ -41,7 +41,7 @@ export function TranscodingSection() {
     staleTime: 60 * 1000
   })
 
-  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false, concurrency: 3 })
+  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false, concurrency: 3, scaler: 'lanczos' })
 
   useEffect(() => {
     if (state?.config?.library?.transcoding) setForm(state.config.library.transcoding)
@@ -70,6 +70,23 @@ export function TranscodingSection() {
                 </option>
               ))}
             </select>
+          </Field>
+          <Field label="Downscale scaler">
+            <select
+              value={form.scaler}
+              onChange={(e) => setForm({ ...form, scaler: e.target.value })}
+              className={inputCls}
+            >
+              {(ffmpeg?.scalers ?? []).map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.display}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-muted">
+              The algorithm used when a file must be reduced in resolution. Bilinear is fastest but softens edges; bicubic
+              balances speed and sharpness; lanczos is sharpest but slowest.
+            </p>
           </Field>
           <Toggle
             checked={form.transcodeOnMatch}
@@ -127,7 +144,7 @@ export function TranscodingSection() {
           <div className="space-y-1 text-xs text-muted">
             <div><span className="text-fg">Codec:</span> H.265/HEVC, Main (8-bit) / Main 10 (10-bit)</div>
             <div><span className="text-fg">Pixel formats:</span> {ffmpeg?.pixelFormats ? `SDR ${ffmpeg.pixelFormats.sdr}, HDR ${ffmpeg.pixelFormats.hdr}, alpha ${ffmpeg.pixelFormats.alpha}` : 'yuv420p / yuv420p10le'}</div>
-            <div><span className="text-fg">Rate control:</span> CRF 21, preset slow (libx265) / quality-equivalent (HW)</div>
+            <div><span className="text-fg">Rate control:</span> ABR — target/ceiling/buffer scaled from the source pixel-rate (libx265 and HW encoders)</div>
             <div><span className="text-fg">Framerate:</span> kept as-is (halved only as a level-driven tradeoff for medium/low)</div>
             <div><span className="text-fg">Alpha:</span> {form.ignoreAlpha ? 'dropped (ignore alpha on)' : 'preserved via bgra when present (best-effort)'}</div>
             <div><span className="text-fg">Audio:</span> AAC passthrough when already AAC, else AAC 256 kb/s</div>

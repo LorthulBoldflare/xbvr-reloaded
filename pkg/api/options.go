@@ -173,6 +173,7 @@ type RequestSaveOptionsTranscoding struct {
 	TranscodeOnMatch  bool   `json:"transcodeOnMatch"`
 	IgnoreAlpha      bool   `json:"ignoreAlpha"`
 	Concurrency      int    `json:"concurrency"`
+	Scaler           string `json:"scaler"`
 }
 
 type RequestSaveOptionsTaskSchedule struct {
@@ -1064,6 +1065,15 @@ func (i ConfigResource) saveOptionsTranscoding(c *gin.Context) {
 		r.Concurrency = 1
 	}
 	config.Config.Library.Transcoding.Concurrency = r.Concurrency
+	// Reject an unknown scaler so a typo can't silently fall back and change
+	// downscale quality/speed library-wide.
+	if r.Scaler != "" && !tasks.IsValidTranscodeScaler(r.Scaler) {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown scaler %q", r.Scaler))
+		return
+	}
+	if r.Scaler != "" {
+		config.Config.Library.Transcoding.Scaler = r.Scaler
+	}
 	config.SaveConfig(ctx)
 
 	// A device change moves files between tiers (e.g. L6.1 is orange on
