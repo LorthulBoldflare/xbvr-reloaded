@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../../api/client'
+import { useActivity } from '../../../api/hooks'
 import type { File } from '../../../api/types'
 import { formatDate, humanizeSeconds, prettyBytes } from '../../../lib/format'
 import { useUIStore } from '../../../store/ui'
@@ -13,8 +14,8 @@ const RESOLUTIONS = ['below4k', '4k', '5k', '6k', 'above6k']
 const BITRATES = ['low', 'medium', 'high', 'ultra']
 const FRAMERATES = ['30fps', '60fps', 'other']
 const SORTABLE: [string, string][] = [
-  ['created_time', 'Created'],
   ['filename', 'File'],
+  ['created_time', 'Created'],
   ['size', 'Size'],
   ['video_bitrate', 'Bitrate'],
   ['duration', 'Duration']
@@ -68,6 +69,18 @@ export function FilesSection() {
     queryClient.invalidateQueries({ queryKey: ['unmatchedFiles'] })
   }
 
+  // Auto-refresh: when a background rescan finishes (lock_rescan drops), new
+  // files may have been found — refetch so the list stays current. Reuses the
+  // globally-polled activity state instead of a heavy constant refetch.
+  const { data: activity } = useActivity()
+  const prevScanningRef = useRef(false)
+  useEffect(() => {
+    const scanning = activity?.lock_rescan ?? false
+    if (prevScanningRef.current && !scanning) invalidate()
+    prevScanningRef.current = scanning
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activity?.lock_rescan])
+
   const unmatch = useMutation({
     mutationFn: (fileId: number) => api.post('/files/unmatch', { file_id: fileId }),
     onSuccess: invalidate
@@ -82,8 +95,10 @@ export function FilesSection() {
   const pageCount = Math.max(1, Math.ceil(all.length / pageSize))
   const rows = all.slice(page * pageSize, (page + 1) * pageSize)
 
-  const toggleSort = (field: string) =>
+  const toggleSort = (field: string) => {
     setSort((s) => (s === `${field}_desc` ? `${field}_asc` : `${field}_desc`))
+    setPage(0)
+  }
 
   const sortIndicator = (field: string) =>
     sort === `${field}_desc` ? ' ↓' : sort === `${field}_asc` ? ' ↑' : ''

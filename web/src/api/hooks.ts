@@ -40,7 +40,8 @@ export function useVersionCheck() {
 export function useActivity() {
   return useQuery({
     queryKey: ['activity'],
-    queryFn: () => api.get<ActivityResponse>('/options/state/activity'),
-    refetchInterval: 2000
+    queryFn: () => api.get<ActivityResponse>('/options/state/activity', { toastOnError: false }),
+    refetchInterval: 2000,
+    refetchIntervalInBackground: true
   })
 }

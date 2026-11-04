@@ -1,27 +1,60 @@
 package tasks
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
 // resetTranscodeQueueForTest isolates the in-memory queue between test cases.
-// worker=true prevents enqueueTranscodes from spawning the real worker (which
-// would need the DB lock); we only exercise queue bookkeeping.
-func resetTranscodeQueueForTest() {
+// It waits for any straggler dispatcher goroutine to settle, overrides the
+// ffmpeg executor with a no-op, and clears all queue state, so queue
+// bookkeeping (dedup/promotion/processAll) can be exercised without touching
+// the DB or running a real transcode.
+func resetTranscodeQueueForTest(t *testing.T) {
+	t.Helper()
+	waitForQueueIdle()
 	transcodeQueue.Lock()
-	defer transcodeQueue.Unlock()
 	transcodeQueue.items = nil
 	transcodeQueue.queued = make(map[string]bool)
 	transcodeQueue.inFlightItems = make(map[string]transcodeItem)
 	transcodeQueue.progressByVariant = make(map[string]transcodeProgress)
-	transcodeQueue.inFlight = 0
 	transcodeQueue.stop = false
 	transcodeQueue.processAll = false
-	transcodeQueue.worker = true // block real worker spawn
 	transcodeQueue.status = TranscodeQueueStatus{}
+	transcodeQueue.Unlock()
+	transcodeActiveMu.Lock()
+	activeTranscodes = 0
+	transcodeActiveMu.Unlock()
+	transcodePlanExec = func(context.Context, transcodeItem) error { return nil }
+	t.Cleanup(func() { transcodePlanExec = executeTranscodePlan })
+}
+
+// waitForQueueIdle blocks until no transcode dispatcher goroutine is in
+// flight, so a fresh assertion never races a completion from a prior case.
+func waitForQueueIdle() {
+	for i := 0; i < 2000; i++ {
+		transcodeActiveMu.RLock()
+		n := activeTranscodes
+		transcodeActiveMu.RUnlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// holdConcurrencySlot simulates a single running transcode filling the only
+// concurrency slot, so `dispatchTranscodes` returns early and the queued items
+// stay in transcodeQueue.items for deterministic bookkeeping assertions.
+func holdConcurrencySlot() {
+	config.Config.Library.Transcoding.Concurrency = 1
+	transcodeActiveMu.Lock()
+	activeTranscodes = 1
+	transcodeActiveMu.Unlock()
 }
 
 func testVariantItem(t *testing.T, fileID, scenePK uint, sceneID, device string, manual bool) transcodeItem {
@@ -48,14 +81,16 @@ func queueFront() transcodeItem {
 }
 
 func TestTranscodeQueueVariantsPerFile(t *testing.T) {
-	resetTranscodeQueueForTest()
+	resetTranscodeQueueForTest(t)
+	holdConcurrencySlot() // block dispatch from draining the queue mid-assertion
 	f, p := 87, uint(1)
+	ctx := context.Background()
 
 	// Same source file, two quality levels → both queue.
-	if n := enqueueTranscodes([]transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_high", true)}, true); n != 1 {
+	if n := enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_high", true)}, true); n != 1 {
 		t.Fatalf("high variant: queued %d, want 1", n)
 	}
-	if n := enqueueTranscodes([]transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_low", true)}, true); n != 1 {
+	if n := enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_low", true)}, true); n != 1 {
 		t.Fatalf("low variant: queued %d, want 1 (same file, different quality must coexist)", n)
 	}
 	if got := queueLen(); got != 2 {
@@ -63,7 +98,7 @@ func TestTranscodeQueueVariantsPerFile(t *testing.T) {
 	}
 
 	// True duplicate (same variant) → rejected.
-	if n := enqueueTranscodes([]transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_high", true)}, true); n != 0 {
+	if n := enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, uint(f), p, "slr-1", "metaquest2_high", true)}, true); n != 0 {
 		t.Fatalf("duplicate variant: queued %d, want 0", n)
 	}
 	if got := queueLen(); got != 2 {
@@ -72,12 +107,14 @@ func TestTranscodeQueueVariantsPerFile(t *testing.T) {
 }
 
 func TestTranscodeQueueManualPromotesBatchVariant(t *testing.T) {
-	resetTranscodeQueueForTest()
+	resetTranscodeQueueForTest(t)
+	holdConcurrencySlot() // keep the batch queued so promotion can be observed
 	f, p := uint(87), uint(1)
+	ctx := context.Background()
 
 	// Batch (auto) holds the same variant plus a different variant of the
 	// same file plus an unrelated file.
-	enqueueTranscodes([]transcodeItem{
+	enqueueTranscodes(ctx, []transcodeItem{
 		testVariantItem(t, f, p, "slr-1", "metaquest2_high", false),
 		testVariantItem(t, f, p, "slr-1", "metaquest3", false),
 		testVariantItem(t, 99, 2, "slr-2", "metaquest2_high", false),
@@ -89,7 +126,7 @@ func TestTranscodeQueueManualPromotesBatchVariant(t *testing.T) {
 	// Manual trigger for the high variant: it is promoted out of the batch
 	// and re-inserted at the front as manual. The other variants are
 	// untouched (different quality for the same file coexists).
-	if n := enqueueTranscodes([]transcodeItem{testVariantItem(t, f, p, "slr-1", "metaquest2_high", true)}, true); n != 1 {
+	if n := enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, f, p, "slr-1", "metaquest2_high", true)}, true); n != 1 {
 		t.Fatalf("promotion: queued %d, want 1", n)
 	}
 	if got := queueLen(); got != 3 {
@@ -102,32 +139,28 @@ func TestTranscodeQueueManualPromotesBatchVariant(t *testing.T) {
 	}
 
 	// After promotion, the same manual variant is a true duplicate again.
-	if n := enqueueTranscodes([]transcodeItem{testVariantItem(t, f, p, "slr-1", "metaquest2_high", true)}, true); n != 0 {
+	if n := enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, f, p, "slr-1", "metaquest2_high", true)}, true); n != 0 {
 		t.Fatalf("post-promotion duplicate: queued %d, want 0", n)
 	}
 }
 
 func TestTranscodeQueueFreshRunMode(t *testing.T) {
+	resetTranscodeQueueForTest(t)
+	ctx := context.Background()
+
 	// Fresh manual run: processAll must be false (manual-only).
-	resetTranscodeQueueForTest()
-	transcodeQueue.Lock()
-	transcodeQueue.worker = false // allow the "fresh start" branch; worker spawn happens but with no items to lose (we reset after)
-	transcodeQueue.Unlock()
-	enqueueTranscodes([]transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", true)}, true)
+	enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", true)}, true)
 	if transcodeQueue.processAll {
 		t.Fatalf("manual-started run must be processAll=false")
 	}
-	resetTranscodeQueueForTest()
+	resetTranscodeQueueForTest(t)
 
 	// Fresh auto run: processAll=true.
-	transcodeQueue.Lock()
-	transcodeQueue.worker = false
-	transcodeQueue.Unlock()
-	enqueueTranscodes([]transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", false)}, false)
+	enqueueTranscodes(ctx, []transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", false)}, false)
 	if !transcodeQueue.processAll {
 		t.Fatalf("auto-started run must be processAll=true")
 	}
-	resetTranscodeQueueForTest()
+	resetTranscodeQueueForTest(t)
 }
 
 func TestHevcRateControlArgs(t *testing.T) {

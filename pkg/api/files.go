@@ -43,6 +43,48 @@ type RequestFileList struct {
 
 type FilesResource struct{}
 
+// applyFileSort applies the sort requested by the file-list UI to the query.
+// Duration sorting mirrors the scene list (model_scene.go): files whose play
+// length is unknown (video_duration <= 0) are pushed to the bottom in both
+// directions, so the meaningful durations are ordered on the returned pages.
+func applyFileSort(tx *gorm.DB, sort string) *gorm.DB {
+	switch sort {
+	case "filename_asc":
+		tx = tx.Order("filename asc")
+	case "filename_desc":
+		tx = tx.Order("filename desc")
+	case "created_time_asc":
+		tx = tx.Order("created_time asc")
+	case "created_time_desc":
+		tx = tx.Order("created_time desc")
+	case "duration_asc":
+		tx = tx.Order("case when files.video_duration <= 0 then 1 else 0 end asc").Order("case when files.video_duration > 0 then files.video_duration end asc")
+	case "duration_desc":
+		tx = tx.Order("case when files.video_duration <= 0 then 1 else 0 end asc").Order("case when files.video_duration > 0 then files.video_duration end desc")
+	case "size_asc":
+		tx = tx.Order("size asc")
+	case "size_desc":
+		tx = tx.Order("size desc")
+	case "video_height_asc":
+		tx = tx.Order("video_height asc")
+	case "video_height_desc":
+		tx = tx.Order("video_height desc")
+	case "video_width_asc":
+		tx = tx.Order("video_width asc")
+	case "video_width_desc":
+		tx = tx.Order("video_width desc")
+	case "video_bitrate_asc":
+		tx = tx.Order("video_bit_rate asc")
+	case "video_bitrate_desc":
+		tx = tx.Order("video_bit_rate desc")
+	case "video_avgfps_val_asc":
+		tx = tx.Order("video_avg_frame_rate_val asc")
+	case "video_avgfps_val_desc":
+		tx = tx.Order("video_avg_frame_rate_val desc")
+	}
+	return tx
+}
+
 func (i FilesResource) RegisterRoutes(g *gin.RouterGroup) {
 	r := RR{g}
 	r.POST("/list", i.listFiles)
@@ -166,40 +208,7 @@ func (i FilesResource) listFiles(c *gin.Context) {
 	}
 
 	// Sorting
-	switch r.Sort.OrElse("") {
-	case "filename_asc":
-		tx = tx.Order("filename asc")
-	case "filename_desc":
-		tx = tx.Order("filename desc")
-	case "created_time_asc":
-		tx = tx.Order("created_time asc")
-	case "created_time_desc":
-		tx = tx.Order("created_time desc")
-	case "duration_asc":
-		tx = tx.Order("video_duration asc")
-	case "duration_desc":
-		tx = tx.Order("video_duration desc")
-	case "size_asc":
-		tx = tx.Order("size asc")
-	case "size_desc":
-		tx = tx.Order("size desc")
-	case "video_height_asc":
-		tx = tx.Order("video_height asc")
-	case "video_height_desc":
-		tx = tx.Order("video_height desc")
-	case "video_width_asc":
-		tx = tx.Order("video_width asc")
-	case "video_width_desc":
-		tx = tx.Order("video_width desc")
-	case "video_bitrate_asc":
-		tx = tx.Order("video_bit_rate asc")
-	case "video_bitrate_desc":
-		tx = tx.Order("video_bit_rate desc")
-	case "video_avgfps_val_asc":
-		tx = tx.Order("video_avg_frame_rate_val asc")
-	case "video_avgfps_val_desc":
-		tx = tx.Order("video_avg_frame_rate_val desc")
-	}
+	tx = applyFileSort(tx, r.Sort.OrElse(""))
 
 	tx.Find(&files)
 
