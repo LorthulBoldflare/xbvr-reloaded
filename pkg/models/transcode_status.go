@@ -22,72 +22,145 @@ const (
 	// render — the file MUST be transcoded.
 	TranscodeStatusRed TranscodeStatus = 2
 	// TranscodeStatusOrange: plays on the device, but is suboptimal (battery
-	// drain, banding, wasted space) — transcode recommended.
+	// drain, wasted space) — transcode recommended.
 	TranscodeStatusOrange TranscodeStatus = 3
 	// TranscodeStatusGreen: fully optimized for the target device.
 	TranscodeStatusGreen TranscodeStatus = 4
 )
 
-// HEVC packs the level as level*30 + sublevel*3 in general_level_idc
-// (5.1 = 153, 5.2 = 156, 6.0 = 180, 6.1 = 183, 6.2 = 186).
+// HEVC packs the level as level*30 + sublevel*3 in general_level_idc.
 const (
+	hevcLevel50 = 150
 	hevcLevel51 = 153
 	hevcLevel52 = 156
+	hevcLevel60 = 180
 	hevcLevel61 = 183
+	hevcLevel62 = 186
 )
 
-// TranscodeTarget describes one selectable output profile. The three Quest 2
-// qualities trade maximum level (and therefore resolution) for decode
-// headroom; medium/low additionally derive their transcode dimension caps
-// from the HEVC level limits (max luma picture size / sample rate).
+// hevcLevelLimit pairs an HEVC level with its main-tiger luma limits.
+type hevcLevelLimit struct {
+	idc    int
+	maxPS  int64 // max luma picture size (px/frame)
+	maxSR  int64 // max luma sample rate (px/s)
+}
+
+// hevcLevels in ascending order (main tier, from ITU-T H.265 Annex A level tables).
+var hevcLevels = []hevcLevelLimit{
+	{hevcLevel50, 8912896, 267386880},   // 4K30-class
+	{hevcLevel51, 8912896, 534773760},   // 4K60-class
+	{hevcLevel52, 8912896, 1069547520},  // 4K120-class
+	{hevcLevel60, 35651584, 1069547520}, // 8K30-class
+	{hevcLevel61, 35651584, 2139095040}, // 8K60-class
+	{hevcLevel62, 35651584, 4278190080}, // 8K120-class
+}
+
+// HevcLevelIDC returns the lowest HEVC level (idc) that legally holds
+// width x height at fps, clamped to maxIDC. The returned tag is always
+// spec-legal for the output stream (e.g. 6144x3072@30 cannot be L5.x because
+// the L5 picture-size cap is 4096x2176-class, so it lands on 6.0).
+func HevcLevelIDC(width, height int, fps float64, maxIDC int) int {
+	if fps <= 0 {
+		fps = 60
+	}
+	px := int64(width) * int64(height)
+	sr := int64(float64(px) * fps)
+	for _, l := range hevcLevels {
+		if l.idc > maxIDC {
+			break
+		}
+		if px <= l.maxPS && sr <= l.maxSR {
+			return l.idc
+		}
+	}
+	return maxIDC
+}
+
+// TranscodeFamily is the hardware device family whose static decode limits
+// classify files red / orange / green. The classification is STATIC per
+// family — the transcode quality tier (high / medium / low / ...) changes
+// only the output profile, never these colors.
+type TranscodeFamily struct {
+	Device           string // "quest2" | "quest3"
+	Label            string
+	RedMaxLevel      int // HEVC level above this ⇒ RED
+	GreenMaxLevel    int // GREEN requires level ≤ this
+	RedWidthOver60   int // fps > 60: width above this ⇒ RED
+	RedWidthAtMost60 int // fps ≤ 60: width ≥ this ⇒ RED
+	GreenWidthOver60 int // fps > 60: GREEN requires width ≤ this
+	GreenWidthUpTo60 int // fps ≤ 60: GREEN requires width < this (exclusive)
+}
+
+// Quest2Family classifies for the Meta Quest 2 / Quest Pro (XR2).
+var Quest2Family = TranscodeFamily{
+	Device: "quest2", Label: "Meta Quest 2/Pro",
+	RedMaxLevel: hevcLevel61, GreenMaxLevel: hevcLevel51,
+	RedWidthOver60: 4096, RedWidthAtMost60: 8192,
+	GreenWidthOver60: 4096, GreenWidthUpTo60: 8000,
+}
+
+// Quest3Family classifies for the Meta Quest 3, which decodes up to
+// 8192x4096@120 (L6.2-class).
+var Quest3Family = TranscodeFamily{
+	Device: "quest3", Label: "Meta Quest 3",
+	RedMaxLevel: hevcLevel62, GreenMaxLevel: hevcLevel62,
+	RedWidthOver60: 8192, RedWidthAtMost60: 8192,
+	GreenWidthOver60: 8192, GreenWidthUpTo60: 8192,
+}
+
+// TranscodeTarget describes one selectable output profile. Classification
+// (colors) uses Family; output dimensions use the tier caps/rules below.
 type TranscodeTarget struct {
-	Device     string // stable key, also used in output filenames (e.g. "metaquest2_high")
-	Label      string // UI select label (e.g. "Meta Quest 2 (high, HEVC L6.1)")
-	ShortLabel string // quality label used in DisplayName (e.g. "Quest 2 high")
+	Device     string // stable key, used in output filenames (e.g. "metaquest2_medium_plus")
+	Label      string // UI select label
+	ShortLabel string // quality label used in DisplayName (e.g. "Quest 2 medium+")
+	Family     TranscodeFamily
 
-	// Classification thresholds.
-	RedMaxLevel       int // HEVC level above this ⇒ RED
-	GreenMaxLevel     int // GREEN requires level ≤ this
-	RedWidthOver60    int // fps > 60: width above this ⇒ RED
-	RedWidthAtMost60  int // fps ≤ 60: width ≥ this ⇒ RED
-	GreenWidthOver60  int // fps > 60: GREEN requires width ≤ this
-	GreenWidthUpTo60  int // fps ≤ 60: GREEN requires width < this (exclusive)
-
-	// Transcode dimension caps. For the hardware targets (high/quest3) the
-	// red widths are the caps; medium/low instead derive caps from the HEVC
-	// level limits below (0 = unused).
-	MaxLumaPS int64 // max luma picture size (px/frame) for the target level
-	MaxLumaSR int64 // max luma sample rate (px/s) for the target level
+	WidthCapLe60 int // fps ≤60: max output width (512 multiple); 0 = L6.1 envelope at the output fps (very high)
+	WidthCapGT60 int // fps >60: max output width; 0 = L6.1 envelope at the output fps
+	HalveOverFps float64 // source fps above this is halved (exact framestep, repeated if needed); 0 = off
+	FpsTarget    float64 // exact output fps (framestep when the division is exact, else fps filter); 0 = off
+	LevelMaxIDC  int     // tier's max HEVC level (idc) — the tag is the minimum fitting level up to this
 }
 
 // TranscodeTargets lists the selectable output profiles in UI order.
 func TranscodeTargets() []TranscodeTarget {
 	return []TranscodeTarget{
-		{
+		{ // very high: L6.1 envelope, width capped at 8192, fps kept up to 120.
+			Device: "metaquest2_very_high", Label: "Meta Quest 2 (very high, HEVC L6.1)", ShortLabel: "Quest 2 very high",
+			Family:     Quest2Family,
+			WidthCapLe60: 0, WidthCapGT60: 0, HalveOverFps: 120, LevelMaxIDC: hevcLevel61,
+		},
+		{ // high: 7680 cap, >60fps halved to keep resolution.
 			Device: "metaquest2_high", Label: "Meta Quest 2 (high, HEVC L6.1)", ShortLabel: "Quest 2 high",
-			RedMaxLevel: hevcLevel61, GreenMaxLevel: hevcLevel51,
-			RedWidthOver60: 4096, RedWidthAtMost60: 8192,
-			GreenWidthOver60: 4096, GreenWidthUpTo60: 8000,
+			Family:     Quest2Family,
+			WidthCapLe60: 7680, WidthCapGT60: 4096, HalveOverFps: 60, LevelMaxIDC: hevcLevel61,
 		},
-		{
-			Device: "metaquest2_medium", Label: "Meta Quest 2 (medium, HEVC L5.2)", ShortLabel: "Quest 2 medium",
-			RedMaxLevel: hevcLevel52, GreenMaxLevel: hevcLevel52,
-			RedWidthOver60: 4096, RedWidthAtMost60: 8192,
-			GreenWidthOver60: 4096, GreenWidthUpTo60: 4097, // 4096 inclusive; width must also be a 512 multiple
-			MaxLumaPS: 8912896, MaxLumaSR: 1069547520, // L5.2: 4K-class frame, up to 120 fps
+		{ // medium+: 6144 cap, >60fps halved.
+			Device: "metaquest2_medium_plus", Label: "Meta Quest 2 (medium+, HEVC L6.1)", ShortLabel: "Quest 2 medium+",
+			Family:     Quest2Family,
+			WidthCapLe60: 6144, WidthCapGT60: 6144, HalveOverFps: 60, LevelMaxIDC: hevcLevel61,
 		},
-		{
+		{ // medium: 6144 cap, fps capped at 30. (L5.2 cannot hold 6144x3072 —
+			// the L5.x picture-size cap is 4096x2176 — so the tag lands on 6.0.)
+			Device: "metaquest2_medium", Label: "Meta Quest 2 (medium, HEVC L6.0)", ShortLabel: "Quest 2 medium",
+			Family:     Quest2Family,
+			WidthCapLe60: 6144, WidthCapGT60: 6144, FpsTarget: 30, LevelMaxIDC: hevcLevel60,
+		},
+		{ // low: 4096 cap, >60fps halved (L5.1 = 4096x2176@60-class).
 			Device: "metaquest2_low", Label: "Meta Quest 2 (low, HEVC L5.1)", ShortLabel: "Quest 2 low",
-			RedMaxLevel: hevcLevel51, GreenMaxLevel: hevcLevel51,
-			RedWidthOver60: 4096, RedWidthAtMost60: 8192,
-			GreenWidthOver60: 4096, GreenWidthUpTo60: 4097,
-			MaxLumaPS: 8912896, MaxLumaSR: 534773760, // L5.1: 4K-class frame, up to 60 fps
+			Family:     Quest2Family,
+			WidthCapLe60: 4096, WidthCapGT60: 4096, HalveOverFps: 60, LevelMaxIDC: hevcLevel51,
 		},
-		{
+		{ // ultra low: same 4096 frame as low, but fps capped at 30.
+			Device: "metaquest2_ultra_low", Label: "Meta Quest 2 (ultra low, HEVC L5.0)", ShortLabel: "Quest 2 ultra low",
+			Family:     Quest2Family,
+			WidthCapLe60: 4096, WidthCapGT60: 4096, FpsTarget: 30, LevelMaxIDC: hevcLevel50,
+		},
+		{ // Quest 3: distinct tier — up to 8192x4096@120; fps kept ≤120.
 			Device: "metaquest3", Label: "Meta Quest 3", ShortLabel: "Quest 3",
-			RedMaxLevel: hevcLevel61, GreenMaxLevel: hevcLevel61,
-			RedWidthOver60: 6688, RedWidthAtMost60: 8192,
-			GreenWidthOver60: 6688, GreenWidthUpTo60: 8192,
+			Family:     Quest3Family,
+			WidthCapLe60: 7680, WidthCapGT60: 8192, HalveOverFps: 120, LevelMaxIDC: hevcLevel62,
 		},
 	}
 }
@@ -105,13 +178,22 @@ func TranscodeTargetForDevice(device string) (TranscodeTarget, bool) {
 	return targets[len(targets)-1], false
 }
 
+// TranscodeFamilyForDevice returns the static classification family for a
+// selectable target device key (metaquest2_* → quest2, metaquest3 → quest3).
+func TranscodeFamilyForDevice(device string) TranscodeFamily {
+	t, _ := TranscodeTargetForDevice(device)
+	return t.Family
+}
+
 // ClassifyFile assigns the transcode candidate status of one probed video
-// file for the given target. Pure function of the stored probe columns.
+// file against a device family's STATIC decode limits. The quality tier
+// (high/medium/low/...) does not change these colors — it only changes the
+// transcode output profile.
 //
 // Note: the "CRF lower than 18" orange criterion from the spec is not
 // implementable — the encoder CRF is not recorded in container metadata, so
 // it is deliberately omitted here.
-func ClassifyFile(f File, t TranscodeTarget) TranscodeStatus {
+func ClassifyFile(f File, fam TranscodeFamily) TranscodeStatus {
 	if f.VideoCodecName == "" || f.VideoWidth <= 0 || f.VideoHeight <= 0 {
 		return TranscodeStatusNone
 	}
@@ -130,24 +212,23 @@ func ClassifyFile(f File, t TranscodeTarget) TranscodeStatus {
 	switch {
 	case !hevc && !h264: // unsupported codec (AV1, VP9, ...)
 		return TranscodeStatusRed
-	case hevc && f.VideoLevel > t.RedMaxLevel:
+	case hevc && f.VideoLevel > fam.RedMaxLevel:
 		return TranscodeStatusRed
 	case f.VideoBitRate > 80_000_000:
 		return TranscodeStatusRed
-	case fps > 60 && f.VideoWidth > t.RedWidthOver60:
+	case fps > 60 && f.VideoWidth > fam.RedWidthOver60:
 		return TranscodeStatusRed
-	case fps <= 60 && f.VideoWidth >= t.RedWidthAtMost60:
+	case fps <= 60 && f.VideoWidth >= fam.RedWidthAtMost60:
 		return TranscodeStatusRed
 	}
 
-	// GREEN: fully optimized for the target device.
+	// GREEN: fully playable without change. HEVC of any bit depth can be
+	// green — 8-bit alone never demotes an otherwise-green file.
 	if hevc &&
-		f.VideoBitDepth == 10 &&
-		strings.HasPrefix(f.VideoProfile, "Main 10") &&
-		f.VideoLevel > 0 && f.VideoLevel <= t.GreenMaxLevel &&
+		f.VideoLevel > 0 && f.VideoLevel <= fam.GreenMaxLevel &&
 		f.VideoBitRate <= 120_000_000 &&
 		f.VideoWidth%512 == 0 &&
-		((fps > 60 && f.VideoWidth <= t.GreenWidthOver60) || (fps <= 60 && f.VideoWidth < t.GreenWidthUpTo60)) {
+		((fps > 60 && f.VideoWidth <= fam.GreenWidthOver60) || (fps <= 60 && f.VideoWidth < fam.GreenWidthUpTo60)) {
 		return TranscodeStatusGreen
 	}
 
@@ -184,25 +265,26 @@ type TranscodePlan struct {
 	OutFilename   string  // XBVR_transcode_<device>_<scene-id>_<codec>_<height>-<projection>.mp4
 	Width         int     // output width (2:1 with Height)
 	Height        int     // output height (the "vertical res" in the filename)
-	FPS           float64 // output frame rate (source fps, halved only as a level-driven last resort)
+	FPS           float64 // output frame rate (source fps adjusted by the tier's rules)
+	FPSFilter     string  // ffmpeg filter for the fps change: "framestep=N" | "fps=F" | "" (keep)
+	LevelIDC      int     // HEVC level tag (minimum fitting, clamped to the tier max)
 	Downscale     bool    // true when the output is smaller than the source
-	FPSHalved     bool    // true when the level cap forced an fps reduction
 	PreserveAlpha bool    // source has an alpha channel that must be preserved
 }
 
-// minTranscodeWidth: below this we rather halve the frame rate than shrink
-// the picture further (level-driven tradeoff for medium/low targets).
-const minTranscodeWidth = 2048
-
 // PlanTranscode computes the conversion plan for one source file and target.
+// Classification (red/orange/green) uses the target's device FAMILY (static);
+// the output dimensions use the target TIER's caps.
 //
 // Width rules: only downscale when the source exceeds the target cap;
 // otherwise keep the source size. The result is floored to a multiple of 512
 // (3000 → 2560; 6144 stays 6144). Height follows at exactly half the width
-// (2:1). For the level-derived targets (medium/low) the cap is the largest
-// 512-multiple whose pixel count fits the level's luma limits at the source
-// frame rate; only when even 2048-wide is impossible is the frame rate halved
-// (the documented "FPS tradeoff" — the framerate is otherwise kept exactly).
+// (2:1).
+//
+// FPS rules: never changed for in-spec sources. A >60fps source on a
+// "halving" tier (high/medium+/low) is halved (exact) to keep maximal
+// resolution instead of crushing to the >60 width cap; a hard-fps tier
+// (medium/ultra-low) targets 30 fps exactly.
 func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 	plan := TranscodePlan{
 		SourceFileID:  f.ID,
@@ -212,7 +294,7 @@ func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 		PreserveAlpha: f.HasAlpha,
 	}
 
-	if status := ClassifyFile(f, t); status == TranscodeStatusNone {
+	if status := ClassifyFile(f, t.Family); status == TranscodeStatusNone {
 		plan.NoOp, plan.Reason = true, "unprobed or not a video"
 		return plan
 	} else if status == TranscodeStatusBlue {
@@ -225,17 +307,38 @@ func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 
 	width, fps := f.VideoWidth, f.VideoAvgFrameRateVal
 
-	// Level-driven FPS tradeoff (medium/low only): when even the minimum
-	// width cannot fit the level's sample rate at the source fps, halve the
-	// frame rate once and recompute the cap (the framerate is otherwise kept
-	// exactly as-is).
-	if t.MaxLumaSR > 0 && fps > 30 && t.transcodeWidthCap(width, fps) < minTranscodeWidth {
-		fps = fps / 2
-		plan.FPS, plan.FPSHalved = fps, true
+	// FPS rules (not applied to in-spec sources).
+	switch {
+	case t.FpsTarget > 0 && fps > t.FpsTarget:
+		// Exact target: framestep when the division is integral (prefer
+		// framestep per the spec), else a plain fps filter.
+		if step := int(math.Round(fps / t.FpsTarget)); step >= 2 && math.Abs(fps/float64(step)-t.FpsTarget) < 0.01 {
+			plan.FPSFilter = fmt.Sprintf("framestep=%d", step)
+		} else {
+			plan.FPSFilter = fmt.Sprintf("fps=%v", t.FpsTarget)
+		}
+		fps = t.FpsTarget
+	case t.HalveOverFps > 0 && fps > t.HalveOverFps:
+		steps := 0
+		for fps > t.HalveOverFps && steps < 3 { // 90→45, 120→60, 144→72→36
+			fps = fps / 2
+			steps++
+		}
+		plan.FPSFilter = fmt.Sprintf("framestep=%d", 1<<steps)
 	}
 
-	// Only downscale when the source exceeds the target cap.
-	if capW := t.transcodeWidthCap(width, fps); width > capW {
+	// Width cap: >60 vs ≤60 caps; a zero cap means the L6.1 envelope at the
+	// output fps (very high — the headline 5632x2816@120 derives here).
+	var capW int
+	if fps > 60 {
+		capW = t.WidthCapGT60
+	} else {
+		capW = t.WidthCapLe60
+	}
+	if capW == 0 {
+		capW = l61EnvelopeWidth(fps)
+	}
+	if width > capW {
 		width = capW
 	}
 	// Floor to a multiple of 512 (a no-op when already a multiple).
@@ -244,6 +347,8 @@ func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 	height := width / 2
 
 	plan.Width, plan.Height = width, height
+	plan.FPS = fps
+	plan.LevelIDC = HevcLevelIDC(width, height, fps, t.LevelMaxIDC)
 	plan.Label = fmt.Sprintf("%s (%dp)", t.ShortLabel, height)
 
 	projection := f.VideoProjection
@@ -254,31 +359,21 @@ func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 	return plan
 }
 
-// transcodeWidthCap returns the largest output width (multiple of 512) the
-// target allows for a source of srcWidth at fps. For the hardware targets the
-// red width limits are the caps; for the level-derived targets (medium/low)
-// the cap comes from the HEVC level luma limits.
-func (t TranscodeTarget) transcodeWidthCap(srcWidth int, fps float64) int {
-	if t.MaxLumaSR <= 0 {
-		if fps > 60 {
-			return floorTo512(t.RedWidthOver60)
-		}
-		// The red threshold is exclusive ("width ≥ 8192 is red"), so the
-		// largest allowed 512-multiple is one step below it.
-		return floorTo512(t.RedWidthAtMost60 - 1)
-	}
+// l61EnvelopeWidth returns the largest HEVC L6.1-legal output width (multiple
+// of 512, hard-capped at 8192) at the given fps — e.g. 60 fps → 8192, 90 fps
+// → 6656, 120 fps → 5632.
+func l61EnvelopeWidth(fps float64) int {
 	if fps <= 0 {
-		fps = 30
+		fps = 60
 	}
-	// Max pixels per frame at this fps, bounded by the level's picture size.
-	pxCap := t.MaxLumaPS
-	if sr := int64(float64(t.MaxLumaSR) / fps); sr < pxCap {
+	pxCap := int64(35651584) // L6.1 max luma picture size
+	if sr := int64(float64(2139095040) / fps); sr < pxCap {
 		pxCap = sr
 	}
 	// 2:1 aspect: w*h = w*w/2 ≤ pxCap ⇒ w ≤ sqrt(2*pxCap).
 	w := int(math.Sqrt(float64(pxCap) * 2))
-	if w > srcWidth {
-		w = srcWidth
+	if w > 8192 {
+		w = 8192
 	}
 	return floorTo512(w)
 }

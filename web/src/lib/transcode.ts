@@ -11,10 +11,13 @@ export const TRANSCODE_STATUS = {
 
 // Selectable output profiles (mirrors models.TranscodeTargets(), in UI order).
 export const TRANSCODE_TARGETS = [
-  { id: 'metaquest2_high', label: 'Meta Quest 2 (high, HEVC L6.1)', hint: 'HEVC · L6.1 · keeps resolution' },
-  { id: 'metaquest2_medium', label: 'Meta Quest 2 (medium, HEVC L5.2)', hint: 'HEVC · L5.2 · ≤4096 wide' },
-  { id: 'metaquest2_low', label: 'Meta Quest 2 (low, HEVC L5.1)', hint: 'HEVC · L5.1 · ≤4096 · may halve fps' },
-  { id: 'metaquest3', label: 'Meta Quest 3', hint: 'HEVC · L6.1 · wider limits' },
+  { id: 'metaquest2_very_high', label: 'Meta Quest 2 (very high, HEVC L6.1)', hint: 'HEVC · L6.1 · ≤8192 ≤60fps · 5632@120' },
+  { id: 'metaquest2_high', label: 'Meta Quest 2 (high, HEVC L6.1)', hint: 'HEVC · L6.1 · 7680 · halves >60fps' },
+  { id: 'metaquest2_medium_plus', label: 'Meta Quest 2 (medium+, HEVC L6.1)', hint: 'HEVC · L6.1 · 6144 · ≤60fps' },
+  { id: 'metaquest2_medium', label: 'Meta Quest 2 (medium, HEVC L6.0)', hint: 'HEVC · L6.0 · 6144 · 30fps' },
+  { id: 'metaquest2_low', label: 'Meta Quest 2 (low, HEVC L5.1)', hint: 'HEVC · L5.1 · 4096 · ≤60fps' },
+  { id: 'metaquest2_ultra_low', label: 'Meta Quest 2 (ultra low, HEVC L5.0)', hint: 'HEVC · L5.0 · 4096 · 30fps' },
+  { id: 'metaquest3', label: 'Meta Quest 3', hint: 'HEVC · L6.1/L6.2 · 8192 ≤120fps' },
 ] as const
 
 // Human label for a target device key (for tooltips), e.g.

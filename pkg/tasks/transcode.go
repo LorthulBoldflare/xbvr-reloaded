@@ -632,7 +632,6 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 		VideoProjection:      src.VideoProjection,
 		HasAlpha:             plan.PreserveAlpha && src.HasAlpha,
 		DisplayName:          plan.Label,
-		TranscodeStatus:      int(models.TranscodeStatusGreen),
 		CreatedTime:          time.Now(),
 		UpdatedTime:          time.Now(),
 	}
@@ -648,6 +647,11 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 			}
 		}
 	}
+	// Classify the freshly probed output against the configured family (not
+	// hardcoded green — a very-high 8192-wide output is legitimately red on a
+	// Quest 2).
+	fam := models.TranscodeFamilyForDevice(config.Config.Library.Transcoding.TargetDevice)
+	out.TranscodeStatus = int(models.ClassifyFile(out, fam))
 	if err := out.Save(ctx); err != nil {
 		return err
 	}
@@ -697,25 +701,26 @@ func runTranscode(ctx context.Context, src models.File, scene models.Scene, plan
 	}
 	args = append(args, "-i", src.GetPath(ctx))
 
-	// Video filter chain: optional downscale (lanczos), fps halving for
-	// level-driven tradeoffs, and the pixel format.
+	// Video filter chain: optional downscale (lanczos), fps adjustment
+	// (framestep/fps filter from the plan), and the pixel format.
 	var vf []string
 	if plan.Downscale {
 		vf = append(vf, fmt.Sprintf("scale=%d:%d:flags=lanczos", plan.Width, plan.Height))
 	}
-	if plan.FPSHalved {
-		vf = append(vf, "framestep=2")
+	if plan.FPSFilter != "" {
+		vf = append(vf, plan.FPSFilter)
 	}
 	vf = append(vf, "format="+encPixFmt)
 	args = append(args, "-vf", strings.Join(vf, ","))
 
 	// Encoder + its quality args (preset/crf for libx265, encoder-specific
 	// quality for HW), then the profile / pixel format / level applied
-	// uniformly so HW encoders get the same targeting as libx265.
+	// uniformly so HW encoders get the same targeting as libx265. The level
+	// tag is the minimum fitting level from the plan (always spec-legal).
 	args = append(args, "-c:v", encoder)
 	args = append(args, encoderArgs...)
 	args = append(args, "-profile:v", encProfile, "-pix_fmt", encPixFmt)
-	level := hevcLevelToDecimal(plan)
+	level := float64(plan.LevelIDC) / 30.0
 	if encoder == "libx265" {
 		args = append(args, "-x265-params", fmt.Sprintf("level-idc=%.1f", level))
 	} else {
@@ -857,18 +862,6 @@ func hwHevcEncoder(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEn
 	return hwEncoder{}, false
 }
 
-// hevcLevelToDecimal returns the HEVC level for the plan's device as a decimal
-// (5.1 / 5.2 / 6.1) — x265's level-idc parameter expects that form.
-func hevcLevelToDecimal(plan models.TranscodePlan) float64 {
-	switch plan.Device {
-	case "metaquest2_medium":
-		return 5.2
-	case "metaquest2_low":
-		return 5.1
-	default: // quest2_high, quest3
-		return 6.1
-	}
-}
 
 // sourceAudioCodec ffprobes the source and returns the first audio stream's
 // codec name ("" on any failure — the caller then transcodes to AAC).
@@ -1101,7 +1094,7 @@ func GetFFmpegInfo(ctx context.Context) FFmpegInfo {
 func ReclassifyTranscodeStatuses(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.ReclassifyTranscodeStatuses")
 	defer span.End()
-	target, _ := models.TranscodeTargetForDevice(config.Config.Library.Transcoding.TargetDevice)
+	fam := models.TranscodeFamilyForDevice(config.Config.Library.Transcoding.TargetDevice)
 	db, _ := models.GetDB(ctx)
 
 	files, err := gorm.G[models.File](db).Where("type = ?", "video").Find(ctx)
@@ -1111,7 +1104,7 @@ func ReclassifyTranscodeStatuses(ctx context.Context) {
 	}
 	changed := 0
 	for _, f := range files {
-		s := int(models.ClassifyFile(f, target))
+		s := int(models.ClassifyFile(f, fam))
 		if s != f.TranscodeStatus {
 			if _, err := gorm.G[models.File](db).Where("id = ?", f.ID).Update(ctx, "transcode_status", s); err != nil {
 				slog.ErrorContext(ctx, "Failed to update transcode status", "file", f.Filename, "error", err)
@@ -1120,7 +1113,7 @@ func ReclassifyTranscodeStatuses(ctx context.Context) {
 			changed++
 		}
 	}
-	slog.InfoContext(ctx, "Reclassified transcode statuses", "device", target.Device, "files", len(files), "changed", changed)
+	slog.InfoContext(ctx, "Reclassified transcode statuses", "device", fam.Device, "files", len(files), "changed", changed)
 }
 
 // IsTranscodeOutput reports whether a filename belongs to a transcoded

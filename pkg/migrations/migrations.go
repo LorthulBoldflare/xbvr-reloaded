@@ -2522,6 +2522,27 @@ func Migrate(ctx context.Context, migrateTo string) {
 				return tx.AutoMigrate(&models.File{})
 			},
 		},
+		{
+			ID: "0092-reset-transcode-status",
+			Migrate: func(tx *gorm.DB) error {
+				// Colors are now computed against the static device family
+				// (the quality tier no longer influences them), so any
+				// previously stored per-tier statuses are stale. Zeroing
+				// forces the next rescan to reprobe + reclassify every video
+				// file.
+				return tx.Exec("UPDATE files SET transcode_status = 0 WHERE type = 'video'").Error
+			},
+		},
+		{
+			ID: "0093-reset-transcode-status-2",
+			Migrate: func(tx *gorm.DB) error {
+				// The green rules changed again (8-bit HEVC can now be green)
+				// and the Quest 3 family limits moved, so stored statuses are
+				// stale once more. Zeroing forces reclassification on the next
+				// rescan.
+				return tx.Exec("UPDATE files SET transcode_status = 0 WHERE type = 'video'").Error
+			},
+		},
 	}
 
 	if err := migrateLedger(ctx, db, migrateTo, migrations); err != nil {

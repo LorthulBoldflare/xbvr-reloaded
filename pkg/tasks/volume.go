@@ -492,9 +492,11 @@ func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {
 						fl.CalculateFramerate(ctx)
 
 						// Quest-target candidate classification (all probe
-						// fields incl. fps are populated by this point).
-						target, _ := models.TranscodeTargetForDevice(config.Config.Library.Transcoding.TargetDevice)
-						fl.TranscodeStatus = int(models.ClassifyFile(fl, target))
+						// fields incl. fps are populated by this point). Colors
+						// are static per device family — the quality tier does
+						// not change them.
+						fam := models.TranscodeFamilyForDevice(config.Config.Library.Transcoding.TargetDevice)
+						fl.TranscodeStatus = int(models.ClassifyFile(fl, fam))
 					}
 				}
 
