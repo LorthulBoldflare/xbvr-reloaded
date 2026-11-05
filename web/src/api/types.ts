@@ -519,6 +519,17 @@ export interface GetStateResponse {
   scrapers: Scraper[]
 }
 
+export interface TranscodeCacheGroup {
+  count: number
+  bytes: number
+}
+
+export interface TranscodeCacheState {
+  targetDevice: string
+  matching: TranscodeCacheGroup
+  other: TranscodeCacheGroup
+}
+
 export interface GetStorageResponse {
   volumes: Volume[]
   match_ohash: boolean

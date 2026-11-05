@@ -352,6 +352,12 @@ func RefreshLibraryMetrics(ctx context.Context) {
 
 	r = models.RequestSceneList{IsWatched: optional.NewBool(false), IsAvailable: optional.NewBool(true)}
 	scenesDownloadedUnwatchedGauge.Record(ctx, float64(models.QueryScenes(ctx, r, false).Results))
+
+	if byDevice, err := models.TranscodeCacheByDevice(ctx); err != nil {
+		slog.ErrorContext(ctx, "Failed to load transcode file metrics", "error", err)
+	} else {
+		refreshTranscodeGauges(ctx, byDevice)
+	}
 }
 
 func scanLocalVolume(ctx context.Context, vol models.Volume, db *gorm.DB) {

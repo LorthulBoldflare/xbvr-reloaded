@@ -98,6 +98,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"PUT", "/api/options/interface/web"}, {"PUT", "/api/options/interface/advanced"},
 	{"PUT", "/api/options/funscripts"}, {"GET", "/api/options/funscripts/count"},
 	{"DELETE", "/api/options/cache/reset/:cache"},
+	{"GET", "/api/options/cache/transcode"}, {"DELETE", "/api/options/cache/transcode/:group"},
 	{"PUT", "/api/options/previews"}, {"POST", "/api/options/previews/test"},
 	{"PUT", "/api/options/transcoding"}, {"GET", "/api/options/transcoding/ffmpeg-info"},
 	{"POST", "/api/options/task-schedule"},

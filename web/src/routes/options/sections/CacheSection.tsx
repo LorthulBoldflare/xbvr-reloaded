@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../../../api/client'
 import { useOptionsState } from '../../../api/hooks'
+import type { TranscodeCacheState } from '../../../api/types'
 import { useToastStore } from '../../../store/toasts'
 import { useUIStore } from '../../../store/ui'
 import { prettyBytes } from '../../../lib/format'
@@ -18,12 +19,25 @@ export function CacheSection() {
     refetchInterval: (q) => (q.state.data?.inProgress ? 2000 : false)
   })
 
+  const { data: transcode, refetch: refetchTranscode } = useQuery({
+    queryKey: ['cacheTranscode'],
+    queryFn: () => api.get<TranscodeCacheState>('/options/cache/transcode')
+  })
+
   const reset = useMutation({
     mutationFn: (cache: string) => api.delete(`/options/cache/reset/${cache}`),
     onSuccess: () => {
       toast.success('Cache cleared')
       refetch()
       refetchSearch()
+    }
+  })
+
+  const deleteTranscode = useMutation({
+    mutationFn: (group: 'matching' | 'other') => api.delete(`/options/cache/transcode/${group}`),
+    onSuccess: () => {
+      toast.success('Transcoded files deleted')
+      refetchTranscode()
     }
   })
 
@@ -41,6 +55,31 @@ export function CacheSection() {
       )
     }
   ]
+
+  const transcodeRow = (label: string, group: TranscodeCacheState['matching'], groupKey: 'matching' | 'other') => (
+    <div className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
+      <span className="w-32 font-medium">{label}</span>
+      <span className="text-sm text-muted">
+        {group.bytes > 0 ? `${prettyBytes(group.bytes)} (${group.count})` : '—'}
+      </span>
+      <span className="flex-1" />
+      <button
+        onClick={async () => {
+          if (
+            await askConfirm({
+              title: `Delete these transcoded files from disk?`,
+              message: `Remove the ${group.count} transcoded output file(s) and their database rows. This cannot be undone.`,
+              danger: true
+            })
+          )
+            deleteTranscode.mutate(groupKey)
+        }}
+        className={`${btnCls} px-2 py-0.5 text-xs text-danger`}
+      >
+        Delete
+      </button>
+    </div>
+  )
 
   return (
     <SectionCard title="Cache">
@@ -71,6 +110,8 @@ export function CacheSection() {
             )}
           </div>
         ))}
+        {transcodeRow('Transcodes (current tier)', transcode?.matching ?? { count: 0, bytes: 0 }, 'matching')}
+        {transcodeRow('Transcodes (other tiers)', transcode?.other ?? { count: 0, bytes: 0 }, 'other')}
         <div className="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
           <span className="w-32 font-medium">Scene status</span>
           <span className="flex-1 text-sm text-muted">Recompute available/accessible flags</span>

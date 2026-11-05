@@ -308,6 +308,8 @@ func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
 
 	// "Cache" section endpoints
 	r.DELETE("/cache/reset/:cache", i.resetCache)
+	r.GET("/cache/transcode", i.getTranscodeCache)
+	r.DELETE("/cache/transcode/:group", i.deleteTranscodeCache)
 
 	// "Previews" section endpoints
 	r.PUT("/previews", i.saveOptionsPreviews)
@@ -989,6 +991,94 @@ func (i ConfigResource) resetCache(c *gin.Context) {
 	config.SaveState(ctx)
 
 	c.Status(http.StatusOK)
+}
+
+// TranscodeCacheGroup reports the count and byte size of one group of
+// transcoded output files (matching or non-matching the current tier).
+type TranscodeCacheGroup struct {
+	Count int   `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
+// TranscodeCacheState is returned by GET /cache/transcode and after a DELETE:
+// how much space the current-tier transcodes use versus every other tier.
+type TranscodeCacheState struct {
+	TargetDevice string              `json:"targetDevice"`
+	Matching     TranscodeCacheGroup `json:"matching"`
+	Other        TranscodeCacheGroup `json:"other"`
+}
+
+// transcodeCacheStatsFromMap groups per-device transcode stats into the
+// matching/non-matching buckets for a given current tier. Pure: no DB access.
+func transcodeCacheStatsFromMap(current string, byDevice map[string]models.TranscodeFileStats) TranscodeCacheState {
+	out := TranscodeCacheState{TargetDevice: current}
+	for dev, st := range byDevice {
+		g := TranscodeCacheGroup{Count: st.Count, Bytes: st.Bytes}
+		if dev == current {
+			out.Matching = g
+		} else {
+			out.Other.Count += g.Count
+			out.Other.Bytes += g.Bytes
+		}
+	}
+	return out
+}
+
+// transcodeCacheSnapshot groups transcode outputs by matching/non-matching the
+// current target device. Sizes come from the files table (not disk).
+func transcodeCacheSnapshot(ctx context.Context, current string) (TranscodeCacheState, error) {
+	byDevice, err := models.TranscodeCacheByDevice(ctx)
+	if err != nil {
+		return TranscodeCacheState{}, err
+	}
+	return transcodeCacheStatsFromMap(current, byDevice), nil
+}
+
+func (i ConfigResource) getTranscodeCache(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getTranscodeCache")
+	defer span.End()
+	out, err := transcodeCacheSnapshot(ctx, config.Config.Library.Transcoding.TargetDevice)
+	if err != nil {
+		APIError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (i ConfigResource) deleteTranscodeCache(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.deleteTranscodeCache")
+	defer span.End()
+	group := c.Param("group")
+	if group != "matching" && group != "other" {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown transcode cache group %q", group))
+		return
+	}
+	current := config.Config.Library.Transcoding.TargetDevice
+
+	files, err := models.ListTranscodeFiles(ctx)
+	if err != nil {
+		APIError(c, http.StatusInternalServerError, err)
+		return
+	}
+	deleted := 0
+	for _, f := range files {
+		// matching == the current tier; "other" == every non-matching tier.
+		if (group == "matching") != (f.Device == current) {
+			continue
+		}
+		removeFileByFileId(ctx, f.FileID)
+		deleted++
+	}
+	slog.InfoContext(ctx, "Deleted transcode cache group", "group", group, "files", deleted)
+
+	out, err := transcodeCacheSnapshot(ctx, current)
+	if err != nil {
+		APIError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 func (i ConfigResource) saveOptionsDLNA(c *gin.Context) {

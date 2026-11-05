@@ -8,6 +8,7 @@ import { formatDate, humanizeSeconds, prettyBytes } from '../../../lib/format'
 import { useUIStore } from '../../../store/ui'
 import { MatchSceneModal } from '../../../components/MatchSceneModal'
 import { CreateSceneModal } from '../../../components/CreateSceneModal'
+import type { TranscodeCacheState } from '../../../api/types'
 import { SectionCard, btnCls, inputCls } from '../common'
 
 const RESOLUTIONS = ['below4k', '4k', '5k', '6k', 'above6k']
@@ -74,6 +75,10 @@ export function FilesSection() {
   // globally-polled activity state instead of a heavy constant refetch.
   const { data: activity } = useActivity()
   const prevScanningRef = useRef(false)
+  const { data: transcode } = useQuery({
+    queryKey: ['cacheTranscode'],
+    queryFn: () => api.get<TranscodeCacheState>('/options/cache/transcode')
+  })
   useEffect(() => {
     const scanning = activity?.lock_rescan ?? false
     if (prevScanningRef.current && !scanning) invalidate()
@@ -121,6 +126,19 @@ export function FilesSection() {
 
   return (
     <SectionCard title={`Files (${all.length})`}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line px-3 py-2 text-sm">
+        <span className="text-xs uppercase text-muted">Transcodes</span>
+        <span>
+          Current tier{' '}
+          <span className="font-medium text-accent-strong">
+            {transcode?.matching.bytes ? `${prettyBytes(transcode.matching.bytes)} (${transcode.matching.count})` : '—'}
+          </span>
+        </span>
+        <span>
+          Other tiers{' '}
+          <span className="font-medium">{transcode?.other.bytes ? `${prettyBytes(transcode.other.bytes)} (${transcode.other.count})` : '—'}</span>
+        </span>
+      </div>
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <div className="flex gap-1">
           {(['all', 'matched', 'unmatched'] as const).map((s) => (
