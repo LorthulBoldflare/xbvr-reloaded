@@ -129,21 +129,45 @@ type transcodeItem struct {
 // approximation (no disk/ffprobe) so the queue can be sorted by the quality
 // the encoder will actually produce; 0 is returned when the source bitrate,
 // resolution or frame rate is unknown (such items sort first).
-func itemTargetBitrate(it transcodeItem) int {
-	srcBps := it.file.VideoBitRate
-	if srcBps <= 0 || it.file.VideoWidth <= 0 || it.file.VideoHeight <= 0 || it.file.VideoAvgFrameRateVal <= 0 {
-		return 0
+// rateControl holds the unified encode bitrates in bps for an output plan.
+type rateControl struct {
+	target  float64 // scaled source bitrate
+	ceiling float64 // never exceed the source
+	bufsize float64 // ceiling * 1.5, so rate control can breathe
+}
+
+// computeRateControl derives target/ceiling/bufsize for a transcode plan from
+// the source, following the unified math shared by both encoders (see
+// docs/transcode-pipeline-candidates.md). ok is false when the source bitrate,
+// resolution or frame rate is unknown (so the encoder gets no rate-control
+// flags). Adjust the levers here to tune encode size globally.
+func computeRateControl(srcBps int, srcW, srcH int, srcFPS float64, plan models.TranscodePlan) (rc rateControl, ok bool) {
+	if srcBps <= 0 || srcW <= 0 || srcH <= 0 || srcFPS <= 0 {
+		return rateControl{}, false
 	}
-	outFPS := it.plan.FPS
+	outFPS := plan.FPS
 	if outFPS <= 0 {
-		outFPS = it.file.VideoAvgFrameRateVal
+		outFPS = srcFPS
 	}
-	if it.plan.Width <= 0 || it.plan.Height <= 0 || outFPS <= 0 {
+	if plan.Width <= 0 || plan.Height <= 0 || outFPS <= 0 {
+		return rateControl{}, false
+	}
+	factor := (float64(plan.Width) * float64(plan.Height) * outFPS) /
+		(float64(srcW) * float64(srcH) * srcFPS)
+	target := float64(srcBps) * factor
+	ceiling := float64(srcBps)
+	if target*2 < ceiling {
+		ceiling = target * 2
+	}
+	return rateControl{target: target, ceiling: ceiling, bufsize: ceiling * 1.5}, true
+}
+
+func itemTargetBitrate(it transcodeItem) int {
+	rc, ok := computeRateControl(it.file.VideoBitRate, it.file.VideoWidth, it.file.VideoHeight, it.file.VideoAvgFrameRateVal, it.plan)
+	if !ok {
 		return 0
 	}
-	factor := (float64(it.plan.Width) * float64(it.plan.Height) * outFPS) /
-		(float64(it.file.VideoWidth) * float64(it.file.VideoHeight) * it.file.VideoAvgFrameRateVal)
-	return int(float64(srcBps) * factor)
+	return int(rc.target)
 }
 
 // sortTranscodeItems orders queued items: manual items always first, then by
@@ -1043,39 +1067,23 @@ func hevcRateControlArgs(ctx context.Context, src models.File, plan models.Trans
 	ctx, span := XBVRTrace.Start(ctx, "tasks.hevcRateControlArgs")
 	defer span.End()
 
-	srcBps := src.VideoBitRate
-	if srcBps <= 0 || src.VideoWidth <= 0 || src.VideoHeight <= 0 || src.VideoAvgFrameRateVal <= 0 {
+	rc, ok := computeRateControl(src.VideoBitRate, src.VideoWidth, src.VideoHeight, src.VideoAvgFrameRateVal, plan)
+	if !ok {
 		return nil
 	}
-	outFPS := plan.FPS
-	if outFPS <= 0 {
-		outFPS = src.VideoAvgFrameRateVal
-	}
-	if plan.Width <= 0 || plan.Height <= 0 || outFPS <= 0 {
-		return nil
-	}
-
-	factor := (float64(plan.Width) * float64(plan.Height) * outFPS) /
-		(float64(src.VideoWidth) * float64(src.VideoHeight) * src.VideoAvgFrameRateVal)
-	target := float64(srcBps) * factor
-	ceiling := float64(srcBps)
-	if target*2 < ceiling {
-		ceiling = target * 2
-	}
-	bufsize := ceiling * 1.5
 
 	kbps := func(bps float64) string {
 		return fmt.Sprintf("%dK", int(bps/1000+0.5))
 	}
 
 	args := []string{
-		"-b:v", kbps(target),
-		"-maxrate", kbps(ceiling),
-		"-bufsize", kbps(bufsize),
+		"-b:v", kbps(rc.target),
+		"-maxrate", kbps(rc.ceiling),
+		"-bufsize", kbps(rc.bufsize),
 	}
-	slog.InfoContext(ctx, "Computed VideoToolbox rate control",
-		"srcBitrate", srcBps, "factor", factor,
-		"target", kbps(target), "ceiling", kbps(ceiling), "bufsize", kbps(bufsize))
+	slog.InfoContext(ctx, "Computed rate control",
+		"srcBitrate", src.VideoBitRate,
+		"target", kbps(rc.target), "ceiling", kbps(rc.ceiling), "bufsize", kbps(rc.bufsize))
 	return args
 }
 
