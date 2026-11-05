@@ -137,8 +137,8 @@ type rateControl struct {
 }
 
 // computeRateControl derives target/ceiling/bufsize for a transcode plan from
-// the source, following the unified math shared by both encoders (see
-// docs/transcode-pipeline-candidates.md). ok is false when the source bitrate,
+// the source, following the unified math shared by both encoders.
+// ok is false when the source bitrate,
 // resolution or frame rate is unknown (so the encoder gets no rate-control
 // flags). Adjust the levers here to tune encode size globally.
 func computeRateControl(srcBps int, srcW, srcH int, srcFPS float64, plan models.TranscodePlan) (rc rateControl, ok bool) {
@@ -154,11 +154,8 @@ func computeRateControl(srcBps int, srcW, srcH int, srcFPS float64, plan models.
 	}
 	factor := (float64(plan.Width) * float64(plan.Height) * outFPS) /
 		(float64(srcW) * float64(srcH) * srcFPS)
-	target := float64(srcBps) * factor
-	ceiling := float64(srcBps)
-	if target*2 < ceiling {
-		ceiling = target * 2
-	}
+	target := min(float64(srcBps)*factor*2, float64(srcBps))
+	ceiling := min(target*2, float64(srcBps))
 	return rateControl{target: target, ceiling: ceiling, bufsize: ceiling * 1.5}, true
 }
 
@@ -184,21 +181,21 @@ func sortTranscodeItems(items []transcodeItem) {
 
 var transcodeQueue = struct {
 	sync.Mutex
-	items      []transcodeItem // index 0 = front; manual items inserted here
-	stop       bool
+	items []transcodeItem // index 0 = front; manual items inserted here
+	stop  bool
 	// processAll: when true (an auto/cron batch is enqueued), the dispatcher
 	// processes every queued item. When false (run started by a manual
 	// trigger), only manual items are processed; non-manual batch items stay
 	// queued untouched for the next auto run.
-	processAll  bool
-	queued      map[string]bool                              // variant (fileID:device) queued or in flight (dedup)
-	inFlightItems map[string]transcodeItem                   // variants currently being processed
-	progressByVariant map[string]transcodeProgress           // per-variant live progress (in-memory only)
-	status      TranscodeQueueStatus
+	processAll        bool
+	queued            map[string]bool              // variant (fileID:device) queued or in flight (dedup)
+	inFlightItems     map[string]transcodeItem     // variants currently being processed
+	progressByVariant map[string]transcodeProgress // per-variant live progress (in-memory only)
+	status            TranscodeQueueStatus
 	// noDispatch is a test-only switch: when set, dispatchTranscodes never
 	// spawns a worker, so tests can exercise queue bookkeeping/ordering
 	// without touching the DB or ffmpeg.
-	noDispatch  bool
+	noDispatch bool
 }{
 	queued:            make(map[string]bool),
 	inFlightItems:     make(map[string]transcodeItem),
@@ -746,17 +743,17 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 
 	probe, err := ffprobe.GetProbeData(ctx, outPath, 30*time.Second)
 	var (
-		w, h       int
-		codec      string
-		prof       string
-		level      int
-		depth      int
-		pixFmt     string
-		colorTrx   string
-		bitrate    int
-		dur        float64
-		fpsStr     string
-		fpsVal     float64
+		w, h     int
+		codec    string
+		prof     string
+		level    int
+		depth    int
+		pixFmt   string
+		colorTrx string
+		bitrate  int
+		dur      float64
+		fpsStr   string
+		fpsVal   float64
 	)
 	if err == nil && probe != nil {
 		if vs := probe.GetFirstVideoStream(); vs != nil {
@@ -780,28 +777,28 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 	}
 
 	out := models.File{
-		VolumeID:            src.VolumeID,
-		Path:                plan.OutDir,
-		Filename:            plan.OutFilename,
-		Size:                fileSize(outPath),
-		Type:                "video",
-		SceneID:             item.scene.ID,
-		VideoWidth:          w,
-		VideoHeight:         h,
-		VideoBitRate:        bitrate,
-		VideoAvgFrameRate:   fpsStr,
-		VideoCodecName:       codec,
-		VideoProfile:         prof,
-		VideoLevel:           level,
-		VideoBitDepth:        depth,
-		VideoPixFmt:          pixFmt,
-		VideoColorTransfer:   colorTrx,
-		VideoDuration:        dur,
-		VideoProjection:      src.VideoProjection,
-		HasAlpha:             plan.PreserveAlpha && src.HasAlpha,
-		DisplayName:          plan.Label,
-		CreatedTime:          time.Now(),
-		UpdatedTime:          time.Now(),
+		VolumeID:           src.VolumeID,
+		Path:               plan.OutDir,
+		Filename:           plan.OutFilename,
+		Size:               fileSize(outPath),
+		Type:               "video",
+		SceneID:            item.scene.ID,
+		VideoWidth:         w,
+		VideoHeight:        h,
+		VideoBitRate:       bitrate,
+		VideoAvgFrameRate:  fpsStr,
+		VideoCodecName:     codec,
+		VideoProfile:       prof,
+		VideoLevel:         level,
+		VideoBitDepth:      depth,
+		VideoPixFmt:        pixFmt,
+		VideoColorTransfer: colorTrx,
+		VideoDuration:      dur,
+		VideoProjection:    src.VideoProjection,
+		HasAlpha:           plan.PreserveAlpha && src.HasAlpha,
+		DisplayName:        plan.Label,
+		CreatedTime:        time.Now(),
+		UpdatedTime:        time.Now(),
 	}
 	out.VideoAvgFrameRateVal = fpsVal
 	// Recompute fps val like CalculateFramerate does (ceil(num/den)).
@@ -1138,7 +1135,6 @@ func hwHevcEncoder(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEn
 	}
 	return hwEncoder{}, false
 }
-
 
 // sourceAudioCodec ffprobes the source and returns the first audio stream's
 // codec name ("" on any failure — the caller then transcodes to AAC).

@@ -312,8 +312,8 @@ func TestTranscodeOneRequeuesManualOnStop(t *testing.T) {
 func TestHevcRateControlArgs(t *testing.T) {
 	// Verifies the rate-control math in hevcRateControlArgs against the
 	// documented examples. Factor = (outW*outH*outFPS)/(srcW*srcH*srcFPS);
-	// target = srcBitrate*factor; ceiling = min(srcBitrate, target*2);
-	// bufsize = ceiling*1.5.
+	// target = min(srcBitrate*factor*2, srcBitrate);
+	// ceiling = min(target*2, srcBitrate); bufsize = ceiling*1.5.
 	cases := []struct {
 		name string
 		src  models.File
@@ -321,18 +321,18 @@ func TestHevcRateControlArgs(t *testing.T) {
 		want []string
 	}{
 		{
-			// 1024x512@120 at 60Mbps -> 1024x512@60: factor 0.5 -> 30M/60M/90M.
+			// 1024x512@120 at 60Mbps -> 1024x512@60: factor 0.5 -> 60M/60M/90M.
 			name: "halve-fps",
 			src:  models.File{VideoWidth: 1024, VideoHeight: 512, VideoAvgFrameRateVal: 120, VideoBitRate: 60_000_000},
 			plan: models.TranscodePlan{Width: 1024, Height: 512, FPS: 60},
-			want: []string{"-b:v", "30000K", "-maxrate", "60000K", "-bufsize", "90000K"},
+			want: []string{"-b:v", "60000K", "-maxrate", "60000K", "-bufsize", "90000K"},
 		},
 		{
-			// 8192x4096@60 at 83Mbps -> 4096x2048@60: factor 0.25 -> ~21M/42M/63M.
+			// 8192x4096@60 at 83Mbps -> 4096x2048@60: factor 0.25 -> 41.5M/83M/124.5M.
 			name: "quarter-pixels",
 			src:  models.File{VideoWidth: 8192, VideoHeight: 4096, VideoAvgFrameRateVal: 60, VideoBitRate: 83_000_000},
 			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
-			want: []string{"-b:v", "20750K", "-maxrate", "41500K", "-bufsize", "62250K"},
+			want: []string{"-b:v", "41500K", "-maxrate", "83000K", "-bufsize", "124500K"},
 		},
 		{
 			// No downscale, same fps: bitrate unchanged.
