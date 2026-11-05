@@ -115,11 +115,47 @@ type TranscodeQueueStatus struct {
 }
 
 type transcodeItem struct {
-	scene   models.Scene
-	file    models.File
-	plan    models.TranscodePlan
-	manual  bool // manually queued (front of queue) vs cron/auto
-	endTime *time.Time
+	scene           models.Scene
+	file            models.File
+	plan            models.TranscodePlan
+	manual          bool // manually queued (front of queue) vs cron/auto
+	endTime         *time.Time
+	expectedBitrate int // predicted output bitrate (bps); used to order the queue (lower first)
+}
+
+// itemTargetBitrate predicts the output bitrate for an item, mirroring the
+// `target` math in hevcRateControlArgs: the source bitrate scaled by the
+// pixel·fps factor between the output and the source. It is a pure
+// approximation (no disk/ffprobe) so the queue can be sorted by the quality
+// the encoder will actually produce; 0 is returned when the source bitrate,
+// resolution or frame rate is unknown (such items sort first).
+func itemTargetBitrate(it transcodeItem) int {
+	srcBps := it.file.VideoBitRate
+	if srcBps <= 0 || it.file.VideoWidth <= 0 || it.file.VideoHeight <= 0 || it.file.VideoAvgFrameRateVal <= 0 {
+		return 0
+	}
+	outFPS := it.plan.FPS
+	if outFPS <= 0 {
+		outFPS = it.file.VideoAvgFrameRateVal
+	}
+	if it.plan.Width <= 0 || it.plan.Height <= 0 || outFPS <= 0 {
+		return 0
+	}
+	factor := (float64(it.plan.Width) * float64(it.plan.Height) * outFPS) /
+		(float64(it.file.VideoWidth) * float64(it.file.VideoHeight) * it.file.VideoAvgFrameRateVal)
+	return int(float64(srcBps) * factor)
+}
+
+// sortTranscodeItems orders queued items: manual items always first, then by
+// predicted bitrate ascending within each manual/auto group (lower-quality
+// encodes run first).
+func sortTranscodeItems(items []transcodeItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].manual != items[j].manual {
+			return items[i].manual
+		}
+		return items[i].expectedBitrate < items[j].expectedBitrate
+	})
 }
 
 var transcodeQueue = struct {
@@ -135,6 +171,10 @@ var transcodeQueue = struct {
 	inFlightItems map[string]transcodeItem                   // variants currently being processed
 	progressByVariant map[string]transcodeProgress           // per-variant live progress (in-memory only)
 	status      TranscodeQueueStatus
+	// noDispatch is a test-only switch: when set, dispatchTranscodes never
+	// spawns a worker, so tests can exercise queue bookkeeping/ordering
+	// without touching the DB or ffmpeg.
+	noDispatch  bool
 }{
 	queued:            make(map[string]bool),
 	inFlightItems:     make(map[string]transcodeItem),
@@ -267,12 +307,30 @@ func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
 }
 
 // StopTranscodeGeneration requests the queue to stop after the current file.
+// Non-manual (auto/cron batch) queued items are dropped; manual items remain
+// queued so they run on the next transcode run. The in-flight item aborted by
+// the stop is requeued in transcodeOne if it was manual.
 func StopTranscodeGeneration(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.StopTranscodeGeneration")
 	defer span.End()
 	transcodeQueue.Lock()
 	transcodeQueue.stop = true
 	transcodeQueue.status.Stopping = true
+	// Drop every non-manual queued item; manual ones stay for the next run.
+	kept := transcodeQueue.items[:0]
+	for _, it := range transcodeQueue.items {
+		if it.manual {
+			kept = append(kept, it)
+			continue
+		}
+		delete(transcodeQueue.queued, variantKey(it))
+		transcodeQueue.status.Total--
+		transcodeQueue.status.Remaining--
+		if transcodeQueue.status.Remaining < 0 {
+			transcodeQueue.status.Remaining = 0
+		}
+	}
+	transcodeQueue.items = kept
 	transcodeQueue.Unlock()
 }
 
@@ -329,6 +387,7 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 	add := make([]transcodeItem, 0, len(items))
 	for _, it := range items {
 		if !transcodeQueue.queued[variantKey(it)] {
+			it.expectedBitrate = itemTargetBitrate(it)
 			transcodeQueue.queued[variantKey(it)] = true
 			add = append(add, it)
 		}
@@ -337,12 +396,13 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 		transcodeQueue.Unlock()
 		return 0
 	}
-	if front {
-		transcodeQueue.items = append(add, transcodeQueue.items...)
-	} else {
-		transcodeQueue.items = append(transcodeQueue.items, add...)
+	transcodeQueue.items = append(transcodeQueue.items, add...)
+	if !front {
 		transcodeQueue.processAll = true // an auto batch upgrades any active run
 	}
+	// Keep the queue sorted: manual items first, then by predicted bitrate
+	// ascending within each group (lower-quality encodes run first).
+	sortTranscodeItems(transcodeQueue.items)
 
 	fresh := !activeBefore && len(transcodeQueue.items) == len(add)
 	if fresh {
@@ -380,6 +440,14 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 func dispatchTranscodes(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.dispatchTranscodes")
 	defer span.End()
+
+	// Test hook: never spawn a real worker (see transcodeQueue.noDispatch).
+	transcodeQueue.Lock()
+	noDispatch := transcodeQueue.noDispatch
+	transcodeQueue.Unlock()
+	if noDispatch {
+		return
+	}
 
 	concurrency := config.Config.Library.Transcoding.Concurrency
 	if concurrency < 1 {
@@ -433,10 +501,29 @@ func transcodeOne(ctx context.Context, it transcodeItem) {
 		delete(transcodeQueue.queued, variantKey(it))
 		delete(transcodeQueue.inFlightItems, variantKey(it))
 		delete(transcodeQueue.progressByVariant, variantKey(it))
-		transcodeQueue.status.Completed++
-		transcodeQueue.status.Remaining--
-		if transcodeQueue.status.Remaining < 0 {
-			transcodeQueue.status.Remaining = 0
+		switch {
+		case transcodeQueue.status.Stopping && it.manual:
+			// A user stop aborted this manual item mid-flight: requeue it so
+			// it isn't lost — it runs on the next transcode run. Counters are
+			// untouched (the item is still pending work).
+			it.expectedBitrate = itemTargetBitrate(it)
+			transcodeQueue.queued[variantKey(it)] = true
+			transcodeQueue.items = append(transcodeQueue.items, it)
+			sortTranscodeItems(transcodeQueue.items)
+		case transcodeQueue.status.Stopping && !it.manual:
+			// A user stop aborted this non-manual item: drop it from the run.
+			transcodeQueue.status.Total--
+			transcodeQueue.status.Remaining--
+			if transcodeQueue.status.Remaining < 0 {
+				transcodeQueue.status.Remaining = 0
+			}
+		default:
+			// Normal completion (or skipped / batch deadline): count as done.
+			transcodeQueue.status.Completed++
+			transcodeQueue.status.Remaining--
+			if transcodeQueue.status.Remaining < 0 {
+				transcodeQueue.status.Remaining = 0
+			}
 		}
 		transcodeQueue.Unlock()
 
