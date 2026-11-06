@@ -1292,12 +1292,49 @@ type FFmpegInfo struct {
 	// Scalers lists the selectable downscale filters (value = libswscale
 	// `flags=` name, Display = UI text) for the transcoding settings dropdown.
 	Scalers []ScalerInfo `json:"scalers"`
+	// Targets lists the selectable output profiles (tiers) with their
+	// authoritative Y-axis height / target fps. Populated regardless of
+	// ffmpeg availability (it is static config).
+	Targets []TranscodeTargetInfo `json:"targets"`
 }
 
 // ScalerInfo describes one selectable downscale filter for the settings UI.
 type ScalerInfo struct {
 	Value   string `json:"value"`
 	Display string `json:"display"`
+}
+
+// TranscodeTargetInfo describes one selectable output profile (tier) for the
+// UI. MaxHeight is the Y-axis (height) pixel count — NOT width.
+type TranscodeTargetInfo struct {
+	Device    string `json:"device"`
+	Family    string `json:"family"`
+	Tier      string `json:"tier"`
+	Label     string `json:"label"`
+	Hint      string `json:"hint"`
+	MaxHeight int    `json:"maxHeight"`
+	TargetFps int    `json:"targetFps"`
+	HevcLevel string `json:"hevcLevel"`
+}
+
+// transcodeTargetInfos builds the selectable output profiles from the
+// authoritative models data (display name composed from derived height/fps).
+func transcodeTargetInfos() []TranscodeTargetInfo {
+	targets := models.TranscodeTargets()
+	out := make([]TranscodeTargetInfo, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, TranscodeTargetInfo{
+			Device:    t.Device,
+			Family:    t.FamilyLabel(),
+			Tier:      t.TierLabel,
+			Label:     t.DisplayName(),
+			Hint:      t.Hint,
+			MaxHeight: t.MaxHeight(),
+			TargetFps: int(t.TargetFPS()),
+			HevcLevel: t.HevcLevelLabel(),
+		})
+	}
+	return out
 }
 
 // GetFFmpegInfo resolves and probes the ffmpeg binary once, returning the
@@ -1307,6 +1344,7 @@ func GetFFmpegInfo(ctx context.Context) FFmpegInfo {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.GetFFmpegInfo")
 	defer span.End()
 	info := FFmpegInfo{}
+	info.Targets = transcodeTargetInfos()
 	path, err := resolveBinary(ctx, "ffmpeg")
 	if err != nil {
 		info.Available = false

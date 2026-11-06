@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
-import type { ActivityResponse, GetStateResponse, GetStorageResponse, WebOptions } from '../api/types'
+import type { ActivityResponse, FFmpegInfo, GetStateResponse, GetStorageResponse, TranscodeQueueStatus, TranscodeTargetInfo, WebOptions } from '../api/types'
 
 // Global server state (config + runtime state). Used by options pages,
 // card-appearance settings, feature gates, etc.
@@ -24,6 +24,17 @@ export function useOptionsStorage() {
   })
 }
 
+// Selectable transcode output profiles (tiers), fetched from the backend so
+// the height/fps data stays authoritative (no frontend copy).
+export function useTranscodeTargets(): TranscodeTargetInfo[] {
+  const { data } = useQuery({
+    queryKey: ['transcodeTargets'],
+    queryFn: () => api.get<FFmpegInfo>('/options/transcoding/ffmpeg-info'),
+    staleTime: Infinity
+  })
+  return data?.targets ?? []
+}
+
 export function useVersionCheck() {
   return useQuery({
     queryKey: ['versionCheck'],
@@ -41,6 +52,17 @@ export function useActivity() {
   return useQuery({
     queryKey: ['activity'],
     queryFn: () => api.get<ActivityResponse>('/options/state/activity', { toastOnError: false }),
+    refetchInterval: 2000,
+    refetchIntervalInBackground: true
+  })
+}
+
+// Polled transcode queue activity, driven by the existing transcode status
+// endpoint (same shape the Transcoding section uses).
+export function useTranscodeActivity() {
+  return useQuery({
+    queryKey: ['transcodeStatus'],
+    queryFn: () => api.get<TranscodeQueueStatus>('/task/transcode/status', { toastOnError: false }),
     refetchInterval: 2000,
     refetchIntervalInBackground: true
   })

@@ -593,6 +593,19 @@ export interface ScalerInfo {
   display: string
 }
 
+// One selectable transcoding output profile (tier). maxHeight is the
+// vertical / Y-axis pixel count (height, NOT width).
+export interface TranscodeTargetInfo {
+  device: string
+  family: string
+  tier: string
+  label: string
+  hint: string
+  maxHeight: number
+  targetFps: number
+  hevcLevel: string
+}
+
 export interface FFmpegInfo {
   path: string
   version: string
@@ -601,6 +614,7 @@ export interface FFmpegInfo {
   available: boolean
   pixelFormats: { sdr: string; hdr: string; alpha: string } | null
   scalers?: ScalerInfo[]
+  targets?: TranscodeTargetInfo[]
 }
 
 export interface CollectorConfig {

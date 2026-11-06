@@ -9,28 +9,19 @@ export const TRANSCODE_STATUS = {
   green: 4,
 } as const
 
-// Selectable output profiles (mirrors models.TranscodeTargets(), in UI order).
-export const TRANSCODE_TARGETS = [
-  { id: 'metaquest2_very_high', label: 'Meta Quest 2 (very high, HEVC L6.1)', hint: 'HEVC · L6.1 · ≤8192 ≤60fps · 5632@120' },
-  { id: 'metaquest2_high', label: 'Meta Quest 2 (high, HEVC L6.1)', hint: 'HEVC · L6.1 · 7680 · halves >60fps' },
-  { id: 'metaquest2_medium_plus', label: 'Meta Quest 2 (medium+, HEVC L6.1)', hint: 'HEVC · L6.1 · 6144 · ≤60fps' },
-  { id: 'metaquest2_medium', label: 'Meta Quest 2 (medium, HEVC L6.0)', hint: 'HEVC · L6.0 · 6144 · 30fps' },
-  { id: 'metaquest2_low', label: 'Meta Quest 2 (low, HEVC L5.1)', hint: 'HEVC · L5.1 · 4096 · ≤60fps' },
-  { id: 'metaquest2_ultra_low', label: 'Meta Quest 2 (ultra low, HEVC L5.0)', hint: 'HEVC · L5.0 · 4096 · 30fps' },
-  { id: 'metaquest3', label: 'Meta Quest 3', hint: 'HEVC · L6.1/L6.2 · 8192 ≤120fps' },
-] as const
+// The selectable output profiles (tiers) are NOT duplicated here — they are
+// fetched from the backend (GET /options/transcoding/ffmpeg-info → targets),
+// which owns the authoritative Y-axis height / target fps per tier.
 
-// Human label for a target device key (for tooltips), e.g.
-// "metaquest2_high" → "Meta Quest 2 (high)".
+// Fallback human label for a target device key, used only for tooltips when
+// the authoritative backend list is unavailable (e.g. "metaquest2_high" →
+// "Meta Quest 2 - High"). The authoritative label should come from the
+// backend's targets payload.
 export function transcodeTargetLabel(id: string): string {
-  const t = TRANSCODE_TARGETS.find((t) => t.id === id)
-  if (t) return t.label
-  // Fallback: humanize the key.
-  return id
-    .replace(/^metaquest/, 'Meta Quest ')
-    .replace(/_high/, ' (high)')
-    .replace(/_medium/, ' (medium)')
-    .replace(/_low/, ' (low)')
+  const family = id.startsWith('metaquest3') ? 'Meta Quest 3' : 'Meta Quest 2'
+  const tier = id.replace(/^metaquest[23]_?/, '').replace(/_/g, ' ')
+  if (!tier) return family
+  return `${family} - ${tier.replace(/^./, (c) => c.toUpperCase())}`
 }
 
 // Per-status presentation metadata (semantic color tokens; blue has no

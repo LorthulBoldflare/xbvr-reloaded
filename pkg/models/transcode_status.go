@@ -116,6 +116,13 @@ type TranscodeTarget struct {
 	ShortLabel string // quality label used in DisplayName (e.g. "Quest 2 medium+")
 	Family     TranscodeFamily
 
+	// TierLabel is the human tier word ("Very High", "Medium+", …) used when
+	// composing the display name; empty for the Quest 3 (no separate tier).
+	TierLabel string
+	// Hint is the per-tier description shown in the UI (authoritative, so the
+	// frontend holds no duplicate copy).
+	Hint string
+
 	WidthCapLe60 int // fps ≤60: max output width (512 multiple); 0 = L6.1 envelope at the output fps (very high)
 	WidthCapGT60 int // fps >60: max output width; 0 = L6.1 envelope at the output fps
 	HalveOverFps float64 // source fps above this is halved (exact framestep, repeated if needed); 0 = off
@@ -123,42 +130,106 @@ type TranscodeTarget struct {
 	LevelMaxIDC  int     // tier's max HEVC level (idc) — the tag is the minimum fitting level up to this
 }
 
+// TargetFPS returns the frame rate the tier targets for its output: the
+// explicit FpsTarget when set, else the fps that higher-fps sources are halved
+// to (HalveOverFps). Every selectable tier has one of these nonzero.
+func (t TranscodeTarget) TargetFPS() float64 {
+	if t.FpsTarget > 0 {
+		return t.FpsTarget
+	}
+	return t.HalveOverFps
+}
+
+// MaxHeight returns the tier's maximum output HEIGHT in pixels (the vertical /
+// Y-axis pixel count — NOT the width, which is what WidthCap* express). It is
+// derived from the largest width cap across fps bands, with the L6.1-envelope
+// fallback when both caps are zero (very high). The result is 2:1 (height =
+// width/2).
+func (t TranscodeTarget) MaxHeight() int {
+	capW := t.WidthCapLe60
+	if t.WidthCapGT60 > capW {
+		capW = t.WidthCapGT60
+	}
+	if capW == 0 {
+		capW = l61EnvelopeWidth(60)
+	}
+	return capW / 2
+}
+
+// FamilyLabel returns the user-facing device family name ("Meta Quest 2" or
+// "Meta Quest 3").
+func (t TranscodeTarget) FamilyLabel() string {
+	if t.Family.Device == "quest3" {
+		return "Meta Quest 3"
+	}
+	return "Meta Quest 2"
+}
+
+// HevcLevelLabel formats the tier's max HEVC level tag from its idc, e.g.
+// hevcLevel61 → "L6.1".
+func (t TranscodeTarget) HevcLevelLabel() string {
+	return fmt.Sprintf("L%d.%d", t.LevelMaxIDC/30, (t.LevelMaxIDC%30)/3)
+}
+
+// DisplayName composes the full user-facing tier name from the authoritative
+// height/fps data, e.g. "Meta Quest 2 - High (up to 3840p@60)".
+func (t TranscodeTarget) DisplayName() string {
+	s := t.FamilyLabel()
+	if t.TierLabel != "" {
+		s += " - " + t.TierLabel
+	}
+	return fmt.Sprintf("%s (up to %dp@%d)", s, t.MaxHeight(), int(t.TargetFPS()))
+}
+
 // TranscodeTargets lists the selectable output profiles in UI order.
 func TranscodeTargets() []TranscodeTarget {
 	return []TranscodeTarget{
 		{ // very high: L6.1 envelope, width capped at 8192, fps kept up to 120.
 			Device: "metaquest2_very_high", Label: "Meta Quest 2 (very high, HEVC L6.1)", ShortLabel: "Quest 2 very high",
+			TierLabel: "Very High",
+			Hint:      "Max quality — up to 4096p at ≤60 fps, 2816p at 120 fps; frame rate kept · HEVC L6.1",
 			Family:     Quest2Family,
 			WidthCapLe60: 0, WidthCapGT60: 0, HalveOverFps: 120, LevelMaxIDC: hevcLevel61,
 		},
 		{ // high: 7680 cap, >60fps halved to keep resolution.
 			Device: "metaquest2_high", Label: "Meta Quest 2 (high, HEVC L6.1)", ShortLabel: "Quest 2 high",
+			TierLabel: "High",
+			Hint:      "Up to 3840p; sources above 60 fps are halved to 60 fps, keeping full resolution · HEVC L6.1",
 			Family:     Quest2Family,
 			WidthCapLe60: 7680, WidthCapGT60: 4096, HalveOverFps: 60, LevelMaxIDC: hevcLevel61,
 		},
 		{ // medium+: 6144 cap, >60fps halved.
 			Device: "metaquest2_medium_plus", Label: "Meta Quest 2 (medium+, HEVC L6.1)", ShortLabel: "Quest 2 medium+",
+			TierLabel: "Medium+",
+			Hint:      "Up to 3072p, halved to 60 fps above 60 fps · HEVC L6.1",
 			Family:     Quest2Family,
 			WidthCapLe60: 6144, WidthCapGT60: 6144, HalveOverFps: 60, LevelMaxIDC: hevcLevel61,
 		},
 		{ // medium: 6144 cap, fps capped at 30. (L5.2 cannot hold 6144x3072 —
 			// the L5.x picture-size cap is 4096x2176 — so the tag lands on 6.0.)
 			Device: "metaquest2_medium", Label: "Meta Quest 2 (medium, HEVC L6.0)", ShortLabel: "Quest 2 medium",
+			TierLabel: "Medium",
+			Hint:      "Up to 3072p locked to 30 fps · HEVC L6.0",
 			Family:     Quest2Family,
 			WidthCapLe60: 6144, WidthCapGT60: 6144, FpsTarget: 30, LevelMaxIDC: hevcLevel60,
 		},
 		{ // low: 4096 cap, >60fps halved (L5.1 = 4096x2176@60-class).
 			Device: "metaquest2_low", Label: "Meta Quest 2 (low, HEVC L5.1)", ShortLabel: "Quest 2 low",
+			TierLabel: "Low",
+			Hint:      "Up to 2048p, halved to 60 fps above 60 fps · HEVC L5.1",
 			Family:     Quest2Family,
 			WidthCapLe60: 4096, WidthCapGT60: 4096, HalveOverFps: 60, LevelMaxIDC: hevcLevel51,
 		},
 		{ // ultra low: same 4096 frame as low, but fps capped at 30.
 			Device: "metaquest2_ultra_low", Label: "Meta Quest 2 (ultra low, HEVC L5.0)", ShortLabel: "Quest 2 ultra low",
+			TierLabel: "Ultra Low",
+			Hint:      "Up to 2048p locked to 30 fps · HEVC L5.0",
 			Family:     Quest2Family,
 			WidthCapLe60: 4096, WidthCapGT60: 4096, FpsTarget: 30, LevelMaxIDC: hevcLevel50,
 		},
 		{ // Quest 3: distinct tier — up to 8192x4096@120; fps kept ≤120.
 			Device: "metaquest3", Label: "Meta Quest 3", ShortLabel: "Quest 3",
+			Hint:      "Up to 4096p (3840p at 60 fps), frame rate kept up to 120 fps · HEVC L6.2",
 			Family:     Quest3Family,
 			WidthCapLe60: 7680, WidthCapGT60: 8192, HalveOverFps: 120, LevelMaxIDC: hevcLevel62,
 		},

@@ -335,6 +335,49 @@ func TestTranscodeTargetForDevice(t *testing.T) {
 	}
 }
 
+// The authoritative per-tier display data (height/fps/level/label) must be
+// derived correctly from the tier caps. maxHeight is the Y-axis (height).
+func TestTranscodeTargetDisplayData(t *testing.T) {
+	cases := []struct {
+		device     string
+		wantHeight int
+		wantFPS    float64
+		wantLevel  string
+		wantLabel  string
+	}{
+		{"metaquest2_very_high", 4096, 120, "L6.1", "Meta Quest 2 - Very High (up to 4096p@120)"},
+		{"metaquest2_high", 3840, 60, "L6.1", "Meta Quest 2 - High (up to 3840p@60)"},
+		{"metaquest2_medium_plus", 3072, 60, "L6.1", "Meta Quest 2 - Medium+ (up to 3072p@60)"},
+		{"metaquest2_medium", 3072, 30, "L6.0", "Meta Quest 2 - Medium (up to 3072p@30)"},
+		{"metaquest2_low", 2048, 60, "L5.1", "Meta Quest 2 - Low (up to 2048p@60)"},
+		{"metaquest2_ultra_low", 2048, 30, "L5.0", "Meta Quest 2 - Ultra Low (up to 2048p@30)"},
+		{"metaquest3", 4096, 120, "L6.2", "Meta Quest 3 (up to 4096p@120)"},
+	}
+	for _, c := range cases {
+		t.Run(c.device, func(t *testing.T) {
+			tgt, ok := TranscodeTargetForDevice(c.device)
+			if !ok {
+				t.Fatalf("unknown device %q", c.device)
+			}
+			if h := tgt.MaxHeight(); h != c.wantHeight {
+				t.Fatalf("MaxHeight = %d, want %d", h, c.wantHeight)
+			}
+			if f := tgt.TargetFPS(); f != c.wantFPS {
+				t.Fatalf("TargetFPS = %v, want %v", f, c.wantFPS)
+			}
+			if l := tgt.HevcLevelLabel(); l != c.wantLevel {
+				t.Fatalf("HevcLevelLabel = %q, want %q", l, c.wantLevel)
+			}
+			if label := tgt.DisplayName(); label != c.wantLabel {
+				t.Fatalf("DisplayName = %q, want %q", label, c.wantLabel)
+			}
+			if tgt.Hint == "" {
+				t.Fatalf("Hint must not be empty")
+			}
+		})
+	}
+}
+
 func TestHevcLevelIDC(t *testing.T) {
 	cases := []struct {
 		w, h  int

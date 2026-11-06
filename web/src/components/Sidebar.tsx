@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import { getTheme, toggleTheme } from '../theme'
 import { useUIStore } from '../store/ui'
 import { useToastStore } from '../store/toasts'
-import { useActivity, useOptionsStorage, useVersionCheck } from '../api/hooks'
+import { useActivity, useOptionsStorage, useTranscodeActivity, useVersionCheck } from '../api/hooks'
 import { Popover } from '../components/Popover'
 import { ChevronsLeftIcon, ChevronsRightIcon, FilmIcon, MoonIcon, SearchIcon, SlidersIcon, SunIcon, UsersIcon } from '../components/icons'
 
@@ -92,6 +92,11 @@ export function Sidebar() {
   const lockRescan = activity?.lock_rescan ?? false
   const lastScrapeMessage = activity?.last_scrape_message ?? ''
   const lastRescanMessage = activity?.last_rescan_message ?? ''
+  const { data: transcode } = useTranscodeActivity()
+  const transcodeRunning = transcode?.running ?? false
+  const transcodeMsg = transcodeRunning
+    ? `Transcoding ${transcode?.currentScene ?? ''} (${transcode?.completed ?? 0}/${transcode?.total ?? 0})`
+    : ''
   const openQuickFind = useUIStore((s) => s.openQuickFind)
 
   const navItems = [
@@ -162,6 +167,7 @@ export function Sidebar() {
       <div className="flex flex-col gap-0.5 border-t border-line px-2 py-2">
         <StatusDot label="File scan" active={lockRescan} message={lastRescanMessage} collapsed={collapsed} />
         <StatusDot label="Scraping" active={lockScrape} message={lastScrapeMessage} collapsed={collapsed} />
+        <StatusDot label="Transcode" active={transcodeRunning} message={transcodeMsg} collapsed={collapsed} />
         <ActionsMenu collapsed={collapsed} />
         <button
           onClick={() => setThemeState(toggleTheme())}

@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { File, Scene, TranscodeQueueItem, TranscodeSceneResponse } from '../../api/types'
-import { useOptionsState } from '../../api/hooks'
+import { useOptionsState, useTranscodeTargets } from '../../api/hooks'
 import { useToastStore } from '../../store/toasts'
 import { formatDate, humanizeSeconds, prettyBytes } from '../../lib/format'
-import { TRANSCODE_STATUS_META, TRANSCODE_TARGETS, transcodeTargetLabel } from '../../lib/transcode'
+import { TRANSCODE_STATUS_META, transcodeTargetLabel } from '../../lib/transcode'
 import { useUIStore } from '../../store/ui'
 import { BoltIcon, ExternalLinkIcon, GogglesIcon, PlayIcon, PulseIcon, SubtitlesIcon, TrashIcon } from '../../components/icons'
 
@@ -36,6 +36,7 @@ export function SceneFilesSection({
   const toast = useToastStore.getState()
   const { data: state } = useOptionsState()
   const configDevice = state?.config?.library?.transcoding?.targetDevice
+  const targets = useTranscodeTargets()
   const [menuOpen, setMenuOpen] = useState(false)
   const files = [...(scene.file ?? [])].sort((a, b) => (a.type === 'video' ? -1 : b.type === 'video' ? 1 : 0))
 
@@ -74,7 +75,7 @@ export function SceneFilesSection({
   const transcodeScene = useMutation({
     mutationFn: (device: string) => api.get<TranscodeSceneResponse>(`/task/transcode/scene/${scene.scene_id}?device=${device}`),
     onSuccess: (body, device) => {
-      toast.success(`Queued transcode (${TRANSCODE_TARGETS.find((t) => t.id === device)?.label ?? device}) → ${body?.output_filename ?? ''}`)
+      toast.success(`Queued transcode (${targets.find((t) => t.device === device)?.label ?? transcodeTargetLabel(device)}) → ${body?.output_filename ?? ''}`)
       invalidate()
     }
   })
@@ -140,13 +141,13 @@ export function SceneFilesSection({
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
                   <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-xl border border-line bg-surface p-1 shadow-2xl">
-                    {TRANSCODE_TARGETS.map((t) => {
-                      const queued = queueItems?.find((q) => q.fileId === f.id && q.device === t.id)
-                      const exists = (scene.file ?? []).some((o) => o.filename.startsWith(`XBVR_transcode_${t.id}_`))
+                    {targets.map((t) => {
+                      const queued = queueItems?.find((q) => q.fileId === f.id && q.device === t.device)
+                      const exists = (scene.file ?? []).some((o) => o.filename.startsWith(`XBVR_transcode_${t.device}_`))
                       const blocked = !!queued || exists || transcodeScene.isPending
                       return (
                         <button
-                          key={t.id}
+                          key={t.device}
                           disabled={blocked}
                           onClick={async () => {
                             setMenuOpen(false)
@@ -157,12 +158,12 @@ export function SceneFilesSection({
                                 confirmLabel: 'Transcode'
                               })
                             )
-                              transcodeScene.mutate(t.id)
+                              transcodeScene.mutate(t.device)
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${blocked ? 'cursor-not-allowed opacity-60' : 'hover:bg-surface-3'}`}
                         >
                           <span>
-                            <span className={t.id === configDevice ? 'text-accent' : 'text-fg'}>{t.label}</span>
+                            <span className={t.device === configDevice ? 'text-accent' : 'text-fg'}>{t.label}</span>
                             <span className="block text-[10px] text-muted">{t.hint}</span>
                           </span>
                           <span className="shrink-0 text-[10px] font-semibold">

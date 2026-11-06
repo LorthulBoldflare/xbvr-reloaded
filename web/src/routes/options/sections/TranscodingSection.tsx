@@ -6,7 +6,6 @@ import { useOptionsState } from '../../../api/hooks'
 import { useToastStore } from '../../../store/toasts'
 import { Toggle } from '../../../components/Toggle'
 import { SectionCard, Field, SaveButton, btnCls, inputCls } from '../common'
-import { TRANSCODE_TARGETS } from '../../../lib/transcode'
 
 // Transcoding settings + ffmpeg info + queue control. Transcoding is always
 // enabled (classification + manual transcodes work regardless); this selects
@@ -52,7 +51,9 @@ export function TranscodingSection() {
     onSuccess: () => toast.success('Transcoding settings saved — a restart is required for schedule changes to take effect')
   })
 
-  const selected = TRANSCODE_TARGETS.find((t) => t.id === form.targetDevice)
+  const targets = ffmpeg?.targets ?? []
+
+  const selected = targets.find((t) => t.device === form.targetDevice)
 
   return (
     <div className="space-y-4">
@@ -64,12 +65,15 @@ export function TranscodingSection() {
               onChange={(e) => setForm({ ...form, targetDevice: e.target.value })}
               className={inputCls}
             >
-              {TRANSCODE_TARGETS.map((t) => (
-                <option key={t.id} value={t.id}>
+              {targets.map((t) => (
+                <option key={t.device} value={t.device}>
                   {t.label}
                 </option>
               ))}
             </select>
+            <p className="mt-1 text-xs text-muted">
+              {selected?.hint}
+            </p>
           </Field>
           <Field label="Downscale scaler">
             <select
@@ -142,13 +146,24 @@ export function TranscodingSection() {
       <SectionCard title="Target output profile">
         {selected && (
           <div className="space-y-1 text-xs text-muted">
+            <div className="text-fg font-medium">{selected.label}</div>
+            <div>{selected.hint}</div>
+            <div className="mt-1 border-t border-line pt-1">
+              <span className="text-fg">Max height (Y-axis):</span> {selected.maxHeight}px
+            </div>
+            <div>
+              <span className="text-fg">Target framerate:</span> {selected.targetFps} fps
+            </div>
             <div><span className="text-fg">Codec:</span> H.265/HEVC, Main (8-bit) / Main 10 (10-bit)</div>
-            <div><span className="text-fg">Pixel formats:</span> {ffmpeg?.pixelFormats ? `SDR ${ffmpeg.pixelFormats.sdr}, HDR ${ffmpeg.pixelFormats.hdr}, alpha ${ffmpeg.pixelFormats.alpha}` : 'yuv420p / yuv420p10le'}</div>
+            <div>
+              <span className="text-fg">Pixel formats:</span>{' '}
+              {ffmpeg?.pixelFormats ? `SDR ${ffmpeg.pixelFormats.sdr}, HDR ${ffmpeg.pixelFormats.hdr}, alpha ${ffmpeg.pixelFormats.alpha}` : 'yuv420p / yuv420p10le'}
+            </div>
             <div><span className="text-fg">Rate control:</span> ABR — target/ceiling/buffer scaled from the source pixel-rate (libx265 and HW encoders)</div>
-            <div><span className="text-fg">Framerate:</span> kept as-is (halved only as a level-driven tradeoff for medium/low)</div>
-            <div><span className="text-fg">Alpha:</span> {form.ignoreAlpha ? 'dropped (ignore alpha on)' : 'preserved via bgra when present (best-effort)'}</div>
+            <div>
+              <span className="text-fg">Alpha:</span> {form.ignoreAlpha ? 'dropped (ignore alpha on)' : 'preserved via bgra when present (best-effort)'}
+            </div>
             <div><span className="text-fg">Audio:</span> AAC passthrough when already AAC, else AAC 256 kb/s</div>
-            <div><span className="text-fg">Width:</span> multiple of 512, capped to the device limit</div>
           </div>
         )}
       </SectionCard>
