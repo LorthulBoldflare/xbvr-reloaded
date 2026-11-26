@@ -170,10 +170,13 @@ type GetFunscriptCountResponse struct {
 
 type RequestSaveOptionsTranscoding struct {
 	TargetDevice     string `json:"targetDevice"`
-	TranscodeOnMatch  bool   `json:"transcodeOnMatch"`
+	TranscodeOnMatch bool   `json:"transcodeOnMatch"`
 	IgnoreAlpha      bool   `json:"ignoreAlpha"`
-	Concurrency      int    `json:"concurrency"`
-	Scaler           string `json:"scaler"`
+	// Pointers so omitting them (the web UI no longer edits scaler or
+	// concurrency; those live on the external transcoder) does not zero the
+	// stored values.
+	Concurrency *int    `json:"concurrency,omitempty"`
+	Scaler      *string `json:"scaler,omitempty"`
 }
 
 type RequestSaveOptionsTaskSchedule struct {
@@ -276,6 +279,7 @@ func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
 	r := RR{g}
 	r.GET("/version-check", i.versionCheck)
 	r.GET("/mcp-token", i.getMCPToken)
+	r.GET("/transcoder-token", i.getTranscoderToken)
 	r.GET("/state", i.getState)
 	r.GET("/state/activity", i.getActivity)
 	r.GET("/state/search", i.getSearchState)
@@ -376,6 +380,19 @@ func (i ConfigResource) getMCPToken(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, map[string]string{"token": common.MCPToken(ctx)})
+}
+
+// getTranscoderToken returns the bearer token for /api/transcoder. 404 when
+// UI auth is off, matching getMCPToken: there is no token to show.
+func (i ConfigResource) getTranscoderToken(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getTranscoderToken")
+	defer span.End()
+	if !common.IsUIAuthEnabled(ctx) {
+		APIError(c, http.StatusNotFound, fmt.Errorf("transcoder endpoint is disabled (UI authentication is not enabled)"))
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"token": common.TranscoderToken(ctx)})
 }
 
 func (i ConfigResource) listSites(c *gin.Context) {
@@ -1151,18 +1168,21 @@ func (i ConfigResource) saveOptionsTranscoding(c *gin.Context) {
 	config.Config.Library.Transcoding.TargetDevice = r.TargetDevice
 	config.Config.Library.Transcoding.TranscodeOnMatch = r.TranscodeOnMatch
 	config.Config.Library.Transcoding.IgnoreAlpha = r.IgnoreAlpha
-	if r.Concurrency < 1 {
-		r.Concurrency = 1
+	if r.Concurrency != nil {
+		if *r.Concurrency < 1 {
+			*r.Concurrency = 1
+		}
+		config.Config.Library.Transcoding.Concurrency = *r.Concurrency
 	}
-	config.Config.Library.Transcoding.Concurrency = r.Concurrency
 	// Reject an unknown scaler so a typo can't silently fall back and change
-	// downscale quality/speed library-wide.
-	if r.Scaler != "" && !tasks.IsValidTranscodeScaler(r.Scaler) {
-		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown scaler %q", r.Scaler))
+	// downscale quality/speed library-wide. An omitted scaler leaves the
+	// stored value alone.
+	if r.Scaler != nil && *r.Scaler != "" && !tasks.IsValidTranscodeScaler(*r.Scaler) {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown scaler %q", *r.Scaler))
 		return
 	}
-	if r.Scaler != "" {
-		config.Config.Library.Transcoding.Scaler = r.Scaler
+	if r.Scaler != nil && *r.Scaler != "" {
+		config.Config.Library.Transcoding.Scaler = *r.Scaler
 	}
 	config.SaveConfig(ctx)
 
@@ -1220,25 +1240,19 @@ func (i ConfigResource) generateTestPreview(c *gin.Context) {
 	}
 
 	if _, err := os.Stat(destFile); os.IsNotExist(err) {
-		// Preview file does not exist, generate it. Run detached from the
-		// request context so the render survives the handler returning;
-		// DetachedSpan keeps the work in this request's trace.
-		go func() {
-			ctx, span := DetachedSpan(ctx, "api.generateTestPreview.render")
-			defer span.End()
-			tasks.RenderPreview(
-				ctx,
-				files[0].GetPath(ctx),
-				destFile,
-				files[0].VideoProjection,
-				r.StartTime,
-				r.SnippetLength,
-				r.SnippetAmount,
-				r.Resolution,
-				r.ExtraSnippet,
-			)
-		}()
-
+		// The external transcoder renders the file and uploads it. The
+		// hashed name is what the UI polls with HEAD.
+		tasks.EnqueueTestPreview(
+			ctx,
+			files[0].GetPath(ctx),
+			files[0].VideoProjection,
+			previewFn+".mp4",
+			r.StartTime,
+			r.SnippetLength,
+			r.SnippetAmount,
+			r.Resolution,
+			r.ExtraSnippet,
+		)
 		c.JSON(http.StatusOK, map[string]string{"previewFn": previewFn})
 		return
 	}

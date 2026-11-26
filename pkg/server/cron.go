@@ -190,13 +190,7 @@ func generatePreviewCron(ctx context.Context) {
 			previewGenerateInProgress = false
 		}()
 
-		if !config.Config.Cron.PreviewSchedule.UseRange {
-			tasks.GeneratePreviews(ctx, nil)
-		} else {
-			endTime := calcEndTime(ctx, config.Config.Cron.PreviewSchedule.HourStart, config.Config.Cron.PreviewSchedule.HourEnd, config.Config.Cron.PreviewSchedule.MinuteStart)
-			slog.InfoContext(ctx, "Preview Generation will stop at "+fmt.Sprint(endTime))
-			tasks.GeneratePreviews(ctx, &endTime)
-		}
+		tasks.GeneratePreviews(ctx)
 	}
 	slog.InfoContext(ctx, "Next Preview Generation Task at "+fmt.Sprint(cronInstance.Entry(previewTask).Next))
 }

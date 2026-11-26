@@ -156,7 +156,7 @@ func mcpGeneratePreviews(ctx context.Context, req *mcp.CallToolRequest, args mcp
 	go func() {
 		ctx, span := DetachedSpan(ctx, "server.mcpGeneratePreviews.worker")
 		defer span.End()
-		tasks.GeneratePreviews(ctx, nil)
+		tasks.GeneratePreviews(ctx)
 	}()
 	return mcpTextResult(ctx, "Preview generation started"), nil, nil
 }

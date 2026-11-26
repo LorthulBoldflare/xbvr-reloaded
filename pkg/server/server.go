@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log/slog"
 	"net"
@@ -109,6 +110,8 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	config.State.Server.BoundIP = ips
 	config.SaveState(ctx)
 
+	go tasks.RunWorkSweeper(ctx)
+
 	slog.InfoContext(ctx, "Web UI available", "addresses", strings.Join(ips, ", "))
 	if common.IsUIAuthEnabled(ctx) {
 		slog.InfoContext(ctx, "MCP endpoint available at /mcp (Streamable HTTP)")
@@ -173,6 +176,11 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	// is registered separately so streaming responses skip gzip.
 	telemetryG := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware, gzipMw)
 	api.TelemetryResource{}.RegisterRoutes(telemetryG)
+
+	// External transcoder pull API. Own bearer token, no gzip (progress posts
+	// and preview uploads), not behind apiAuthMiddleware.
+	transcoderG := r.Group("/api/transcoder", transcoderAuthMiddleware)
+	api.TranscoderResource{}.RegisterRoutes(transcoderG)
 
 	apiG := r.Group("/api", apiAuthMiddleware, gzipMw)
 	api.SceneResource{}.RegisterRoutes(apiG.Group("/scene"))
@@ -247,6 +255,22 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	}
 
 	return r
+}
+
+// transcoderAuthMiddleware checks the transcoder bearer token. An empty
+// token (UI auth disabled) is a 401, same as a wrong token.
+func transcoderAuthMiddleware(c *gin.Context) {
+	ctx := c.Request.Context()
+	_, span := XBVRTrace.Start(ctx, "server.transcoderAuthMiddleware")
+	defer span.End()
+	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+	expected := common.TranscoderToken(ctx)
+	if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		c.String(http.StatusUnauthorized, "401: Unauthorized")
+		c.Abort()
+		return
+	}
+	c.Next()
 }
 
 // metricMiddleware counts every HTTP request served by XBVR (UI, API, media),

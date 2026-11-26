@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	. "github.com/xbapps/xbvr/pkg/otel"
+	"github.com/xbapps/xbvr/pkg/transcode"
 	"gorm.io/gorm"
 )
 
 // transcodeOutputPrefix marks transcoded variant files. They live inside the
 // source volume directories (not a cache dir), so cache sizing and cleanup
 // find them by filename in the files table rather than by walking a directory.
-const transcodeOutputPrefix = "XBVR_transcode_"
+const transcodeOutputPrefix = transcode.OutputPrefix
 
 // TranscodeFileInfo describes one transcoded output file row — the fields the
 // cache size/delete flows and metrics need. Size comes from the files table,

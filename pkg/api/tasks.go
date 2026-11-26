@@ -71,6 +71,7 @@ func (i TaskResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.GET("/transcode/stop", i.transcodeStop)
 	r.GET("/transcode/status", i.transcodeStatus)
 	r.GET("/transcode/queue", i.transcodeQueueItems)
+	r.GET("/transcode/workers", i.transcodeWorkers)
 	r.GET("/transcode/scene/:scene-id", i.transcodeScene)
 	r.GET("/funscript/export-all", i.exportAllFunscripts)
 	r.GET("/funscript/export-new", i.exportNewFunscripts)
@@ -335,7 +336,7 @@ func (i TaskResource) previewGenerate(c *gin.Context) {
 	go func() {
 		ctx, span := DetachedSpan(ctx, "api.TaskResource.previewGenerate.worker")
 		defer span.End()
-		tasks.GeneratePreviews(ctx, nil) // detached background job; see trace attribution policy
+		tasks.GeneratePreviews(ctx) // detached background job; see trace attribution policy
 	}()
 }
 
@@ -387,6 +388,13 @@ func (i TaskResource) transcodeQueueItems(c *gin.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeQueueItems")
 	defer span.End()
 	c.JSON(http.StatusOK, tasks.GetTranscodeQueueItems(ctx))
+}
+
+func (i TaskResource) transcodeWorkers(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TaskResource.transcodeWorkers")
+	defer span.End()
+	c.JSON(http.StatusOK, tasks.ListConnectedWorkers(ctx))
 }
 
 // transcodeScene queues the transcode of a single scene's best candidate

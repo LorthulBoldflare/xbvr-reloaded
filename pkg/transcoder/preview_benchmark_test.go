@@ -1,6 +1,6 @@
 //go:build benchmark
 
-package tasks
+package transcoder
 
 import (
 	"context"
@@ -128,7 +128,7 @@ func renderBenchmarkPreview(b *testing.B, ffmpegPath string, tr *previewTranscod
 	interval := (dur - float64(startTime)) / float64(snippetAmount)
 	for i := 1; i <= snippetAmount; i++ {
 		start := time.Duration(float64(i)*interval+float64(startTime)) * time.Second
-		if err := tr.renderSnippet(ctx, start, filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))); err != nil {
+		if err := tr.renderSnippet(context.Background(), start, filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))); err != nil {
 			b.Fatalf("snippet %d via %s failed: %v", i, tr.candidates[tr.current].name, err)
 		}
 	}
@@ -143,7 +143,7 @@ func renderBenchmarkPreview(b *testing.B, ffmpegPath string, tr *previewTranscod
 	}
 	f.Close()
 
-	if err := runFFmpeg(ffmpegPath,
+	if err := runFFmpeg(context.Background(), ffmpegPath,
 		"-y", "-f", "concat", "-safe", "0",
 		"-i", filepath.ToSlash(concatFile),
 		"-c", "copy", filepath.ToSlash(dest),

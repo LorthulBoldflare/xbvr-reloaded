@@ -1,0 +1,115 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	. "github.com/xbapps/xbvr/pkg/otel"
+	"github.com/xbapps/xbvr/pkg/tasks"
+	"github.com/xbapps/xbvr/pkg/transcode"
+)
+
+// TranscoderResource is the pull API used by cmd/xbvr-transcoder. It is
+// mounted outside apiAuthMiddleware and authenticated with the transcoder
+// bearer token.
+type TranscoderResource struct{}
+
+func (i TranscoderResource) RegisterRoutes(g *gin.RouterGroup) {
+	r := RR{g}
+	r.POST("/claim", i.claim)
+	r.POST("/jobs/:id/progress", i.progress)
+	r.POST("/jobs/:id/complete", i.complete)
+	r.POST("/jobs/:id/fail", i.fail)
+	r.POST("/jobs/:id/preview", i.preview)
+}
+
+func (i TranscoderResource) claim(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.claim")
+	defer span.End()
+	var r transcode.Claim
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	job, ok := tasks.ClaimWork(ctx, r)
+	if !ok {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	c.JSON(http.StatusOK, job)
+}
+
+func (i TranscoderResource) progress(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.progress")
+	defer span.End()
+	var r transcode.Progress
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	cancel, err := tasks.ReportProgress(ctx, c.Param("id"), r)
+	writeJobResult(c, cancel, err)
+}
+
+func (i TranscoderResource) complete(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.complete")
+	defer span.End()
+	var r transcode.Complete
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	cancel, err := tasks.CompleteTranscode(ctx, c.Param("id"), r.ClientID, r.OutputPath)
+	writeJobResult(c, cancel, err)
+}
+
+func (i TranscoderResource) fail(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.fail")
+	defer span.End()
+	var r transcode.Fail
+	if err := c.ShouldBindJSON(&r); err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	err := tasks.FailWork(ctx, c.Param("id"), r.ClientID, r.Error)
+	writeJobResult(c, false, err)
+}
+
+func (i TranscoderResource) preview(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.preview")
+	defer span.End()
+	file, _, err := c.Request.FormFile("file")
+	if err != nil {
+		APIError(c, http.StatusBadRequest, err)
+		return
+	}
+	defer file.Close()
+	cancel, err := tasks.SavePreview(ctx, c.Param("id"), c.PostForm("client_id"), file)
+	if err != nil && !errors.Is(err, tasks.ErrUnknownJob) && !errors.Is(err, tasks.ErrNotJobOwner) {
+		APIError(c, http.StatusInternalServerError, err)
+		return
+	}
+	writeJobResult(c, cancel, err)
+}
+
+// writeJobResult answers 200 with cancel only when the user stopped the job.
+// An id this process does not know is 404. A different client is 403 and the
+// real lease is left alone.
+func writeJobResult(c *gin.Context, cancel bool, err error) {
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, transcode.Cancel{Cancel: cancel})
+	case errors.Is(err, tasks.ErrUnknownJob):
+		APIError(c, http.StatusNotFound, err)
+	case errors.Is(err, tasks.ErrNotJobOwner):
+		APIError(c, http.StatusForbidden, err)
+	default:
+		APIError(c, http.StatusBadRequest, err)
+	}
+}

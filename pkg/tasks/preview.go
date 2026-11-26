@@ -4,19 +4,14 @@ import . "github.com/xbapps/xbvr/pkg/otel"
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
-	"github.com/xbapps/xbvr/pkg/ffprobe"
 	"github.com/xbapps/xbvr/pkg/models"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
@@ -27,8 +22,7 @@ var (
 	previewFailedCounter, _    = Meter().Int64Counter("xbvr.tasks.preview.failed", metric.WithDescription("Number of previews that failed to render"))
 )
 
-// PreviewQueueStatus describes the state of the preview generation queue and
-// is propagated to the UI via the "options.previews.queue" websocket topic.
+// PreviewQueueStatus describes the state of the preview generation queue.
 type PreviewQueueStatus struct {
 	Running      bool   `json:"running"`
 	Stopping     bool   `json:"stopping"`
@@ -38,11 +32,34 @@ type PreviewQueueStatus struct {
 	CurrentScene string `json:"currentScene"`
 }
 
+// previewJob is one preview the external transcoder should render and upload.
+type previewJob struct {
+	scene         models.Scene
+	sourcePath    string
+	projection    string
+	outputName    string
+	startTime     int
+	snippetLength float64
+	snippetAmount int
+	resolution    int
+	extraSnippet  bool
+	manual        bool
+	test          bool
+	explicitFails int
+	key           string
+}
+
 var previewQueue = struct {
 	sync.Mutex
+	items  []previewJob
+	leases map[string]*workLease
+	queued map[string]bool
 	status PreviewQueueStatus
 	stop   bool
-}{}
+}{
+	leases: make(map[string]*workLease),
+	queued: make(map[string]bool),
+}
 
 // GetPreviewQueueStatus returns a snapshot of the preview generation queue.
 func GetPreviewQueueStatus(ctx context.Context) PreviewQueueStatus {
@@ -53,29 +70,34 @@ func GetPreviewQueueStatus(ctx context.Context) PreviewQueueStatus {
 	return previewQueue.status
 }
 
-// StopPreviewGeneration requests the preview generation queue to stop. The
-// currently running ffmpeg process is killed (within ~500ms) and no further
-// snippets or scenes are processed.
+// StopPreviewGeneration asks connected transcoders to abort preview work and
+// drops anything still queued.
 func StopPreviewGeneration(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.StopPreviewGeneration")
 	defer span.End()
 	previewQueue.Lock()
-	if previewQueue.status.Running {
-		previewQueue.stop = true
-		previewQueue.status.Stopping = true
-	}
-	previewQueue.Unlock()
-}
-
-func previewStopRequested(ctx context.Context) bool {
-	ctx, span := XBVRTrace.Start(ctx, "tasks.previewStopRequested")
-	defer span.End()
-	previewQueue.Lock()
 	defer previewQueue.Unlock()
-	return previewQueue.stop
+	if !previewQueue.status.Running && len(previewQueue.leases) == 0 && len(previewQueue.items) == 0 {
+		return
+	}
+	previewQueue.stop = true
+	previewQueue.status.Stopping = true
+	previewQueue.status.Running = len(previewQueue.leases) > 0
+	for _, it := range previewQueue.items {
+		delete(previewQueue.queued, it.key)
+	}
+	previewQueue.items = nil
+	for _, lease := range previewQueue.leases {
+		lease.Cancel = true
+	}
+	previewQueue.status.Remaining = len(previewQueue.leases)
+	previewQueue.status.Total = previewQueue.status.Completed + len(previewQueue.leases)
+	if len(previewQueue.leases) == 0 {
+		finishPreviewLocked()
+	}
 }
 
-func GeneratePreviews(ctx context.Context, endTime *time.Time) {
+func GeneratePreviews(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.GeneratePreviews")
 	defer span.End()
 	if models.CheckLock(ctx, "previews") {
@@ -85,208 +107,111 @@ func GeneratePreviews(ctx context.Context, endTime *time.Time) {
 	defer models.RemoveLock(ctx, "previews")
 	previewRunsCounter.Add(ctx, 1)
 
-	// Sweep stale per-render temp directories left behind by crashed renders
 	if entries, err := filepath.Glob(filepath.Join(common.VideoPreviewDir, "tmp-*")); err == nil {
 		for _, e := range entries {
 			os.RemoveAll(e)
 		}
 	}
 
-	slog.InfoContext(ctx, "Generating previews")
+	slog.InfoContext(ctx, "Queueing previews")
 	db, _ := models.GetDB(ctx)
+	scenes, _ := gorm.G[models.Scene](db).Where("is_available = ?", true).Where("has_video_preview = ?", false).Order("release_date desc").Find(ctx)
 
-	var scenes []models.Scene
-	scenes, _ = gorm.G[models.Scene](db).Where("is_available = ?", true).Where("has_video_preview = ?", false).Order("release_date desc").Find(ctx)
-
-	previewQueue.Lock()
-	previewQueue.stop = false
-	previewQueue.status = PreviewQueueStatus{
-		Running:   true,
-		Total:     len(scenes),
-		Remaining: len(scenes),
-	}
-	previewQueue.Unlock()
-
-	defer func() {
-		previewQueue.Lock()
-		previewQueue.status.Running = false
-		previewQueue.status.Stopping = false
-		previewQueue.status.CurrentScene = ""
-		previewQueue.Unlock()
-	}()
-
-	stop := false
+	cfg := config.Config.Library.Preview
+	jobs := make([]previewJob, 0, len(scenes))
 	for _, scene := range scenes {
-		func() {
-			ctx, span := XBVRTrace.Start(ctx, "tasks.generatePreviewScene")
-			defer span.End()
-			if previewStopRequested(ctx) {
-				slog.InfoContext(ctx, "Preview generation stopped by user")
-				stop = true
-				return
+		files, _ := scene.GetFiles(ctx)
+		for i := range files {
+			if !files[i].Exists(ctx) || files[i].Type != "video" {
+				continue
 			}
-			files, _ := scene.GetFiles(ctx)
-			if len(files) > 0 {
-				if endTime != nil && time.Now().After(*endTime) {
-					stop = true
-					return
-				}
-				previewQueue.Lock()
-				previewQueue.status.CurrentScene = scene.SceneID
-				previewQueue.Unlock()
-
-				i := 0
-				for i < len(files) && files[i].Exists(ctx) {
-					if previewStopRequested(ctx) {
-						break
-					}
-					if files[i].Type == "video" {
-						slog.InfoContext(ctx, "Rendering preview", "scene", scene.SceneID)
-						destFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
-						err := RenderPreview(
-							ctx,
-							files[i].GetPath(ctx),
-							destFile,
-							files[i].VideoProjection,
-							config.Config.Library.Preview.StartTime,
-							config.Config.Library.Preview.SnippetLength,
-							config.Config.Library.Preview.SnippetAmount,
-							config.Config.Library.Preview.Resolution,
-							config.Config.Library.Preview.ExtraSnippet,
-						)
-						if err == nil {
-							scene.HasVideoPreview = true
-							scene.Save(ctx)
-							previewGeneratedCounter.Add(ctx, 1)
-							break
-						} else {
-							slog.WarnContext(ctx, "Error rendering preview", "error", err)
-							previewFailedCounter.Add(ctx, 1)
-						}
-					}
-					i++
-				}
-			}
-
-			previewQueue.Lock()
-			previewQueue.status.Completed++
-			previewQueue.status.Remaining--
-			previewQueue.Unlock()
-		}()
-		if stop {
+			jobs = append(jobs, previewJob{
+				scene:         scene,
+				sourcePath:    files[i].GetPath(ctx),
+				projection:    files[i].VideoProjection,
+				outputName:    scene.SceneID + ".mp4",
+				startTime:     cfg.StartTime,
+				snippetLength: cfg.SnippetLength,
+				snippetAmount: cfg.SnippetAmount,
+				resolution:    cfg.Resolution,
+				extraSnippet:  cfg.ExtraSnippet,
+				key:           "preview:" + scene.SceneID,
+			})
 			break
 		}
 	}
-	slog.InfoContext(ctx, "Previews generated")
+	added := enqueuePreviewJobs(ctx, jobs, false)
+	slog.InfoContext(ctx, "Enqueued preview batch", "candidates", len(jobs), "queued", added)
 }
 
-func RenderPreview(ctx context.Context, inputFile string, destFile string, videoProjection string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) (retErr error) {
-	ctx, span := XBVRTrace.Start(ctx, "tasks.RenderPreview")
+// EnqueueTestPreview queues a one-off preview rendered with the supplied
+// settings. The file is uploaded under outputName. It does not set a scene's
+// has_video_preview flag.
+func EnqueueTestPreview(ctx context.Context, sourcePath, projection, outputName string, startTime int, snippetLength float64, snippetAmount int, resolution int, extraSnippet bool) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.EnqueueTestPreview")
 	defer span.End()
-	defer func() {
-		if retErr != nil {
-			span.RecordError(retErr)
-			span.SetStatus(codes.Error, "error")
+	enqueuePreviewJobs(ctx, []previewJob{{
+		sourcePath:    sourcePath,
+		projection:    projection,
+		outputName:    outputName,
+		startTime:     startTime,
+		snippetLength: snippetLength,
+		snippetAmount: snippetAmount,
+		resolution:    resolution,
+		extraSnippet:  extraSnippet,
+		manual:        true,
+		test:          true,
+		key:           "preview:test:" + outputName,
+	}}, true)
+}
+
+func enqueuePreviewJobs(ctx context.Context, jobs []previewJob, front bool) int {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.enqueuePreviewJobs")
+	defer span.End()
+	if len(jobs) == 0 {
+		return 0
+	}
+	previewQueue.Lock()
+	defer previewQueue.Unlock()
+	add := make([]previewJob, 0, len(jobs))
+	for _, job := range jobs {
+		if previewQueue.queued[job.key] {
+			continue
 		}
-	}()
-	// Use a per-render temp directory: a shared one races when previews are
-	// rendered concurrently (e.g. queue worker + test-preview from options).
-	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {
-		return err
+		previewQueue.queued[job.key] = true
+		add = append(add, job)
 	}
-	tmpPath, err := os.MkdirTemp(common.VideoPreviewDir, "tmp-")
-	if err != nil {
-		return err
+	if len(add) == 0 {
+		return 0
 	}
-	defer os.RemoveAll(tmpPath)
+	if front {
+		previewQueue.items = append(add, previewQueue.items...)
+	} else {
+		previewQueue.items = append(previewQueue.items, add...)
+	}
+	fresh := len(previewQueue.leases) == 0 && previewQueue.status.Completed == 0 && !previewQueue.status.Running
+	// A new request clears a previous stop so the new items can be claimed.
+	// Leases already marked cancel stay cancelled.
+	previewQueue.stop = false
+	previewQueue.status.Stopping = false
+	previewQueue.status.Running = true
+	if fresh {
+		previewQueue.status.Completed = 0
+		previewQueue.status.Total = len(previewQueue.items)
+		previewQueue.status.Remaining = len(previewQueue.items)
+	} else {
+		previewQueue.status.Total += len(add)
+		previewQueue.status.Remaining += len(add)
+	}
+	return len(add)
+}
 
-	ffmpegPath, err := resolveBinary(ctx, "ffmpeg")
-	if err != nil {
-		return err
-	}
-
-	// Get video duration
-	ffdata, err := ffprobe.GetProbeData(ctx, inputFile, time.Second*10)
-	if err != nil {
-		return err
-	}
-	vs := ffdata.GetFirstVideoStream()
-	if vs == nil {
-		return errors.New("no video stream found")
-	}
-	dur := ffdata.Format.DurationSeconds
-
-	crop := "iw/2:ih:iw/2:ih" // LR videos
-	rect := cropRect{w: vs.Width / 2, h: vs.Height, x: vs.Width / 2, y: 0}
-	if vs.Height == vs.Width {
-		crop = "iw/2:ih/2:iw/4:ih/2" // TB videos
-		rect = cropRect{w: vs.Width / 2, h: vs.Height / 2, x: vs.Width / 4, y: vs.Height / 2}
-	}
-	flat := videoProjection == "flat"
-	if flat {
-		crop = "iw:ih:iw:ih" // flat videos
-		rect = cropRect{w: vs.Width, h: vs.Height, x: 0, y: 0}
-	}
-	// Mono 360 crop args: (no way of accurately determining)
-	// "iw/2:ih:iw/4:ih"
-
-	transcoder, err := newPreviewTranscoder(
-		ctx, ffmpegPath, inputFile, vs.CodecName, vs.PixFmt, vs.Width, vs.Height, flat, crop, rect, resolution, snippetLength, startTime,
-	)
-	if err != nil {
-		return err
-	}
-
-	// Prepare snippets
-	interval := (dur - float64(startTime)) / float64(snippetAmount)
-	for i := 1; i <= snippetAmount; i++ {
-		if previewStopRequested(ctx) {
-			return errors.New("preview generation stopped")
-		}
-		start := time.Duration(float64(i)*interval+float64(startTime)) * time.Second
-		snippetFile := filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", i))
-		if err := transcoder.renderSnippet(ctx, start, snippetFile); err != nil {
-			return err
-		}
-	}
-
-	// Ensure ending is always in preview
-	if extraSnippet && dur/float64(snippetAmount) > float64(150) && !previewStopRequested(ctx) {
-		snippetAmount = snippetAmount + 1
-
-		start := time.Duration(dur-float64(150)) * time.Second
-		snippetFile := filepath.Join(tmpPath, fmt.Sprintf("%v.mp4", snippetAmount))
-		if err := transcoder.renderSnippet(ctx, start, snippetFile); err != nil {
-			return err
-		}
-	}
-
-	// Prepare concat file
-	concatFile := filepath.Join(tmpPath, "concat.txt")
-	f, err := os.Create(concatFile)
-	if err != nil {
-		return err
-	}
-	for i := 1; i <= snippetAmount; i++ {
-		f.WriteString(fmt.Sprintf("file '%v.mp4'\n", i))
-	}
-	f.Close()
-
-	// Save result
-	if err := os.MkdirAll(filepath.Dir(destFile), os.ModePerm); err != nil {
-		return err
-	}
-	args := []string{
-		"-y",
-		"-f", "concat",
-		"-safe", "0",
-		"-i", filepath.ToSlash(concatFile),
-		"-c", "copy",
-		filepath.ToSlash(destFile),
-	}
-	if err := runFFmpeg(ctx, ffmpegPath, args...); err != nil {
-		return err
-	}
-
-	return nil
+func finishPreviewLocked() {
+	previewQueue.stop = false
+	previewQueue.status.Running = false
+	previewQueue.status.Stopping = false
+	previewQueue.status.CurrentScene = ""
+	previewQueue.status.Total = len(previewQueue.items)
+	previewQueue.status.Completed = 0
+	previewQueue.status.Remaining = len(previewQueue.items)
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../../../api/client'
-import type { FFmpegInfo, TranscodeQueueItem, TranscodeQueueStatus } from '../../../api/types'
+import type { ConnectedWorker, FFmpegInfo, TranscodeQueueItem, TranscodeQueueStatus } from '../../../api/types'
 import { useOptionsState } from '../../../api/hooks'
 import { useToastStore } from '../../../store/toasts'
 import { Toggle } from '../../../components/Toggle'
@@ -44,11 +44,18 @@ export function TranscodingSection() {
     staleTime: 60 * 1000
   })
 
-  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false, concurrency: 3, scaler: 'lanczos' })
+  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false })
 
   useEffect(() => {
-    if (state?.config?.library?.transcoding) setForm(state.config.library.transcoding)
+    const t = state?.config?.library?.transcoding
+    if (t) setForm({ targetDevice: t.targetDevice, transcodeOnMatch: t.transcodeOnMatch, ignoreAlpha: t.ignoreAlpha })
   }, [state?.config?.library?.transcoding])
+
+  const { data: workers } = useQuery({
+    queryKey: ['transcodeWorkers'],
+    queryFn: () => api.get<ConnectedWorker[]>('/task/transcode/workers'),
+    refetchInterval: 5000
+  })
 
   const save = useMutation({
     mutationFn: () => api.put('/options/transcoding', form),
@@ -79,23 +86,6 @@ export function TranscodingSection() {
               {selected?.hint}
             </p>
           </Field>
-          <Field label="Downscale scaler">
-            <select
-              value={form.scaler}
-              onChange={(e) => setForm({ ...form, scaler: e.target.value })}
-              className={inputCls}
-            >
-              {(ffmpeg?.scalers ?? []).map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.display}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-xs text-muted">
-              The algorithm used when a file must be reduced in resolution. Bilinear is fastest but softens edges; bicubic
-              balances speed and sharpness; lanczos is sharpest but slowest.
-            </p>
-          </Field>
           <Toggle
             checked={form.transcodeOnMatch}
             onChange={(v) => setForm({ ...form, transcodeOnMatch: v })}
@@ -106,19 +96,10 @@ export function TranscodingSection() {
             onChange={(v) => setForm({ ...form, ignoreAlpha: v })}
             label="Ignore alpha on transcodes — drop alpha planes (ffprobe yuva* streams; treat them as opaque on the fast nv12/p010le path). Packed-alpha sources (SLR passthrough/mkx) keep their alpha in-frame either way; with this off, yuva streams need an alpha-capable HEVC encoder (no mainstream build has one) or they are skipped."
           />
-          <Field label={`Parallel transcodes: ${form.concurrency}`}>
-            <input
-              type="range"
-              min={1}
-              max={8}
-              value={form.concurrency}
-              onChange={(e) => setForm({ ...form, concurrency: Number(e.target.value) })}
-              className="w-full"
-            />
-          </Field>
           <p className="text-xs text-muted">
-            Files are classified (red / orange / green) against this device. Manual transcodes pick their own device at
-            the button; the cron schedule lives in <em>Task Schedules</em>.
+            Files are classified (red / orange / green) against this device. Encoding runs on a connected transcoder,
+            which chooses the scaler and how many jobs to run at once. Manual transcodes pick their own device at the
+            button; the cron schedule lives in <em>Task Schedules</em>.
           </p>
         </div>
         <div className="mt-3">
@@ -126,24 +107,26 @@ export function TranscodingSection() {
         </div>
       </SectionCard>
 
-      <SectionCard title="ffmpeg">
-        {ffmpeg?.available ? (
-          <div className="space-y-1 text-xs text-muted">
-            <div><span className="text-fg">Binary:</span> <code className="font-mono">{ffmpeg.path}</code></div>
-            <div><span className="text-fg">Version:</span> ffmpeg {ffmpeg.version}</div>
-            <div><span className="text-fg">HEVC encoders:</span> {ffmpeg.encoders.join(', ') || 'none'}</div>
-            <div><span className="text-fg">Hardware offload:</span> {ffmpeg.hwOffload}</div>
-            {ffmpeg.pixelFormats && (
-              <div className="mt-1 grid grid-cols-1 gap-0.5 rounded border border-line bg-surface-3 p-2">
-                <div className="text-fg font-semibold">Pixel formats (HW-native)</div>
-                <div><span className="text-muted">SDR (8-bit):</span> <code>{ffmpeg.pixelFormats.sdr}</code></div>
-                <div><span className="text-muted">HDR / 10-bit:</span> <code>{ffmpeg.pixelFormats.hdr}</code></div>
-                <div><span className="text-muted">Alpha:</span> <code>{ffmpeg.pixelFormats.alpha}</code></div>
-              </div>
-            )}
-          </div>
+      <SectionCard title="Transcoders">
+        {(workers ?? []).length === 0 ? (
+          <p className="text-xs text-muted">
+            No transcoder connected. Start <code className="font-mono">xbvr-transcoder</code> with{' '}
+            <code className="font-mono">XBVR_URL</code> and <code className="font-mono">XBVR_TRANSCODER_TOKEN</code>{' '}
+            (shown under Authentication).
+          </p>
         ) : (
-          <div className="text-xs text-danger">ffmpeg was not found — transcoding is unavailable.</div>
+          <div className="space-y-2">
+            {(workers ?? []).map((w) => (
+              <div key={w.clientId} className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
+                <div className="font-medium text-fg">{w.clientId}</div>
+                <div className="text-muted">
+                  {w.activeJobs} active · seen {new Date(w.lastSeen).toLocaleTimeString()}
+                </div>
+                {w.ffmpegVersion && <div className="mt-1 font-mono text-muted">{w.ffmpegVersion}</div>}
+                {w.ffmpegPath && <div className="font-mono text-muted">{w.ffmpegPath}</div>}
+              </div>
+            ))}
+          </div>
         )}
       </SectionCard>
 
@@ -216,9 +199,11 @@ export function TranscodingSection() {
                     {it.sceneId} → {it.label}
                   </span>
                   <span className="shrink-0 text-muted">
-                    {it.inFlight
-                      ? `${it.percent.toFixed(0)}%${it.speed ? ` · ${it.speed}` : ''}${formatEta(it.etaSeconds) ? ` · ${formatEta(it.etaSeconds)} left` : ''}`
-                      : 'queued'}
+                    {it.failed
+                      ? 'failed'
+                      : it.inFlight
+                        ? `${it.percent.toFixed(0)}%${it.speed ? ` · ${it.speed}` : ''}${formatEta(it.etaSeconds) ? ` · ${formatEta(it.etaSeconds)} left` : ''}`
+                        : 'queued'}
                   </span>
                 </div>
                 {it.inFlight && (

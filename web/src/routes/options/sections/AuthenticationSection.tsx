@@ -19,6 +19,7 @@ export function AuthenticationSection() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showToken, setShowToken] = useState(false)
+  const [showTranscoderToken, setShowTranscoderToken] = useState(false)
 
   useEffect(() => {
     const d = state?.config?.interfaces?.deovr
@@ -36,6 +37,13 @@ export function AuthenticationSection() {
     retry: false
   })
   const mcpUnavailable = error instanceof ApiError && error.status === 404
+
+  const { data: transcoderToken, error: transcoderError } = useQuery({
+    queryKey: ['transcoderToken'],
+    queryFn: () => api.get<{ token: string }>('/options/transcoder-token', { toastOnError: false }),
+    retry: false
+  })
+  const transcoderUnavailable = transcoderError instanceof ApiError && transcoderError.status === 404
 
   const save = useMutation({
     mutationFn: () =>
@@ -100,6 +108,46 @@ export function AuthenticationSection() {
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(tokenData?.token ?? '')
+                  toast.success('Token copied')
+                }}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm"
+              >
+                Copy
+              </button>
+            </div>
+          </>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Transcoder access">
+        {transcoderUnavailable ? (
+          <p className="text-sm text-muted">
+            The transcoder token is unavailable until UI authentication is enabled. Set{' '}
+            <code className="font-mono">UI_USERNAME</code> and <code className="font-mono">UI_PASSWORD</code>.
+          </p>
+        ) : (
+          <>
+            <p className="mb-3 text-sm text-muted">
+              Bearer token for <code className="font-mono">xbvr-transcoder</code>. Set{' '}
+              <code className="font-mono">XBVR_TRANSCODER_TOKEN</code> to this value and{' '}
+              <code className="font-mono">XBVR_URL</code> to this server.
+            </p>
+            <div className="flex max-w-xl items-center gap-2">
+              <input
+                readOnly
+                type={showTranscoderToken ? 'text' : 'password'}
+                value={transcoderToken?.token ?? ''}
+                className={`${inputCls} font-mono text-xs`}
+              />
+              <button
+                onClick={() => setShowTranscoderToken((s) => !s)}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm"
+              >
+                {showTranscoderToken ? 'Hide' : 'Reveal'}
+              </button>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(transcoderToken?.token ?? '')
                   toast.success('Token copied')
                 }}
                 className="rounded-lg border border-line px-3 py-1.5 text-sm"

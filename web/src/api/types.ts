@@ -572,6 +572,7 @@ export interface TranscodeQueueItem {
   outFilename: string
   manual: boolean
   inFlight: boolean
+  failed?: boolean
   percent: number
   speed: string
   outSeconds: number
@@ -606,6 +607,14 @@ export interface TranscodeTargetInfo {
   maxHeight: number
   targetFps: number
   hevcLevel: string
+}
+
+export interface ConnectedWorker {
+  clientId: string
+  lastSeen: string
+  ffmpegVersion: string
+  ffmpegPath: string
+  activeJobs: number
 }
 
 export interface FFmpegInfo {

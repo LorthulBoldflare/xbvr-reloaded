@@ -76,6 +76,7 @@ export function PreviewsSection() {
   return (
     <div className="space-y-4">
       <SectionCard title="Preview snippets">
+        <p className="mb-3 text-xs text-muted">Rendering runs on a connected transcoder.</p>
         <div className="grid max-w-lg grid-cols-1 gap-3">
           {slider('Start time', 'startTime', 5, 60, 1, (v) => `${v}s`)}
           {slider('Snippet length', 'snippetLength', 0.2, 5, 0.2, (v) => `${v.toFixed(1)}s`)}

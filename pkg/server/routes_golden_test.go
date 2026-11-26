@@ -71,6 +71,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"GET", "/api/task/preview/status"},
 	{"GET", "/api/task/transcode/run"}, {"GET", "/api/task/transcode/stop"},
 	{"GET", "/api/task/transcode/status"}, {"GET", "/api/task/transcode/queue"},
+	{"GET", "/api/task/transcode/workers"},
 	{"GET", "/api/task/transcode/scene/:scene-id"},
 	{"GET", "/api/task/funscript/export-all"},
 	{"GET", "/api/task/funscript/export-new"},
@@ -81,6 +82,7 @@ var expectedRoutes = []struct{ method, path string }{
 
 	// ConfigResource
 	{"GET", "/api/options/version-check"}, {"GET", "/api/options/mcp-token"},
+	{"GET", "/api/options/transcoder-token"},
 	{"GET", "/api/options/state"}, {"GET", "/api/options/state/activity"},
 	{"GET", "/api/options/state/search"},
 	{"GET", "/api/options/sites"}, {"PUT", "/api/options/sites/:site"},
@@ -157,6 +159,13 @@ var expectedRoutes = []struct{ method, path string }{
 	// TelemetryResource
 	{"PUT", "/api/telemetry/playback/:session-id/:chunk-id"},
 	{"POST", "/api/telemetry/playback/:session-id/finalize"},
+
+	// TranscoderResource — bearer-token pull API, outside apiAuth.
+	{"POST", "/api/transcoder/claim"},
+	{"POST", "/api/transcoder/jobs/:id/progress"},
+	{"POST", "/api/transcoder/jobs/:id/complete"},
+	{"POST", "/api/transcoder/jobs/:id/fail"},
+	{"POST", "/api/transcoder/jobs/:id/preview"},
 
 	// DMSResource — /file/:file-id intentionally has NO trailing-slash twin:
 	// the catch-all serves that form (gin forbids a "/" child next to a

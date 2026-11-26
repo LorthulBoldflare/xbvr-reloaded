@@ -32,6 +32,19 @@ func MCPToken(ctx context.Context) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// TranscoderToken derives the bearer token accepted by /api/transcoder from
+// the configured UI credentials. The label differs from MCPToken so the two
+// tokens are not interchangeable. Returns "" when UI auth is disabled; the
+// transcoder routes stay registered and answer 401 until credentials exist.
+func TranscoderToken(ctx context.Context) string {
+	if !IsUIAuthEnabled(ctx) {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(EnvConfig.UIPassword))
+	mac.Write([]byte("xbvr-transcoder:" + EnvConfig.UIUsername))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func GetUISecret(user string, realm string) string {
 	if user == EnvConfig.UIUsername {
 		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(EnvConfig.UIPassword), bcrypt.DefaultCost)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Build the xbvr binary (embeds the React UI)"
+#MISE description="Build the xbvr and xbvr-transcoder binaries (xbvr embeds the React UI)"
 #MISE depends=["web"]
 set -e
 cd "${MISE_ORIGINAL_CWD:-$PWD}"
 mkdir -p bin
 go build -ldflags "-X main.version=$(git rev-parse --short HEAD) -X main.commit=$(git rev-parse --short HEAD) -X main.branch=$(git rev-parse --abbrev-ref HEAD) -X main.date=$(git log -1 --format=%cI)" -o bin/xbvr main.go
+go build -o bin/xbvr-transcoder ./cmd/xbvr-transcoder

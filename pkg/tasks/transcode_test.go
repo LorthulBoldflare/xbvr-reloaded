@@ -1,22 +1,13 @@
 package tasks
 
 import (
-	"context"
-	"errors"
 	"testing"
 
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
-// testPlanExec is a safe stand-in for the real transcode executor so that any
-// dispatcher goroutine which happens to run during a test never touches the
-// DB or ffmpeg. The queue tests only exercise bookkeeping/ordering, so this is
-// installed for the whole test binary.
-func testPlanExec(context.Context, transcodeItem) error { return nil }
-
 func TestMain(m *testing.M) {
-	transcodePlanExec = testPlanExec
 	// Never spawn real workers during queue tests.
 	transcodeQueue.Lock()
 	transcodeQueue.noDispatch = true
@@ -34,6 +25,8 @@ func resetTranscodeQueueForTest() {
 	transcodeQueue.queued = make(map[string]bool)
 	transcodeQueue.inFlightItems = make(map[string]transcodeItem)
 	transcodeQueue.progressByVariant = make(map[string]transcodeProgress)
+	transcodeQueue.leases = make(map[string]*workLease)
+	transcodeQueue.parked = make(map[string]transcodeItem)
 	transcodeQueue.stop = false
 	transcodeQueue.processAll = false
 	transcodeQueue.status = TranscodeQueueStatus{}
@@ -50,7 +43,7 @@ func testVariantItem(t *testing.T, fileID, scenePK uint, sceneID, device string,
 	}
 	f := models.File{ID: fileID}
 	scene := models.Scene{ID: scenePK, SceneID: sceneID}
-	it := transcodeItem{scene: scene, file: f, plan: target.PlanTranscode(f, sceneID), manual: manual}
+	it := transcodeItem{scene: scene, file: f, plan: models.PlanTranscode(target, f, sceneID), manual: manual}
 	it.expectedBitrate = itemTargetBitrate(it)
 	return it
 }
@@ -414,68 +407,6 @@ func TestTranscodeProgressEta(t *testing.T) {
 	}
 }
 
-func TestHevcRateControlArgs(t *testing.T) {
-	// Verifies the rate-control math in hevcRateControlArgs against the
-	// documented examples. Factor = (outW*outH*outFPS)/(srcW*srcH*srcFPS);
-	// target = min(srcBitrate*factor*2, srcBitrate);
-	// ceiling = min(target*2, srcBitrate); bufsize = ceiling*1.5.
-	cases := []struct {
-		name string
-		src  models.File
-		plan models.TranscodePlan
-		want []string
-	}{
-		{
-			// 1024x512@120 at 60Mbps -> 1024x512@60: factor 0.5 -> 60M/60M/90M.
-			name: "halve-fps",
-			src:  models.File{VideoWidth: 1024, VideoHeight: 512, VideoAvgFrameRateVal: 120, VideoBitRate: 60_000_000},
-			plan: models.TranscodePlan{Width: 1024, Height: 512, FPS: 60},
-			want: []string{"-b:v", "60000K", "-maxrate", "60000K", "-bufsize", "90000K"},
-		},
-		{
-			// 8192x4096@60 at 83Mbps -> 4096x2048@60: factor 0.25 -> 41.5M/83M/124.5M.
-			name: "quarter-pixels",
-			src:  models.File{VideoWidth: 8192, VideoHeight: 4096, VideoAvgFrameRateVal: 60, VideoBitRate: 83_000_000},
-			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
-			want: []string{"-b:v", "41500K", "-maxrate", "83000K", "-bufsize", "124500K"},
-		},
-		{
-			// No downscale, same fps: bitrate unchanged.
-			name: "unchanged",
-			src:  models.File{VideoWidth: 4096, VideoHeight: 2048, VideoAvgFrameRateVal: 60, VideoBitRate: 12_000_000},
-			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
-			want: []string{"-b:v", "12000K", "-maxrate", "12000K", "-bufsize", "18000K"},
-		},
-		{
-			// Source bitrate unknown -> no rate-control flags.
-			name: "no-bitrate",
-			src:  models.File{VideoWidth: 8192, VideoHeight: 4096, VideoAvgFrameRateVal: 60, VideoBitRate: 0},
-			plan: models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60},
-			want: nil,
-		},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := hevcRateControlArgs(t.Context(), c.src, c.plan)
-			if c.want == nil {
-				if got != nil {
-					t.Fatalf("expected nil, got %v", got)
-				}
-				return
-			}
-			if len(got) != len(c.want) {
-				t.Fatalf("got %v, want %v", got, c.want)
-			}
-			for i := range got {
-				if got[i] != c.want[i] {
-					t.Fatalf("got %v, want %v", got, c.want)
-				}
-			}
-		})
-	}
-}
-
 func TestTranscodeScalers(t *testing.T) {
 	// The scaler list must always offer lanczos (the default) and the values
 	// must be the literal libswscale flags= names.
@@ -494,28 +425,6 @@ func TestTranscodeScalers(t *testing.T) {
 	}
 	if effectiveTranscodeScaler() != "lanczos" {
 		t.Fatalf("default effective scaler should be lanczos, got %q", effectiveTranscodeScaler())
-	}
-}
-
-func TestScalerFilterArgs(t *testing.T) {
-	// The scaler filter chain should honor the configured scaler in the scale
-	// filter, apply the plan's fps filter, and end with the encoder's pixfmt.
-	config.Config.Library.Transcoding.Scaler = "bilinear"
-	t.Cleanup(func() { config.Config.Library.Transcoding.Scaler = "lanczos" })
-
-	plan := models.TranscodePlan{
-		Width: 4096, Height: 2048, Downscale: true, FPSFilter: "framestep=2",
-	}
-	got := scalerFilterArgs(plan, "p010le")
-	want := "scale=4096:2048:flags=bilinear,framestep=2,format=p010le"
-	if got != want {
-		t.Fatalf("scalerFilterArgs:\n got %q\nwant %q", got, want)
-	}
-
-	// No downscale, no fps filter -> only the format.
-	plan = models.TranscodePlan{Width: 8192, Height: 4096, Downscale: false}
-	if got := scalerFilterArgs(plan, "nv12"); got != "format=nv12" {
-		t.Fatalf("no-downscale chain: got %q", got)
 	}
 }
 
@@ -562,18 +471,5 @@ func TestApplyIgnoreAlpha(t *testing.T) {
 	want := "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs.mp4"
 	if plan.OutFilename != want {
 		t.Fatalf("yuva IgnoreAlpha filename: got %q, want %q", plan.OutFilename, want)
-	}
-}
-
-func TestSelectEncoderSkipsStreamAlpha(t *testing.T) {
-	ctx := context.Background()
-	src := models.File{VideoPixFmt: "yuva420p10le", VideoBitDepth: 10, VideoWidth: 4096, VideoHeight: 2048, VideoBitRate: 20_000_000, VideoAvgFrameRateVal: 60}
-	plan := models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60, LevelIDC: 153, PreserveAlpha: true}
-	_, err := selectEncoder(ctx, "ffmpeg", true, src, plan)
-	if err == nil {
-		t.Fatal("expected skip for stream-alpha with no alpha-capable encoder")
-	}
-	if !errors.Is(err, errTranscodeSkipped) {
-		t.Fatalf("want errTranscodeSkipped, got %v", err)
 	}
 }

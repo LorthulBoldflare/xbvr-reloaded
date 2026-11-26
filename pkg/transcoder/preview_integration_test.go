@@ -1,4 +1,4 @@
-package tasks
+package transcoder
 
 import (
 	"context"
@@ -44,7 +44,7 @@ func TestRenderPreviewIntegration(t *testing.T) {
 			}
 
 			dest := filepath.Join(common.VideoPreviewDir, tt.name+".mp4")
-			if err := RenderPreview(context.Background(), input, dest, tt.projection, 2, 0.4, 4, 400, true); err != nil {
+			if err := RenderPreview(context.Background(), input, dest, tt.projection, 2, 0.4, 4, 400, true, nil); err != nil {
 				t.Fatalf("RenderPreview failed: %v", err)
 			}
 

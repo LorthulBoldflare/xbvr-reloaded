@@ -50,6 +50,15 @@ func TestMCPToken(t *testing.T) {
 		}
 	})
 
+	t.Run("transcoder token is distinct", func(t *testing.T) {
+		if TranscoderToken(context.Background()) == "" {
+			t.Fatal("TranscoderToken empty while UI auth is enabled")
+		}
+		if TranscoderToken(context.Background()) == MCPToken(context.Background()) {
+			t.Fatal("TranscoderToken must not equal MCPToken")
+		}
+	})
+
 	t.Run("rotates with username", func(t *testing.T) {
 		before := MCPToken(context.Background())
 		EnvConfig.UIUsername = "UserB"

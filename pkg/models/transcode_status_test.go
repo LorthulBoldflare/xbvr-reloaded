@@ -174,7 +174,7 @@ func TestPlanTranscodeVeryHigh(t *testing.T) {
 	// The headline L6.1@120 math: highest 512-multiple at 120fps = 5632x2816.
 	f := testFile(8192, 4096)
 	f.VideoAvgFrameRateVal = 120
-	plan := targetQ2VeryHigh.PlanTranscode(f, "slr-vh1")
+	plan := PlanTranscode(targetQ2VeryHigh, f, "slr-vh1")
 	if plan.Width != 5632 || plan.Height != 2816 {
 		t.Fatalf("8192@120 very high: got %dx%d, want 5632x2816", plan.Width, plan.Height)
 	}
@@ -186,7 +186,7 @@ func TestPlanTranscodeVeryHigh(t *testing.T) {
 	}
 	// ≤60fps keeps full 8192 (cap 8192 regardless).
 	f = testFile(8192, 4096)
-	plan = targetQ2VeryHigh.PlanTranscode(f, "slr-vh2")
+	plan = PlanTranscode(targetQ2VeryHigh, f, "slr-vh2")
 	if plan.Width != 8192 || plan.Height != 4096 || plan.Downscale {
 		t.Fatalf("8192@60 very high: got %dx%d, want 8192x4096 untouched", plan.Width, plan.Height)
 	}
@@ -196,7 +196,7 @@ func TestPlanTranscodeVeryHigh(t *testing.T) {
 	// 90fps: L6.1 envelope = 6656x3328 (fps kept, no halving).
 	f = testFile(8192, 4096)
 	f.VideoAvgFrameRateVal = 90
-	plan = targetQ2VeryHigh.PlanTranscode(f, "slr-vh3")
+	plan = PlanTranscode(targetQ2VeryHigh, f, "slr-vh3")
 	if plan.Width != 6656 || plan.Height != 3328 {
 		t.Fatalf("8192@90 very high: got %dx%d, want 6656x3328", plan.Width, plan.Height)
 	}
@@ -208,25 +208,25 @@ func TestPlanTranscodeVeryHigh(t *testing.T) {
 func TestPlanTranscodeQuestTiers(t *testing.T) {
 	f := testFile(8192, 4096)
 	// high: 7680 cap, no fps change at 60.
-	if plan := targetQ2High.PlanTranscode(f, "s"); plan.Width != 7680 || plan.FPS != 60 {
+	if plan := PlanTranscode(targetQ2High, f, "s"); plan.Width != 7680 || plan.FPS != 60 {
 		t.Fatalf("high 8192@60: got %dx%d@%v, want 7680x3840@60", plan.Width, plan.Height, plan.FPS)
 	}
 	// high: >60fps halved (8192@90 → 7680x3840@45).
 	f90 := testFile(8192, 4096)
 	f90.VideoAvgFrameRateVal = 90
-	plan := targetQ2High.PlanTranscode(f90, "s")
+	plan := PlanTranscode(targetQ2High, f90, "s")
 	if plan.Width != 7680 || plan.FPS != 45 || plan.FPSFilter != "framestep=2" {
 		t.Fatalf("high 8192@90: got %dx%d@%v filter=%q, want 7680x3840@45 framestep=2", plan.Width, plan.Height, plan.FPS, plan.FPSFilter)
 	}
 	// medium+: 6144 cap, >60 halved (8192@90 → 6144x3072@45; min-fitting
 	// level for 6144x3072@45 is L6.0, clamped to the tier's 6.1 max).
-	plan = targetQ2MediumPlus.PlanTranscode(f90, "s")
+	plan = PlanTranscode(targetQ2MediumPlus, f90, "s")
 	if plan.Width != 6144 || plan.FPS != 45 || plan.LevelIDC != hevcLevel60 {
 		t.Fatalf("medium+ 8192@90: got %dx%d@%v L%d, want 6144x3072@45 L6.0", plan.Width, plan.Height, plan.FPS, plan.LevelIDC)
 	}
 	// medium: 6144 cap @30 (60 → framestep=2; tag L6.0).
 	f60 := testFile(8192, 4096)
-	plan = targetQ2Medium.PlanTranscode(f60, "s")
+	plan = PlanTranscode(targetQ2Medium, f60, "s")
 	if plan.Width != 6144 || plan.Height != 3072 || plan.FPS != 30 || plan.FPSFilter != "framestep=2" {
 		t.Fatalf("medium 8192@60: got %dx%d@%v filter=%q, want 6144x3072@30 framestep=2", plan.Width, plan.Height, plan.FPS, plan.FPSFilter)
 	}
@@ -234,17 +234,17 @@ func TestPlanTranscodeQuestTiers(t *testing.T) {
 		t.Fatalf("medium tag: got level %d, want %d (6.0)", plan.LevelIDC, hevcLevel60)
 	}
 	// medium from 90fps source: exact framestep=3 to 30.
-	plan = targetQ2Medium.PlanTranscode(f90, "s")
+	plan = PlanTranscode(targetQ2Medium, f90, "s")
 	if plan.FPS != 30 || plan.FPSFilter != "framestep=3" {
 		t.Fatalf("medium 8192@90: got fps=%v filter=%q, want 30 via framestep=3", plan.FPS, plan.FPSFilter)
 	}
 	// low: 4096 cap, >60 halved (8192@90 → 4096x2048@45, tag L5.1).
-	plan = targetQ2Low.PlanTranscode(f90, "s")
+	plan = PlanTranscode(targetQ2Low, f90, "s")
 	if plan.Width != 4096 || plan.FPS != 45 || plan.LevelIDC != hevcLevel51 {
 		t.Fatalf("low 8192@90: got %dx%d@%v L%d, want 4096x2048@45 L5.1", plan.Width, plan.Height, plan.FPS, plan.LevelIDC)
 	}
 	// ultra low: 4096 cap @30 (tag L5.0).
-	plan = targetQ2UltraLow.PlanTranscode(f60, "s")
+	plan = PlanTranscode(targetQ2UltraLow, f60, "s")
 	if plan.Width != 4096 || plan.FPS != 30 || plan.LevelIDC != hevcLevel50 {
 		t.Fatalf("ultra low 8192@60: got %dx%d@%v L%d, want 4096x2048@30 L5.0", plan.Width, plan.Height, plan.FPS, plan.LevelIDC)
 	}
@@ -254,7 +254,7 @@ func TestPlanTranscodeQuest3(t *testing.T) {
 	// 8192@90 within quest3 limits is green → NoOp (nothing to transcode).
 	f := testFile(8192, 4096)
 	f.VideoAvgFrameRateVal = 90
-	if plan := targetQ3.PlanTranscode(f, "s"); !plan.NoOp {
+	if plan := PlanTranscode(targetQ3, f, "s"); !plan.NoOp {
 		t.Fatalf("quest3 8192@90 within limits must be NoOp (green), got %dx%d@%v", plan.Width, plan.Height, plan.FPS)
 	}
 	// An over-bitrate 8192@90 is red → transcode keeps dims/fps (quest3
@@ -262,7 +262,7 @@ func TestPlanTranscodeQuest3(t *testing.T) {
 	f = testFile(8192, 4096)
 	f.VideoAvgFrameRateVal = 90
 	f.VideoBitRate = 90_000_000
-	plan := targetQ3.PlanTranscode(f, "s")
+	plan := PlanTranscode(targetQ3, f, "s")
 	if plan.Width != 8192 || plan.FPS != 90 || plan.Downscale {
 		t.Fatalf("quest3 8192@90: got %dx%d@%v downscale=%v, want 8192x4096@90 untouched", plan.Width, plan.Height, plan.FPS, plan.Downscale)
 	}
@@ -273,13 +273,13 @@ func TestPlanTranscodeQuest3(t *testing.T) {
 	f = testFile(8192, 4096)
 	f.VideoAvgFrameRateVal = 120
 	f.VideoBitRate = 90_000_000
-	plan = targetQ3.PlanTranscode(f, "s")
+	plan = PlanTranscode(targetQ3, f, "s")
 	if plan.Width != 8192 || plan.FPS != 120 || plan.LevelIDC != hevcLevel62 {
 		t.Fatalf("quest3 8192@120: got %dx%d@%v L%d, want 8192x4096@120 L6.2", plan.Width, plan.Height, plan.FPS, plan.LevelIDC)
 	}
 	// 8192@60 is RED on quest3 (≤60 boundary) → 7680.
 	f = testFile(8192, 4096)
-	plan = targetQ3.PlanTranscode(f, "s")
+	plan = PlanTranscode(targetQ3, f, "s")
 	if plan.Width != 7680 || plan.FPS != 60 {
 		t.Fatalf("quest3 8192@60: got %dx%d@%v, want 7680x3840@60", plan.Width, plan.Height, plan.FPS)
 	}
@@ -289,13 +289,13 @@ func TestPlanTranscodeMisc(t *testing.T) {
 	// Non-512 width below the cap still floors down (3000 → 2560) — GREEN
 	// requires 512 alignment, so unaligned sources are never kept as-is.
 	f := testFile(3000, 1500)
-	if plan := targetQ2High.PlanTranscode(f, "slr-3"); plan.Width != 2560 || plan.Height != 1280 {
+	if plan := PlanTranscode(targetQ2High, f, "slr-3"); plan.Width != 2560 || plan.Height != 1280 {
 		t.Fatalf("3000-wide: got %dx%d, want 2560x1280", plan.Width, plan.Height)
 	}
 	// The common 3840x1920 VR size is not a 512 multiple: it floors to
 	// 3584x1792 (and the output then classifies GREEN, unlike 3840).
 	f = testFile(3840, 1920)
-	vrPlan := targetQ2High.PlanTranscode(f, "slr-9")
+	vrPlan := PlanTranscode(targetQ2High, f, "slr-9")
 	if vrPlan.Width != 3584 || vrPlan.Height != 1792 || !vrPlan.Downscale {
 		t.Fatalf("3840-wide: got %dx%d downscale=%v, want 3584x1792 downscaled", vrPlan.Width, vrPlan.Height, vrPlan.Downscale)
 	}
@@ -304,22 +304,22 @@ func TestPlanTranscodeMisc(t *testing.T) {
 	}
 	// Exact multiple stays.
 	f = testFile(6144, 3072)
-	if plan := targetQ2High.PlanTranscode(f, "slr-4"); plan.Width != 6144 || plan.Downscale {
+	if plan := PlanTranscode(targetQ2High, f, "slr-4"); plan.Width != 6144 || plan.Downscale {
 		t.Fatalf("6144 multiple: got %dx%d downscale=%v", plan.Width, plan.Height, plan.Downscale)
 	}
 	// NoOp paths.
 	f = testFile(1920, 1080)
-	if plan := targetQ2High.PlanTranscode(f, "slr-7"); !plan.NoOp {
+	if plan := PlanTranscode(targetQ2High, f, "slr-7"); !plan.NoOp {
 		t.Fatalf("blue file must be NoOp")
 	}
 	green := testFile(4096, 2048)
 	green.VideoLevel = hevcLevel51
-	if plan := targetQ2High.PlanTranscode(green, "slr-8"); !plan.NoOp {
+	if plan := PlanTranscode(targetQ2High, green, "slr-8"); !plan.NoOp {
 		t.Fatalf("green file must be NoOp")
 	}
 	// Filename/label.
 	f = testFile(8192, 4096)
-	plan := targetQ2High.PlanTranscode(f, "slr-1234")
+	plan := PlanTranscode(targetQ2High, f, "slr-1234")
 	want := "XBVR_transcode_metaquest2_high_slr-1234_hevc_3840-180_sbs.mp4"
 	if plan.OutFilename != want {
 		t.Fatalf("filename: got %q, want %q", plan.OutFilename, want)
@@ -341,7 +341,7 @@ func TestPlanTranscodeAlphaFilename(t *testing.T) {
 	if !ok {
 		t.Fatal("missing target")
 	}
-	plan := target.PlanTranscode(f, "realvr-327440")
+	plan := PlanTranscode(target, f, "realvr-327440")
 	if !plan.PreserveAlpha {
 		t.Fatalf("PreserveAlpha must be set for an alpha source")
 	}
@@ -351,7 +351,7 @@ func TestPlanTranscodeAlphaFilename(t *testing.T) {
 	}
 
 	f.HasAlpha = false
-	plan = target.PlanTranscode(f, "slr-plain")
+	plan = PlanTranscode(target, f, "slr-plain")
 	if plan.PreserveAlpha {
 		t.Fatalf("PreserveAlpha must stay false for a plain source")
 	}
