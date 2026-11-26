@@ -58,12 +58,14 @@ export function useActivity() {
 }
 
 // Polled transcode queue activity, driven by the existing transcode status
-// endpoint (same shape the Transcoding section uses).
+// endpoint (same shape the Transcoding section uses). Polls fast only while a
+// run is active; when idle the sidebar dot merely needs to notice the next
+// cron/manual run within a coarse tick, so 2s background polling is wasted.
 export function useTranscodeActivity() {
   return useQuery({
     queryKey: ['transcodeStatus'],
     queryFn: () => api.get<TranscodeQueueStatus>('/task/transcode/status', { toastOnError: false }),
-    refetchInterval: 2000,
+    refetchInterval: (query) => (query.state.data?.running ? 2000 : 30_000),
     refetchIntervalInBackground: true
   })
 }

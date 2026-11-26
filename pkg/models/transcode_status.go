@@ -171,6 +171,19 @@ func (t TranscodeTarget) HevcLevelLabel() string {
 	return fmt.Sprintf("L%d.%d", t.LevelMaxIDC/30, (t.LevelMaxIDC%30)/3)
 }
 
+// MaxHeightFPS returns the fps at which the tier actually delivers
+// MaxHeight(): the tier's target fps for the fixed-cap tiers, and 60 for the
+// L6.1-envelope tier (both caps zero — very high), whose headline height is
+// derived from the envelope evaluated at 60 fps (120 fps sources are limited
+// to a lower resolution there). This keeps the "(up to Xp@Y)" pair in
+// DisplayName a simultaneously achievable combination, matching the Hint.
+func (t TranscodeTarget) MaxHeightFPS() float64 {
+	if t.WidthCapLe60 == 0 && t.WidthCapGT60 == 0 {
+		return 60
+	}
+	return t.TargetFPS()
+}
+
 // DisplayName composes the full user-facing tier name from the authoritative
 // height/fps data, e.g. "Meta Quest 2 - High (up to 3840p@60)".
 func (t TranscodeTarget) DisplayName() string {
@@ -178,7 +191,7 @@ func (t TranscodeTarget) DisplayName() string {
 	if t.TierLabel != "" {
 		s += " - " + t.TierLabel
 	}
-	return fmt.Sprintf("%s (up to %dp@%d)", s, t.MaxHeight(), int(t.TargetFPS()))
+	return fmt.Sprintf("%s (up to %dp@%d)", s, t.MaxHeight(), int(t.MaxHeightFPS()))
 }
 
 // TranscodeTargets lists the selectable output profiles in UI order.
@@ -333,24 +346,26 @@ type TranscodePlan struct {
 	Device        string  // target device key (goes into the filename)
 	Label         string  // DisplayName for the output row, e.g. "Quest 2 high (3072p)"
 	OutDir        string  // same directory as the source file
-	OutFilename   string  // XBVR_transcode_<device>_<scene-id>_<codec>_<height>-<projection>.mp4
+	OutFilename   string  // XBVR_transcode_<device>_<scene-id>_<codec>_<height>-<projection>[_alpha].mp4
 	Width         int     // output width (2:1 with Height)
 	Height        int     // output height (the "vertical res" in the filename)
 	FPS           float64 // output frame rate (source fps adjusted by the tier's rules)
 	FPSFilter     string  // ffmpeg filter for the fps change: "framestep=N" | "fps=F" | "" (keep)
 	LevelIDC      int     // HEVC level tag (minimum fitting, clamped to the tier max)
 	Downscale     bool    // true when the output is smaller than the source
-	PreserveAlpha bool    // source has an alpha channel that must be preserved
+	PreserveAlpha bool    // source is alpha (packed in-frame or stream plane) and the alpha is kept; false when IgnoreAlpha drops a yuva plane
 }
 
 // PlanTranscode computes the conversion plan for one source file and target.
 // Classification (red/orange/green) uses the target's device FAMILY (static);
 // the output dimensions use the target TIER's caps.
 //
-// Width rules: only downscale when the source exceeds the target cap;
-// otherwise keep the source size. The result is floored to a multiple of 512
-// (3000 → 2560; 6144 stays 6144). Height follows at exactly half the width
-// (2:1).
+// Width rules: the source width is capped to the tier's fps-band cap and then
+// floored to a multiple of 512. The floor applies even below the cap because
+// the GREEN classification requires a 512-aligned width (ClassifyFile), and
+// output that can never reach GREEN would leave the file in the candidate
+// pool forever (3840 → 3584, 3000 → 2560); an already-aligned source is
+// untouched (6144 stays 6144). Height follows at exactly half the width (2:1).
 //
 // FPS rules: never changed for in-spec sources. A >60fps source on a
 // "halving" tier (high/medium+/low) is halved (exact) to keep maximal
@@ -426,7 +441,15 @@ func (t TranscodeTarget) PlanTranscode(f File, sceneID string) TranscodePlan {
 	if projection == "" {
 		projection = "flat"
 	}
-	plan.OutFilename = fmt.Sprintf("XBVR_transcode_%s_%s_hevc_%d-%s.mp4", t.Device, sceneID, height, projection)
+	// Alpha outputs carry an "alpha" name token so the volume scanner's
+	// filename-based alpha detection re-flags has_alpha on rescans (it only
+	// looks at the name for SLR passthrough/mkx markers — ffprobe cannot see
+	// packed alpha). Plain sources keep the bare name.
+	suffix := ""
+	if plan.PreserveAlpha {
+		suffix = "_alpha"
+	}
+	plan.OutFilename = fmt.Sprintf("XBVR_transcode_%s_%s_hevc_%d-%s%s.mp4", t.Device, sceneID, height, projection, suffix)
 	return plan
 }
 

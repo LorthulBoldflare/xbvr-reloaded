@@ -26,3 +26,5 @@ mise.local.toml
 /devnotes.md
 /.playwright-mcp
 opencode*
+
+**/*.log

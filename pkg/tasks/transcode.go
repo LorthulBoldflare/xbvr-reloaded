@@ -210,13 +210,6 @@ var (
 	activeTranscodes  int
 )
 
-// transcodeActive reports how many transcodes are currently in flight.
-func transcodeActive() int {
-	transcodeActiveMu.RLock()
-	defer transcodeActiveMu.RUnlock()
-	return activeTranscodes
-}
-
 // transcodeProgress is the live progress of one in-flight transcode, parsed
 // from ffmpeg's `-progress pipe:2` output. In-memory only — never persisted.
 type transcodeProgress struct {
@@ -224,6 +217,7 @@ type transcodeProgress struct {
 	Duration   float64 // source runtime
 	Percent    float64 // OutSeconds/Duration*100 (capped at 100)
 	Speed      string  // ffmpeg's speed report, e.g. "1.3x"
+	SpeedX     float64 // parsed speed multiplier (0 when unknown, e.g. "N/A")
 }
 
 // variantKey identifies one transcode variant (source file × target device).
@@ -254,8 +248,29 @@ func setTranscodeProgress(key string, duration, outSec float64, speed string) {
 	}
 	if speed != "" {
 		p.Speed = speed
+		// Keep the numeric multiplier alongside the display string so the
+		// ETA can be derived without re-parsing (0 when unparseable, e.g.
+		// ffmpeg's initial "N/A").
+		if v, perr := strconv.ParseFloat(strings.TrimSuffix(speed, "x"), 64); perr == nil && v > 0 {
+			p.SpeedX = v
+		}
 	}
 	transcodeQueue.progressByVariant[key] = p
+}
+
+// transcodeEta projects the remaining wall time of an in-flight transcode
+// from ffmpeg's speed report (cumulative output-time / wall-time since the
+// encode started): remaining-source-seconds / multiplier. 0 means unknown
+// (speed not reported yet, or duration unknown).
+func transcodeEta(p transcodeProgress) float64 {
+	if p.SpeedX <= 0 || p.Duration <= 0 {
+		return 0
+	}
+	eta := (p.Duration - p.OutSeconds) / p.SpeedX
+	if eta < 0 {
+		return 0
+	}
+	return eta
 }
 
 // GetTranscodeQueueStatus returns a snapshot of the transcode queue.
@@ -284,6 +299,9 @@ type TranscodeQueueItem struct {
 	Speed      string  `json:"speed"`
 	OutSeconds float64 `json:"outSeconds"`
 	Duration   float64 `json:"duration"`
+	// Projected wall-time seconds until this variant finishes (0 = unknown;
+	// derived from ffmpeg's speed report).
+	EtaSeconds float64 `json:"etaSeconds"`
 }
 
 // GetTranscodeQueueItems returns a snapshot of the queued and in-flight
@@ -314,6 +332,7 @@ func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
 				if p.Duration > 0 {
 					qi.Duration = p.Duration
 				}
+				qi.EtaSeconds = transcodeEta(p)
 			}
 		}
 		return qi
@@ -330,7 +349,10 @@ func GetTranscodeQueueItems(ctx context.Context) []TranscodeQueueItem {
 // StopTranscodeGeneration requests the queue to stop after the current file.
 // Non-manual (auto/cron batch) queued items are dropped; manual items remain
 // queued so they run on the next transcode run. The in-flight item aborted by
-// the stop is requeued in transcodeOne if it was manual.
+// the stop is requeued in transcodeOne if it was manual. Once the run goes
+// idle, finishTranscodeRunIfIdle releases the stop latch so the next enqueue
+// (cron batch, Transcode on Match, or a manual trigger) starts a fresh run
+// that picks the retained items up.
 func StopTranscodeGeneration(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.StopTranscodeGeneration")
 	defer span.End()
@@ -372,11 +394,6 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 	if len(items) == 0 {
 		return 0
 	}
-	// Whether a run is already in progress, before we hold the queue lock, so
-	// we can decide if this enqueue starts a fresh run (reset counters) or
-	// just appends to the running batch. Always RLock'd, never held with the
-	// queue lock, to keep lock ordering consistent with dispatchTranscodes.
-	activeBefore := transcodeActive() > 0
 
 	transcodeQueue.Lock()
 	// Manual trigger for a variant that's already queued as a batch item:
@@ -425,7 +442,13 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 	// ascending within each group (lower-quality encodes run first).
 	sortTranscodeItems(transcodeQueue.items)
 
-	fresh := !activeBefore && len(transcodeQueue.items) == len(add)
+	// A run is in progress exactly when something is in flight — the async
+	// successor of the single-worker design's `!worker` check (c122b98):
+	// items are registered in inFlightItems under the queue lock before
+	// their goroutine starts and removed only at completion, so an enqueue
+	// onto an idle queue starts a fresh run even when items survived a user
+	// stop / batch deadline (they are counted and run by this new run).
+	fresh := len(transcodeQueue.inFlightItems) == 0
 	if fresh {
 		// Starting a fresh run: a manual run processes only manual items; an
 		// auto run processes everything. Counters reflect the queue contents.
@@ -499,6 +522,9 @@ func dispatchTranscodes(ctx context.Context) {
 		transcodeQueue.items = transcodeQueue.items[1:]
 		transcodeQueue.inFlightItems[variantKey(item)] = item
 		transcodeQueue.status.CurrentScene = item.scene.SceneID
+		// A worker exists again — undo a run-end finalization that raced with
+		// this take (finishTranscodeRunIfIdle runs outside the counter lock).
+		transcodeQueue.status.Running = true
 		transcodeQueue.Unlock()
 
 		activeTranscodes++
@@ -553,8 +579,11 @@ func transcodeOne(ctx context.Context, it transcodeItem) {
 		activeTranscodes--
 		transcodeActiveMu.Unlock()
 
-		// …and kick off the next transcode (refills the freed slot).
+		// …and kick off the next transcode (refills the freed slot)…
 		dispatchTranscodes(ctx)
+
+		// …then close out the run if this was the last worker of it.
+		finishTranscodeRunIfIdle(ctx)
 	}()
 
 	cctx, cspan := XBVRTrace.Start(ctx, "tasks.transcodeFile")
@@ -575,6 +604,40 @@ func transcodeOne(ctx context.Context, it transcodeItem) {
 	}
 }
 
+// finishTranscodeRunIfIdle closes out a transcode run once nothing is in
+// flight anymore: it releases the stop latch (set by StopTranscodeGeneration
+// and by the cron batch deadline) and resets the run status, so the next
+// enqueue starts a fresh run instead of piling onto a queue no dispatcher
+// will ever drain again. This is the end-of-run defer of the single-worker
+// design (c122b98) ported to the per-item dispatch model — that refactor
+// dropped it, leaving Running/Stopping/stop latched forever after a stop.
+// Called from transcodeOne's defer after the slot release and re-dispatch;
+// it must NOT touch transcodeActiveMu (lock ordering with
+// dispatchTranscodes). inFlightItems is the safe idle test: workers are
+// registered there under the queue lock before starting and removed from it
+// as the first step of their own completion, and any concurrent take sets
+// Running back to true (see dispatchTranscodes).
+func finishTranscodeRunIfIdle(ctx context.Context) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.finishTranscodeRunIfIdle")
+	defer span.End()
+	transcodeQueue.Lock()
+	defer transcodeQueue.Unlock()
+	if len(transcodeQueue.inFlightItems) > 0 {
+		return // other workers still running; the run continues
+	}
+	transcodeQueue.stop = false
+	transcodeQueue.processAll = false
+	transcodeQueue.status.Running = false
+	transcodeQueue.status.Stopping = false
+	transcodeQueue.status.CurrentScene = ""
+	// Counters reflect what stays queued for the next run (retained manual
+	// items after a stop, or batch items left by a manual-only run); when the
+	// queue drained fully the UI shows a clean "Not running" state.
+	transcodeQueue.status.Total = len(transcodeQueue.items)
+	transcodeQueue.status.Completed = 0
+	transcodeQueue.status.Remaining = len(transcodeQueue.items)
+}
+
 // GenerateTranscodes is the cron/auto entry point: it collects the single
 // largest non-transcode red/orange candidate per scene for the configured
 // target device and appends them to the back of the queue. If a manual run
@@ -589,6 +652,7 @@ func GenerateTranscodes(ctx context.Context, endTime *time.Time) {
 	items := make([]transcodeItem, 0, len(cands))
 	for _, c := range cands {
 		plan := target.PlanTranscode(c.file, c.scene.SceneID)
+		applyIgnoreAlpha(&plan, c.file)
 		items = append(items, transcodeItem{scene: c.scene, file: c.file, plan: plan, endTime: endTime})
 	}
 	added := enqueueTranscodes(ctx, items, false)
@@ -613,6 +677,7 @@ func EnqueueSceneTranscode(ctx context.Context, scene models.Scene, device strin
 	}
 	f := cands[0].file
 	plan := target.PlanTranscode(f, scene.SceneID)
+	applyIgnoreAlpha(&plan, f)
 	added := enqueueTranscodes(ctx, []transcodeItem{{scene: scene, file: f, plan: plan, manual: true}}, true)
 	if added == 0 {
 		return f, plan, fmt.Errorf("already queued for %s", target.Label)
@@ -639,6 +704,7 @@ func EnqueueTranscodeOnMatch(ctx context.Context, scene models.Scene, file model
 	}
 	target, _ := models.TranscodeTargetForDevice(config.Config.Library.Transcoding.TargetDevice)
 	plan := target.PlanTranscode(file, scene.SceneID)
+	applyIgnoreAlpha(&plan, file)
 	enqueueTranscodes(ctx, []transcodeItem{{scene: scene, file: file, plan: plan, manual: true}}, true)
 	slog.InfoContext(ctx, "Enqueued transcode on match", "file", file.Filename, "device", target.Device)
 }
@@ -750,10 +816,9 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 		depth    int
 		pixFmt   string
 		colorTrx string
-		bitrate  int
-		dur      float64
-		fpsStr   string
-		fpsVal   float64
+		bitrate int
+		dur     float64
+		fpsStr  string
 	)
 	if err == nil && probe != nil {
 		if vs := probe.GetFirstVideoStream(); vs != nil {
@@ -800,8 +865,8 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 		CreatedTime:        time.Now(),
 		UpdatedTime:        time.Now(),
 	}
-	out.VideoAvgFrameRateVal = fpsVal
-	// Recompute fps val like CalculateFramerate does (ceil(num/den)).
+	// Parse the fps value like CalculateFramerate does (ceil(num/den));
+	// ffprobe always reports "num/den".
 	if i := strings.IndexByte(out.VideoAvgFrameRate, '/'); i > 0 {
 		num, e1 := strconv.ParseFloat(out.VideoAvgFrameRate[:i], 64)
 		den, e2 := strconv.ParseFloat(out.VideoAvgFrameRate[i+1:], 64)
@@ -817,8 +882,12 @@ func registerTranscodeOutput(ctx context.Context, item transcodeItem, outPath st
 	// Quest 2).
 	fam := models.TranscodeFamilyForDevice(config.Config.Library.Transcoding.TargetDevice)
 	out.TranscodeStatus = int(models.ClassifyFile(out, fam))
-	if err := out.Save(ctx); err != nil {
-		return err
+	// Insert via the generics API rather than File.Save: Save FatalExits on
+	// failure, and a background transcode worker must not kill the process
+	// over one failed variant registration (the caller logs and moves on).
+	db, _ := models.GetDB(ctx)
+	if err := gorm.G[models.File](db).Create(ctx, &out); err != nil {
+		return fmt.Errorf("insert transcode output row: %w", err)
 	}
 	// Refresh scene availability so the new variant counts.
 	item.scene.UpdateStatus(ctx)
@@ -832,12 +901,37 @@ func fileSize(path string) int64 {
 	return 0
 }
 
+// applyIgnoreAlpha clears plan.PreserveAlpha (and the _alpha filename token)
+// when the user opted to drop alpha PLANES (IgnoreAlpha) on a yuva* source.
+// Packed-alpha sources (SLR passthrough/mkx — alpha inside the frame of an
+// ordinary yuv420p stream) are unaffected: their alpha is part of the pixels
+// and always survives the scaler.
+func applyIgnoreAlpha(plan *models.TranscodePlan, src models.File) {
+	if !config.Config.Library.Transcoding.IgnoreAlpha || !streamHasAlphaPlane(src) || !plan.PreserveAlpha {
+		return
+	}
+	plan.PreserveAlpha = false
+	if strings.HasSuffix(plan.OutFilename, "_alpha.mp4") {
+		plan.OutFilename = strings.TrimSuffix(plan.OutFilename, "_alpha.mp4") + ".mp4"
+	}
+}
+
+// streamHasAlphaPlane reports whether the source stream itself carries an
+// alpha PLANE (ffprobe pix_fmt yuva*). SLR "passthrough"/mkx ALPHA sources
+// are flagged HasAlpha from the filename but store the alpha PACKED INSIDE
+// the frame pixels of a plain yuv420p stream; a uniform scale keeps color
+// and packed alpha together, so those encode on the normal path. Only a
+// genuine yuva stream needs the (currently encoder-unsupported) alpha path.
+func streamHasAlphaPlane(src models.File) bool {
+	return strings.Contains(src.VideoPixFmt, "yuva")
+}
+
 // runTranscode executes one conversion with ffmpeg.
 //
 // Pipeline selection (verified against ffmpeg 9.0.2 on macOS):
 //   - When a VideoToolbox HEVC encoder is available (macOS), decode is also
 //     offloaded (-hwaccel videotoolbox) and the pixel format is the
-//     HW-native one (nv12 / p010le / bgra). HW-accelled HEVC decode is the
+//     HW-native one (nv12 / p010le). HW-accelled HEVC decode is the
 //     dominant win; the software `scale` on the already-decoded frames is
 //     cheap (verified ~1.09× realtime). scale_vt / hwupload does NOT
 //     interoperate with hevc_videotoolbox in this build (encoder rejects
@@ -852,7 +946,7 @@ func runTranscode(ctx context.Context, src models.File, scene models.Scene, plan
 		return fmt.Errorf("ffmpeg not available: %w", err)
 	}
 
-	needAlpha := src.HasAlpha && !config.Config.Library.Transcoding.IgnoreAlpha
+	needAlpha := streamHasAlphaPlane(src) && !config.Config.Library.Transcoding.IgnoreAlpha
 	enc, err := selectEncoder(ctx, ffmpegPath, needAlpha, src, plan)
 	if err != nil {
 		return err
@@ -941,21 +1035,25 @@ func scalerFilterArgs(plan models.TranscodePlan, pixFmt string) string {
 // libx265 fallback). It is compartmentalized from the decoder/scaler so the
 // caller just appends enc.args / enc.levelArgs() and never branches per encoder.
 //
-//   - When the target output needs an alpha channel (source has alpha AND the
-//     plan preserves it — i.e. IgnoreAlpha is false), the bgra pixel format
-//     is used to attempt alpha preservation. A hardware encoder that can
-//     ingest bgra is preferred; libx265 is the fallback (HEVC cannot truly
-//     encode alpha in mainstream builds, so this is best-effort).
-//   - When no alpha is needed, the first available hardware HEVC encoder is
-//     always picked. The pixel format is the HW-native one for the source
-//     class: nv12 for 8-bit SDR, p010le for 10-bit / HDR — both avoid the
-//     CPU format-conversion cost of yuv420p10le. libx265 (yuv420p10le) is the
-//     fallback only when no HW encoder is available.
+//   - When the SOURCE STREAM carries an alpha plane (pix_fmt yuva* — see
+//     streamHasAlphaPlane) and IgnoreAlpha is false, an encoder that can
+//     encode the alpha plane is required. No mainstream HEVC build does
+//     (libx265 only with a non-default alpha build; VideoToolbox/NVENC/...
+//     never), so the transcode is skipped with a clear reason instead of
+//     running a guaranteed-failing encode. Sources with alpha PACKED INSIDE
+//     the frame (SLR passthrough/mkx filenames over plain yuv420p streams)
+//     are NOT alpha here — they take the normal path and the packed alpha
+//     scales along with the picture.
+//   - When no alpha plane is needed, the first available hardware HEVC
+//     encoder is always picked. The pixel format is the HW-native one for
+//     the source class: nv12 for 8-bit SDR, p010le for 10-bit / HDR — both
+//     avoid the CPU format-conversion cost of yuv420p10le. libx265
+//     (yuv420p10le) is the fallback only when no HW encoder is available.
 //
 // profile (main for 8-bit, main10 for 10-bit), pixel format and level are
 // carried on the returned encoderSel. hwDecode is non-empty when the encoder is
-// VideoToolbox and the source is not alpha (so HW decode is offloaded); alpha
-// sources use software decode (the bgra conversion needs software frames).
+// VideoToolbox and no alpha plane is carried (so HW decode is offloaded); a
+// stream-alpha encode stays on software decode end to end.
 //
 // Both VideoToolbox and libx265 receive the shared ABR rate control (see
 // hevcRateControlArgs): VideoToolbox has no CRF, and libx265 runs in ABR mode so
@@ -992,16 +1090,18 @@ func selectEncoder(ctx context.Context, ffmpegPath string, needAlpha bool, src m
 	}
 
 	if needAlpha {
-		// Alpha path: bgra. Prefer a HW encoder that ingests bgra; libx265
-		// cannot encode HEVC alpha, so it is only a notional fallback.
+		// Stream-alpha path: only an encoder explicitly declared
+		// supportsAlpha may take it (hwHevcEncoder filters the rest). The
+		// former libx265 yuva420p10le "notional fallback" is gone: standard
+		// libx265 builds reject alpha at encoder open ("does not support
+		// alpha layer encoding"), so the attempt only ever wasted queue
+		// slots — skip with a clear reason instead.
 		if hasHW {
 			e := rc(hw.args)
-			e.profile, e.pixFmt = "main", "bgra"
+			e.profile, e.pixFmt = "main10", "yuva420p10le"
 			return e, nil
 		}
-		e := rc([]string{"-preset", "slow"})
-		e.profile, e.pixFmt = "main10", "yuva420p10le"
-		return e, nil
+		return encoderSel{}, fmt.Errorf("%w: no alpha-capable HEVC encoder for source pix_fmt %s (enable IgnoreAlpha to encode it opaque)", errTranscodeSkipped, src.VideoPixFmt)
 	}
 
 	if hasHW {
@@ -1047,19 +1147,22 @@ func selectEncoder(ctx context.Context, ffmpegPath string, needAlpha bool, src m
 // derive a target bit rate by scaling the source bit rate by the ratio of
 // pixels-per-second between the output and the source. This keeps the effective
 // per-pixel bit budget constant as resolution and/or frame rate change, which
-// is the natural invariant for transcoding VR video for a headset. The same
-// values are fed to libx265 as ABR (rate-control) mode so the two encoders
-// behave consistently:
+// is the natural invariant for transcoding VR video for a headset. The scaled
+// budget is then doubled: a strict per-pixel scale produced unsatisfactory
+// blocking and artifacts on large downscales, so rescaled transcodes get up to
+// twice the source's per-pixel rate (still capped at the source bitrate). The
+// same values are fed to libx265 as ABR (rate-control) mode so the two
+// encoders behave consistently:
 //
 //	factor  = (outW * outH * outFPS) / (srcW * srcH * srcFPS)
-//	target  = srcBitrate * factor        // scaled bitrate: fewer px/s => lower
-//	ceiling = min(srcBitrate, target*2)  // the cap; never exceed the source
+//	target  = min(srcBitrate * factor * 2, srcBitrate)  // scaled budget ×2, never above the source
+//	ceiling = min(target * 2, srcBitrate)  // the cap; never exceed the source
 //	bufsize = ceiling * 1.5              // 1.5-2x the ceiling for rate control to breathe
 //
 // Examples:
 //
-//	1024x512@120 at 60 Mbps -> 1024x512@60 : factor 0.5 → target 30M, ceiling 60M, bufsize 90M
-//	8192x4096@60  at 83 Mbps -> 4096x2048@60: factor 0.25 → target ~21M, ceiling 42M, bufsize 63M
+//	1024x512@120 at 60 Mbps -> 1024x512@60 : factor 0.5 → target 60M, ceiling 60M, bufsize 90M
+//	8192x4096@60  at 83 Mbps -> 4096x2048@60: factor 0.25 → target ~41.5M, ceiling 83M, bufsize 124.5M
 func hevcRateControlArgs(ctx context.Context, src models.File, plan models.TranscodePlan) []string {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.hevcRateControlArgs")
 	defer span.End()
@@ -1105,8 +1208,9 @@ type hwEncoder struct {
 //
 // Preference order: VideoToolbox (macOS), NVENC, QSV, AMF, VAAPI, Vulkan.
 // No current mainstream HW HEVC encoder encodes the alpha plane, so every
-// candidate has supportsAlpha=false; when alpha is required the caller falls
-// back to libx265. Set supportsAlpha=true for an encoder once one is added.
+// candidate has supportsAlpha=false; a stream-alpha source then finds no
+// encoder and selectEncoder skips it. Set supportsAlpha=true for an encoder
+// once one is added.
 func hwHevcEncoder(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEncoder, bool) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.hwHevcEncoder")
 	defer span.End()
@@ -1117,7 +1221,7 @@ func hwHevcEncoder(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEn
 	candidates := []hwEncoder{
 		// VideoToolbox has no CRF: its size is controlled via rate control, so
 		// it takes no fixed -q:v here — runTranscode supplies -b:v/-maxrate/
-		// -bufsize computed from the source (see videoToolboxBitrateArgs).
+		// -bufsize computed from the source (see hevcRateControlArgs).
 		{encoder: "hevc_videotoolbox", args: nil},
 		{encoder: "hevc_nvenc", args: []string{"-rc", "vbr", "-cq", "21", "-preset", "p6", "-tune", "hq"}},
 		{encoder: "hevc_qsv", args: []string{"-global_quality", "21", "-preset", "slow"}},
@@ -1235,6 +1339,12 @@ func runTranscodeFFmpeg(ctx context.Context, key string, durationSeconds float64
 				}
 			}
 		}
+		// A scan error (e.g. one line over bufio's 64KB limit) stops progress
+		// parsing for the rest of the run — surface it instead of silently
+		// freezing the percent readout.
+		if serr := scanner.Err(); serr != nil {
+			slog.WarnContext(ctx, "ffmpeg progress scan stopped early", "key", key, "error", serr)
+		}
 	}()
 
 	if err := cmd.Wait(); err != nil {
@@ -1285,9 +1395,11 @@ type FFmpegInfo struct {
 	HwDecode  string `json:"hwDecode"`
 	Available bool   `json:"available"`
 	// PixelFormats reports the pixel format chosen per source class. On
-	// VideoToolbox (macOS) these are the HW-native formats (nv12 / p010le /
-	// bgra) that keep the filter graph off the CPU conversion path; elsewhere
-	// (and for the software fallback) they are the regular planar formats.
+	// VideoToolbox (macOS) these are the HW-native formats (nv12 / p010le)
+	// that keep the filter graph off the CPU conversion path; elsewhere (and
+	// for the software fallback) they are the regular planar formats. Alpha
+	// sources are packed in-frame: they encode with the SDR/HDR format and
+	// the alpha travels inside the picture.
 	PixelFormats map[string]string `json:"pixelFormats"`
 	// Scalers lists the selectable downscale filters (value = libswscale
 	// `flags=` name, Display = UI text) for the transcoding settings dropdown.
@@ -1378,18 +1490,21 @@ func GetFFmpegInfo(ctx context.Context) FFmpegInfo {
 			if hw.encoder == "hevc_videotoolbox" {
 				info.HwDecode = "videotoolbox"
 				// VideoToolbox-native formats (no CPU format-conversion
-				// cost): nv12 for SDR 8-bit, p010le for 10-bit / HDR, bgra
-				// for alpha sources (best-effort).
+				// cost): nv12 for SDR 8-bit, p010le for 10-bit / HDR. Alpha
+				// sources are packed in-frame (passthrough/mkx): they encode
+				// with the SDR/HDR format and the alpha travels inside the
+				// picture; a true yuva stream is skipped (no alpha-capable
+				// HEVC encoder here).
 				info.PixelFormats = map[string]string{
 					"sdr":   "nv12",
 					"hdr":   "p010le",
-					"alpha": "bgra",
+					"alpha": "packed in-frame (nv12/p010le)",
 				}
 			} else {
 				info.PixelFormats = map[string]string{
 					"sdr":   "yuv420p",
 					"hdr":   "yuv420p10le",
-					"alpha": "yuva420p10le",
+					"alpha": "packed in-frame (yuv420p/yuv420p10le)",
 				}
 			}
 		}
@@ -1402,7 +1517,7 @@ func GetFFmpegInfo(ctx context.Context) FFmpegInfo {
 		info.PixelFormats = map[string]string{
 			"sdr":   "yuv420p",
 			"hdr":   "yuv420p10le",
-			"alpha": "yuva420p10le",
+			"alpha": "packed in-frame (yuv420p/yuv420p10le)",
 		}
 	}
 	for _, s := range transcodeScalers() {

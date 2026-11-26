@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/xbapps/xbvr/pkg/config"
@@ -37,7 +38,7 @@ func resetTranscodeQueueForTest() {
 	transcodeQueue.processAll = false
 	transcodeQueue.status = TranscodeQueueStatus{}
 	transcodeActiveMu.Lock()
-	activeTranscodes = 1_000_000 // non-fresh enqueues accumulate counters
+	activeTranscodes = 1_000_000 // keep the slot counter positive as simulated completions decrement it
 	transcodeActiveMu.Unlock()
 }
 
@@ -204,11 +205,9 @@ func TestSortTranscodeItems(t *testing.T) {
 }
 
 func TestTranscodeQueueFreshRunMode(t *testing.T) {
-	// Fresh manual run: processAll must be false (manual-only).
+	// A fresh run (nothing in flight — the fresh test, see enqueueTranscodes)
+	// started by a manual trigger: processAll must be false (manual-only).
 	resetTranscodeQueueForTest()
-	transcodeActiveMu.Lock()
-	activeTranscodes = 0 // allow the "fresh start" branch to trigger
-	transcodeActiveMu.Unlock()
 	enqueueTranscodes(t.Context(), []transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", true)}, true)
 	if transcodeQueue.processAll {
 		t.Fatalf("manual-started run must be processAll=false")
@@ -216,14 +215,87 @@ func TestTranscodeQueueFreshRunMode(t *testing.T) {
 	resetTranscodeQueueForTest()
 
 	// Fresh auto run: processAll=true.
-	transcodeActiveMu.Lock()
-	activeTranscodes = 0
-	transcodeActiveMu.Unlock()
 	enqueueTranscodes(t.Context(), []transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", false)}, false)
 	if !transcodeQueue.processAll {
 		t.Fatalf("auto-started run must be processAll=true")
 	}
 	resetTranscodeQueueForTest()
+
+	// An enqueue while an item is in flight is NOT fresh: the counters
+	// accumulate onto the running batch instead of resetting it.
+	running := testVariantItem(t, 9, 9, "slr-9", "metaquest2_high", true)
+	transcodeQueue.Lock()
+	transcodeQueue.inFlightItems[variantKey(running)] = running
+	transcodeQueue.status.Total = 2
+	transcodeQueue.status.Remaining = 1
+	transcodeQueue.Unlock()
+	enqueueTranscodes(t.Context(), []transcodeItem{testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", false)}, false)
+	transcodeQueue.Lock()
+	defer transcodeQueue.Unlock()
+	if transcodeQueue.status.Total != 3 || transcodeQueue.status.Remaining != 2 || !transcodeQueue.status.Running {
+		t.Fatalf("append to a running run must accumulate counters: %+v", transcodeQueue.status)
+	}
+}
+
+// Regression for the queue wedge: Stop retains manual items and latches
+// stop=true; the old fresh test ("queue was empty") could never clear that
+// latch, so nothing ever dispatched again. The run must close out when its
+// last worker completes (stop latch released, status/idle counters reset),
+// and the next enqueue onto the now-idle queue must start a fresh run that
+// includes the retained item.
+func TestTranscodeQueueResumesAfterStop(t *testing.T) {
+	resetTranscodeQueueForTest()
+	transcodeActiveMu.Lock()
+	activeTranscodes = 1 // the simulated in-flight item below
+	transcodeActiveMu.Unlock()
+
+	manual := testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", true)
+	if n := enqueueTranscodes(t.Context(), []transcodeItem{manual}, true); n != 1 {
+		t.Fatalf("manual enqueue: queued %d, want 1", n)
+	}
+	// The dispatcher is disabled in tests: register the item as in flight
+	// (dispatchTranscodes does this before spawning the worker in prod).
+	transcodeQueue.Lock()
+	transcodeQueue.items = nil
+	transcodeQueue.inFlightItems[variantKey(manual)] = manual
+	transcodeQueue.Unlock()
+
+	StopTranscodeGeneration(t.Context())
+	transcodeOne(t.Context(), manual) // stop requested → abort + requeue
+
+	transcodeQueue.Lock()
+	if len(transcodeQueue.items) != 1 || !transcodeQueue.items[0].manual {
+		t.Fatalf("the manual item must survive the stop as queued work")
+	}
+	if transcodeQueue.stop {
+		t.Fatalf("the ended run must release the stop latch")
+	}
+	if transcodeQueue.status.Running || transcodeQueue.status.Stopping {
+		t.Fatalf("idle queue must not report a run: %+v", transcodeQueue.status)
+	}
+	if transcodeQueue.status.Total != 1 || transcodeQueue.status.Remaining != 1 {
+		t.Fatalf("idle counters must track the retained item: %+v", transcodeQueue.status)
+	}
+	transcodeQueue.Unlock()
+
+	// A later cron-style batch starts a fresh run over the retained item.
+	if n := enqueueTranscodes(t.Context(), []transcodeItem{testVariantItem(t, 2, 2, "slr-2", "metaquest2_high", false)}, false); n != 1 {
+		t.Fatalf("cron enqueue after stop: queued %d, want 1", n)
+	}
+	transcodeQueue.Lock()
+	defer transcodeQueue.Unlock()
+	if transcodeQueue.stop || transcodeQueue.status.Stopping {
+		t.Fatalf("post-stop enqueue must restart the run, status=%+v", transcodeQueue.status)
+	}
+	if !transcodeQueue.status.Running {
+		t.Fatalf("fresh run must report Running, status=%+v", transcodeQueue.status)
+	}
+	if transcodeQueue.status.Total != 2 || transcodeQueue.status.Remaining != 2 || transcodeQueue.status.Completed != 0 {
+		t.Fatalf("fresh run counters must include the retained item: %+v", transcodeQueue.status)
+	}
+	if !transcodeQueue.processAll {
+		t.Fatalf("auto-started fresh run must processAll (retained manual item included)")
+	}
 }
 
 func TestTranscodeStopDropsNonManualKeepsManual(t *testing.T) {
@@ -307,6 +379,39 @@ func TestTranscodeOneRequeuesManualOnStop(t *testing.T) {
 		t.Fatalf("auto drop: counters wrong, Total=%d Remaining=%d", transcodeQueue.status.Total, transcodeQueue.status.Remaining)
 	}
 	transcodeQueue.Unlock()
+}
+
+func TestTranscodeProgressEta(t *testing.T) {
+	// The queue payload derives etaSeconds from the parsed ffmpeg speed:
+	// remaining source seconds / multiplier. Unknown speed keeps it 0.
+	resetTranscodeQueueForTest()
+	it := testVariantItem(t, 1, 1, "slr-1", "metaquest2_high", true)
+	key := variantKey(it)
+	transcodeQueue.Lock()
+	transcodeQueue.inFlightItems[key] = it
+	transcodeQueue.Unlock()
+
+	setTranscodeProgress(key, 600, 60, "") // no speed report yet
+	items := GetTranscodeQueueItems(t.Context())
+	if len(items) != 1 {
+		t.Fatalf("queue items: got %d, want 1", len(items))
+	}
+	if items[0].EtaSeconds != 0 {
+		t.Fatalf("eta before first speed report: got %v, want 0", items[0].EtaSeconds)
+	}
+
+	setTranscodeProgress(key, 600, 300, "1.5x")
+	items = GetTranscodeQueueItems(t.Context())
+	if want := (600.0 - 300.0) / 1.5; items[0].EtaSeconds != want {
+		t.Fatalf("eta at 1.5x: got %v, want %v", items[0].EtaSeconds, want)
+	}
+
+	// An unparseable speed line ("N/A") must not wipe the known multiplier.
+	setTranscodeProgress(key, 600, 320, "N/Ax")
+	items = GetTranscodeQueueItems(t.Context())
+	if want := (600.0 - 320.0) / 1.5; items[0].EtaSeconds != want {
+		t.Fatalf("eta after N/A line: got %v, want %v", items[0].EtaSeconds, want)
+	}
 }
 
 func TestHevcRateControlArgs(t *testing.T) {
@@ -411,5 +516,64 @@ func TestScalerFilterArgs(t *testing.T) {
 	plan = models.TranscodePlan{Width: 8192, Height: 4096, Downscale: false}
 	if got := scalerFilterArgs(plan, "nv12"); got != "format=nv12" {
 		t.Fatalf("no-downscale chain: got %q", got)
+	}
+}
+
+func TestApplyIgnoreAlpha(t *testing.T) {
+	prev := config.Config.Library.Transcoding.IgnoreAlpha
+	t.Cleanup(func() { config.Config.Library.Transcoding.IgnoreAlpha = prev })
+
+	packed := models.File{HasAlpha: true, VideoPixFmt: "yuv420p"}
+	yuva := models.File{HasAlpha: true, VideoPixFmt: "yuva420p"}
+
+	config.Config.Library.Transcoding.IgnoreAlpha = false
+	plan := models.TranscodePlan{
+		PreserveAlpha: true,
+		OutFilename:   "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs_alpha.mp4",
+	}
+	applyIgnoreAlpha(&plan, yuva)
+	if !plan.PreserveAlpha {
+		t.Fatalf("IgnoreAlpha=false must keep PreserveAlpha")
+	}
+
+	// Packed-alpha sources keep the flag and _alpha token even with IgnoreAlpha.
+	config.Config.Library.Transcoding.IgnoreAlpha = true
+	plan = models.TranscodePlan{
+		PreserveAlpha: true,
+		OutFilename:   "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs_alpha.mp4",
+	}
+	applyIgnoreAlpha(&plan, packed)
+	if !plan.PreserveAlpha {
+		t.Fatalf("packed alpha must keep PreserveAlpha under IgnoreAlpha")
+	}
+	if plan.OutFilename != "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs_alpha.mp4" {
+		t.Fatalf("packed alpha filename rewritten: %q", plan.OutFilename)
+	}
+
+	// yuva plane: clear flag and drop the name token.
+	plan = models.TranscodePlan{
+		PreserveAlpha: true,
+		OutFilename:   "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs_alpha.mp4",
+	}
+	applyIgnoreAlpha(&plan, yuva)
+	if plan.PreserveAlpha {
+		t.Fatalf("IgnoreAlpha=true must clear PreserveAlpha for a yuva plane")
+	}
+	want := "XBVR_transcode_metaquest3_slr-1_hevc_4096-180_sbs.mp4"
+	if plan.OutFilename != want {
+		t.Fatalf("yuva IgnoreAlpha filename: got %q, want %q", plan.OutFilename, want)
+	}
+}
+
+func TestSelectEncoderSkipsStreamAlpha(t *testing.T) {
+	ctx := context.Background()
+	src := models.File{VideoPixFmt: "yuva420p10le", VideoBitDepth: 10, VideoWidth: 4096, VideoHeight: 2048, VideoBitRate: 20_000_000, VideoAvgFrameRateVal: 60}
+	plan := models.TranscodePlan{Width: 4096, Height: 2048, FPS: 60, LevelIDC: 153, PreserveAlpha: true}
+	_, err := selectEncoder(ctx, "ffmpeg", true, src, plan)
+	if err == nil {
+		t.Fatal("expected skip for stream-alpha with no alpha-capable encoder")
+	}
+	if !errors.Is(err, errTranscodeSkipped) {
+		t.Fatalf("want errTranscodeSkipped, got %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import type { FFmpegInfo, TranscodeQueueItem, TranscodeQueueStatus } from '../..
 import { useOptionsState } from '../../../api/hooks'
 import { useToastStore } from '../../../store/toasts'
 import { Toggle } from '../../../components/Toggle'
+import { formatEta } from '../../../lib/transcode'
 import { SectionCard, Field, SaveButton, btnCls, inputCls } from '../common'
 
 // Transcoding settings + ffmpeg info + queue control. Transcoding is always
@@ -23,13 +24,16 @@ export function TranscodingSection() {
   const q = status
 
   // Per-variant items with live progress; polled while the queue is busy.
+  // Retained-but-idle items (queued after a stop) cannot change until the
+  // next run starts, and the run state is tracked by the status query —
+  // so a non-empty idle queue does not need its own 2s poll.
   const { data: queueItems } = useQuery({
     queryKey: ['transcodeQueue'],
     queryFn: () => api.get<TranscodeQueueItem[]>('/task/transcode/queue'),
     refetchInterval: (query) => {
       const s = status
       const items = (query.state.data as TranscodeQueueItem[] | undefined) ?? []
-      if (s?.running || s?.stopping || items.some((i) => i.inFlight) || items.length > 0) return 2000
+      if (s?.running || s?.stopping || items.some((i) => i.inFlight)) return 2000
       return false
     }
   })
@@ -100,7 +104,7 @@ export function TranscodingSection() {
           <Toggle
             checked={form.ignoreAlpha}
             onChange={(v) => setForm({ ...form, ignoreAlpha: v })}
-            label="Ignore alpha on transcodes — drop the alpha channel (treat sources as opaque, fast nv12/p010le path). When off, alpha sources use bgra to attempt preservation."
+            label="Ignore alpha on transcodes — drop alpha planes (ffprobe yuva* streams; treat them as opaque on the fast nv12/p010le path). Packed-alpha sources (SLR passthrough/mkx) keep their alpha in-frame either way; with this off, yuva streams need an alpha-capable HEVC encoder (no mainstream build has one) or they are skipped."
           />
           <Field label={`Parallel transcodes: ${form.concurrency}`}>
             <input
@@ -161,7 +165,10 @@ export function TranscodingSection() {
             </div>
             <div><span className="text-fg">Rate control:</span> ABR — target/ceiling/buffer scaled from the source pixel-rate (libx265 and HW encoders)</div>
             <div>
-              <span className="text-fg">Alpha:</span> {form.ignoreAlpha ? 'dropped (ignore alpha on)' : 'preserved via bgra when present (best-effort)'}
+              <span className="text-fg">Alpha:</span>{' '}
+              {form.ignoreAlpha
+                ? 'alpha planes dropped (ignore alpha on); packed in-frame alpha is always kept'
+                : 'packed in-frame alpha (passthrough/mkx) scales along inside the picture; yuva stream alpha is kept only with an alpha-capable encoder, else the transcode is skipped'}
             </div>
             <div><span className="text-fg">Audio:</span> AAC passthrough when already AAC, else AAC 256 kb/s</div>
           </div>
@@ -210,7 +217,7 @@ export function TranscodingSection() {
                   </span>
                   <span className="shrink-0 text-muted">
                     {it.inFlight
-                      ? `${it.percent.toFixed(0)}%${it.speed ? ` · ${it.speed}` : ''}`
+                      ? `${it.percent.toFixed(0)}%${it.speed ? ` · ${it.speed}` : ''}${formatEta(it.etaSeconds) ? ` · ${formatEta(it.etaSeconds)} left` : ''}`
                       : 'queued'}
                   </span>
                 </div>

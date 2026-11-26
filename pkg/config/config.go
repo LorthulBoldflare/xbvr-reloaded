@@ -150,10 +150,14 @@ type ObjectConfig struct {
 			// freshly-matched file if it is a red/orange candidate (duplicate
 			// transcodes are skipped by the output-exists check).
 			TranscodeOnMatch bool `default:"true" json:"transcodeOnMatch"`
-			// IgnoreAlpha drops the alpha channel during transcode (treats
-			// the source as opaque, using the fast nv12/p010le HW path).
-			// When false, alpha sources are transcoded with bgra to attempt
-			// preservation.
+			// IgnoreAlpha drops an alpha PLANE (ffprobe pix_fmt yuva*)
+			// during transcode, treating the source as opaque on the fast
+			// nv12/p010le path. When false such stream-alpha sources need
+			// an alpha-capable HEVC encoder (no mainstream build has one),
+			// otherwise they are skipped with a clear reason. Sources with
+			// alpha PACKED INSIDE the frame (SLR passthrough/mkx filename
+			// markers over plain yuv420p streams) keep their alpha in-frame
+			// regardless of this setting — the scaler preserves the packing.
 			IgnoreAlpha bool `default:"false" json:"ignoreAlpha"`
 			// Scaler selects the software downscale filter used when the plan
 			// reduces resolution (the `flags=` value passed to the scale

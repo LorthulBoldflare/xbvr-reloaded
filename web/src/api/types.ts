@@ -576,6 +576,8 @@ export interface TranscodeQueueItem {
   speed: string
   outSeconds: number
   duration: number
+  // Projected wall-time seconds until this variant finishes (0 = unknown).
+  etaSeconds: number
 }
 
 export interface TranscodeSceneResponse {

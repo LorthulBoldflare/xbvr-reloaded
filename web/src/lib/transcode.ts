@@ -47,6 +47,19 @@ export function sceneTranscodeStatus(files: File[] | null | undefined): number {
   return best
 }
 
+// formatEta renders the server-derived projected completion time (etaSeconds
+// from /task/transcode/queue; 0/unknown → empty string) as a human remaining
+// duration, e.g. "45s", "3m 20s", "1h 04m".
+export function formatEta(seconds: number): string {
+  if (!seconds || seconds <= 0) return ''
+  const s = Math.round(seconds)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
+  const h = Math.floor(m / 60)
+  return `${h}h ${String(m % 60).padStart(2, '0')}m`
+}
+
 // hasTranscodableCandidate reports whether a scene has at least one
 // non-transcode red/orange video file (i.e. the "Transcode to Optimize"
 // button should be offered).

@@ -286,10 +286,21 @@ func TestPlanTranscodeQuest3(t *testing.T) {
 }
 
 func TestPlanTranscodeMisc(t *testing.T) {
-	// Non-512 width below the cap still floors down (3000 → 2560).
+	// Non-512 width below the cap still floors down (3000 → 2560) — GREEN
+	// requires 512 alignment, so unaligned sources are never kept as-is.
 	f := testFile(3000, 1500)
 	if plan := targetQ2High.PlanTranscode(f, "slr-3"); plan.Width != 2560 || plan.Height != 1280 {
 		t.Fatalf("3000-wide: got %dx%d, want 2560x1280", plan.Width, plan.Height)
+	}
+	// The common 3840x1920 VR size is not a 512 multiple: it floors to
+	// 3584x1792 (and the output then classifies GREEN, unlike 3840).
+	f = testFile(3840, 1920)
+	vrPlan := targetQ2High.PlanTranscode(f, "slr-9")
+	if vrPlan.Width != 3584 || vrPlan.Height != 1792 || !vrPlan.Downscale {
+		t.Fatalf("3840-wide: got %dx%d downscale=%v, want 3584x1792 downscaled", vrPlan.Width, vrPlan.Height, vrPlan.Downscale)
+	}
+	if got := ClassifyFile(File{VideoCodecName: "hevc", VideoLevel: hevcLevel51, VideoWidth: vrPlan.Width, VideoHeight: vrPlan.Height, VideoBitRate: f.VideoBitRate, VideoAvgFrameRateVal: 60}, Quest2Family); got != TranscodeStatusGreen {
+		t.Fatalf("3584-wide output must classify GREEN, got %d", got)
 	}
 	// Exact multiple stays.
 	f = testFile(6144, 3072)
@@ -315,6 +326,38 @@ func TestPlanTranscodeMisc(t *testing.T) {
 	}
 	if plan.Label != "Quest 2 high (3840p)" {
 		t.Fatalf("label: got %q", plan.Label)
+	}
+}
+
+// Alpha-in-frame sources (SLR passthrough/mkx: HasAlpha set by the volume
+// scanner's filename detection over a plain yuv420p stream) get the "alpha"
+// name token so the scanner's filename-based alpha detection re-flags
+// has_alpha on the output at every rescan. Plain sources keep the bare name.
+func TestPlanTranscodeAlphaFilename(t *testing.T) {
+	f := testFile(8192, 4096)
+	f.HasAlpha = true
+	f.VideoProjection = "fisheye190"
+	target, ok := TranscodeTargetForDevice("metaquest2_medium")
+	if !ok {
+		t.Fatal("missing target")
+	}
+	plan := target.PlanTranscode(f, "realvr-327440")
+	if !plan.PreserveAlpha {
+		t.Fatalf("PreserveAlpha must be set for an alpha source")
+	}
+	want := "XBVR_transcode_metaquest2_medium_realvr-327440_hevc_3072-fisheye190_alpha.mp4"
+	if plan.OutFilename != want {
+		t.Fatalf("alpha filename: got %q, want %q", plan.OutFilename, want)
+	}
+
+	f.HasAlpha = false
+	plan = target.PlanTranscode(f, "slr-plain")
+	if plan.PreserveAlpha {
+		t.Fatalf("PreserveAlpha must stay false for a plain source")
+	}
+	want = "XBVR_transcode_metaquest2_medium_slr-plain_hevc_3072-fisheye190.mp4"
+	if plan.OutFilename != want {
+		t.Fatalf("plain filename: got %q, want %q", plan.OutFilename, want)
 	}
 }
 
@@ -345,7 +388,10 @@ func TestTranscodeTargetDisplayData(t *testing.T) {
 		wantLevel  string
 		wantLabel  string
 	}{
-		{"metaquest2_very_high", 4096, 120, "L6.1", "Meta Quest 2 - Very High (up to 4096p@120)"},
+		// The "(up to Xp@Y)" pair is the simultaneously-achievable combo:
+		// very high's 4096p headline is the ≤60 band (at 120 the envelope
+		// limits to 2816p), while TargetFPS stays 120 (fps kept).
+		{"metaquest2_very_high", 4096, 120, "L6.1", "Meta Quest 2 - Very High (up to 4096p@60)"},
 		{"metaquest2_high", 3840, 60, "L6.1", "Meta Quest 2 - High (up to 3840p@60)"},
 		{"metaquest2_medium_plus", 3072, 60, "L6.1", "Meta Quest 2 - Medium+ (up to 3072p@60)"},
 		{"metaquest2_medium", 3072, 30, "L6.0", "Meta Quest 2 - Medium (up to 3072p@30)"},
