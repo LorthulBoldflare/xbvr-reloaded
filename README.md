@@ -63,7 +63,7 @@ Enjoy!
 
 ## Development
 
-Install [Mise](https://mise.jdx.dev/) and a C compiler toolchain (Xcode Command Line Tools on macOS, build-essential on Debian/Ubuntu, or MinGW-w64 on Windows). Mise installs the versions pinned in `mise.toml`: Go 1.27.0, Node 26.7.0, Yarn 1.22.22, and FFmpeg 9.0.1.
+Install [Mise](https://mise.jdx.dev/) and a C compiler toolchain (Xcode Command Line Tools on macOS, build-essential on Debian/Ubuntu, or MinGW-w64 on Windows). Mise installs the versions pinned in `mise.toml`: Go 1.27.4, Node 26.13.1, Yarn 1.22.22, and FFmpeg 9.0.1.
 
 ```sh
 git clone https://github.com/LorthulBoldflare/xbvr-reloaded.git

@@ -21,7 +21,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutmetric"
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
 	apilog "go.opentelemetry.io/otel/log"
-	"go.opentelemetry.io/otel/log/global"
 	lognoop "go.opentelemetry.io/otel/log/noop"
 	apimetric "go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -104,7 +103,7 @@ func setupOTelSDK(ctx context.Context) (func(context.Context) error, error) {
 	if lpShutdown != nil {
 		shutdownFuncs = append(shutdownFuncs, lpShutdown)
 	}
-	global.SetLoggerProvider(loggerProvider)
+	otel.SetLoggerProvider(loggerProvider)
 
 	// slog -> OTel -> exporters is the single slog pipeline.
 	slog.SetDefault(otelslog.NewLogger("XBVR"))
