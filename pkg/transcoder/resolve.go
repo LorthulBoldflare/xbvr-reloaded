@@ -3,7 +3,10 @@ package transcoder
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
@@ -25,24 +28,68 @@ func NormalizeScaler(value string) string {
 	return "lanczos"
 }
 
-// ResolveFFmpeg returns the ffmpeg binary on PATH.
+// ResolveFFmpeg returns the ffmpeg binary. On Windows the file name is ffmpeg.exe.
+// PATH is searched first, then the directory that contains xbvr-transcoder.
 func ResolveFFmpeg(ctx context.Context) (string, error) {
 	ctx, span := XBVRTrace.Start(ctx, "transcoder.ResolveFFmpeg")
 	defer span.End()
-	path, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return "", fmt.Errorf("ffmpeg not found in PATH: %w", err)
-	}
-	return path, nil
+	return resolveTool(ctx, "ffmpeg")
 }
 
-// ResolveFFprobe returns the ffprobe binary on PATH.
+// ResolveFFprobe returns the ffprobe binary. On Windows the file name is ffprobe.exe.
 func ResolveFFprobe(ctx context.Context) (string, error) {
 	ctx, span := XBVRTrace.Start(ctx, "transcoder.ResolveFFprobe")
 	defer span.End()
-	path, err := exec.LookPath("ffprobe")
+	return resolveTool(ctx, "ffprobe")
+}
+
+// executableDir is the directory of this process. Tests replace it.
+var executableDir = func() (string, error) {
+	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("ffprobe not found in PATH: %w", err)
+		return "", err
 	}
-	return path, nil
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe), nil
+}
+
+func resolveTool(ctx context.Context, tool string) (string, error) {
+	ctx, span := XBVRTrace.Start(ctx, "transcoder.resolveTool")
+	defer span.End()
+	names := toolFileNames(runtime.GOOS, tool)
+	for _, name := range names {
+		if path, err := exec.LookPath(name); err == nil {
+			return path, nil
+		}
+	}
+	if dir, err := executableDir(); err == nil {
+		for _, name := range names {
+			candidate := filepath.Join(dir, name)
+			if isToolFile(candidate) {
+				return candidate, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s not found in PATH or next to xbvr-transcoder (looked for %s)", tool, names[0])
+}
+
+// toolFileNames is the on-disk file name for a tool. Windows builds use the .exe suffix.
+func toolFileNames(goos, tool string) []string {
+	if goos == "windows" {
+		return []string{tool + ".exe", tool}
+	}
+	return []string{tool}
+}
+
+func isToolFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
 }

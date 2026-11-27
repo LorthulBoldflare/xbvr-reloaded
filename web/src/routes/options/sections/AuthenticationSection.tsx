@@ -130,7 +130,9 @@ export function AuthenticationSection() {
             <p className="mb-3 text-sm text-muted">
               Bearer token for <code className="font-mono">xbvr-transcoder</code>. Set{' '}
               <code className="font-mono">XBVR_TRANSCODER_TOKEN</code> to this value and{' '}
-              <code className="font-mono">XBVR_URL</code> to this server.
+              <code className="font-mono">XBVR_URL</code> to this server. If the transcoder mounts a library
+              folder somewhere else, add{' '}
+              <code className="font-mono">-directory &lt;dir on xbvr&gt;=&lt;dir on transcoder&gt;</code> for each one.
             </p>
             <div className="flex max-w-xl items-center gap-2">
               <input

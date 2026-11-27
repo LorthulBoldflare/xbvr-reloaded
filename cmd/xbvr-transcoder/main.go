@@ -1,18 +1,23 @@
 // Command xbvr-transcoder pulls library transcode and preview jobs from an
 // XBVR server and runs ffmpeg locally. XBVR does not start this process.
 //
-// Configuration is environment-only:
+// Configuration is environment variables plus repeatable directory mappings:
 //
 //	XBVR_URL                    base URL of the XBVR server (required)
 //	XBVR_TRANSCODER_TOKEN       bearer token from Options → Authentication
 //	XBVR_TRANSCODER_CONCURRENCY parallel ffmpeg processes (default 3)
 //	XBVR_TRANSCODER_SCALER      swscale flags name: bilinear, bicubic, lanczos (default lanczos)
 //	XBVR_TRANSCODER_CLIENT_ID   name reported to XBVR (default hostname)
+//	-directory <dir on xbvr>=<dir on transcoder>
+//	    Rewrite payload paths under the XBVR directory to the transcoder
+//	    directory, and rewrite paths reported back the other way. Repeat the
+//	    flag for each mount. Either side may be a Windows path.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -32,6 +37,10 @@ import (
 func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	var dirs transcoder.DirectoryMap
+	flag.Var(&dirs, "directory", "map <dir on xbvr>=<dir on transcoder> (repeatable; Windows paths allowed on either side)")
+	flag.Parse()
 
 	base := strings.TrimRight(os.Getenv("XBVR_URL"), "/")
 	token := os.Getenv("XBVR_TRANSCODER_TOKEN")
@@ -65,7 +74,7 @@ func main() {
 	version := ffmpegVersion(ctx, ffmpegPath)
 	client := &apiClient{base: base, token: token, clientID: clientID, ffmpegPath: ffmpegPath, ffmpegVersion: version}
 
-	slog.InfoContext(ctx, "Transcoder starting", "xbvr", base, "client", clientID, "concurrency", n, "scaler", scaler, "ffmpeg", ffmpegPath, "version", version)
+	slog.InfoContext(ctx, "Transcoder starting", "xbvr", base, "client", clientID, "concurrency", n, "scaler", scaler, "ffmpeg", ffmpegPath, "version", version, "directories", dirs.String())
 
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -80,14 +89,14 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runWorker(ctx, client, scaler)
+			runWorker(ctx, client, scaler, dirs)
 		}()
 	}
 	wg.Wait()
 	FatalExit(ctx, 0)
 }
 
-func runWorker(ctx context.Context, client *apiClient, scaler string) {
+func runWorker(ctx context.Context, client *apiClient, scaler string, dirs transcoder.DirectoryMap) {
 	// No span around this loop: it runs until the process stops.
 	for ctx.Err() == nil {
 		job, ok, err := client.claim(ctx)
@@ -105,9 +114,9 @@ func runWorker(ctx context.Context, client *apiClient, scaler string) {
 		}
 		switch job.Kind {
 		case "transcode":
-			runTranscode(ctx, client, scaler, job)
+			runTranscode(ctx, client, scaler, dirs, job)
 		case "preview":
-			runPreview(ctx, client, job)
+			runPreview(ctx, client, dirs, job)
 		default:
 			slog.WarnContext(ctx, "Unknown job kind", "kind", job.Kind, "id", job.ID)
 			client.fail(ctx, job.ID, "unknown job kind")
@@ -115,7 +124,7 @@ func runWorker(ctx context.Context, client *apiClient, scaler string) {
 	}
 }
 
-func runTranscode(ctx context.Context, client *apiClient, scaler string, job transcode.Job) {
+func runTranscode(ctx context.Context, client *apiClient, scaler string, dirs transcoder.DirectoryMap, job transcode.Job) {
 	ctx, span := XBVRTrace.Start(ctx, "main.runTranscode")
 	defer span.End()
 	jobCtx, cancel := context.WithCancel(ctx)
@@ -124,6 +133,14 @@ func runTranscode(ctx context.Context, client *apiClient, scaler string, job tra
 	var stopped atomic.Int32
 	stopWatch := watchCancel(jobCtx, client, job.ID, prog, cancel, &stopped)
 	defer stopWatch()
+
+	xbvrSource, xbvrOutput := job.SourcePath, job.OutputPath
+	job.SourcePath = dirs.ToLocal(job.SourcePath)
+	job.OutputPath = dirs.ToLocal(job.OutputPath)
+	transcoder.WarnIfMissing(ctx, "source file", job.SourcePath, xbvrSource)
+	if job.OutputPath != "" {
+		transcoder.WarnIfMissing(ctx, "output directory", transcoder.Parent(job.OutputPath), transcoder.Parent(xbvrOutput))
+	}
 
 	src, err := transcoder.ProbeSource(jobCtx, job.SourcePath)
 	if err != nil {
@@ -171,7 +188,7 @@ func runTranscode(ctx context.Context, client *apiClient, scaler string, job tra
 		client.fail(ctx, job.ID, err.Error())
 		return
 	}
-	cancelled, err := client.complete(ctx, job.ID, job.OutputPath)
+	cancelled, err := client.complete(ctx, job.ID, dirs.ToXBVR(job.OutputPath))
 	if cancelled || errors.Is(err, errCancel) || errors.Is(err, errUnknownJob) {
 		os.Remove(job.OutputPath)
 		return
@@ -185,7 +202,7 @@ func runTranscode(ctx context.Context, client *apiClient, scaler string, job tra
 	}
 }
 
-func runPreview(ctx context.Context, client *apiClient, job transcode.Job) {
+func runPreview(ctx context.Context, client *apiClient, dirs transcoder.DirectoryMap, job transcode.Job) {
 	ctx, span := XBVRTrace.Start(ctx, "main.runPreview")
 	defer span.End()
 	if job.Preview == nil {
@@ -197,6 +214,10 @@ func runPreview(ctx context.Context, client *apiClient, job transcode.Job) {
 	var stopped atomic.Int32
 	stopWatch := watchCancel(jobCtx, client, job.ID, nil, cancel, &stopped)
 	defer stopWatch()
+
+	xbvrSource := job.SourcePath
+	job.SourcePath = dirs.ToLocal(job.SourcePath)
+	transcoder.WarnIfMissing(ctx, "source file", job.SourcePath, xbvrSource)
 
 	tmp, err := os.CreateTemp("", "xbvr-preview-*.mp4")
 	if err != nil {

@@ -112,7 +112,9 @@ export function TranscodingSection() {
           <p className="text-xs text-muted">
             No transcoder connected. Start <code className="font-mono">xbvr-transcoder</code> with{' '}
             <code className="font-mono">XBVR_URL</code> and <code className="font-mono">XBVR_TRANSCODER_TOKEN</code>{' '}
-            (shown under Authentication).
+            (shown under Authentication). When a library folder is mounted at a different path, pass{' '}
+            <code className="font-mono">-directory &lt;dir on xbvr&gt;=&lt;dir on transcoder&gt;</code> once per mount.
+            Windows paths work on either side.
           </p>
         ) : (
           <div className="space-y-2">
