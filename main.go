@@ -9,12 +9,8 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/server"
 	"github.com/xbapps/xbvr/pkg/tasks"
+	"github.com/xbapps/xbvr/pkg/version"
 )
-
-var version = "CURRENT"
-var commit = "HEAD"
-var branch = "master"
-var date = "moment ago"
 
 func main() {
 	ctx := context.Background()
@@ -32,5 +28,5 @@ func main() {
 		FatalExit(sigCtx, 0)
 	}()
 
-	server.StartServer(ctx, version, commit, branch, date)
+	server.StartServer(ctx, version.Version, version.Commit, version.Branch, version.Date)
 }

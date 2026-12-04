@@ -1,5 +1,7 @@
 // Command xbvr-transcoder pulls library transcode and preview jobs from an
-// XBVR server and runs ffmpeg locally. XBVR does not start this process.
+// XBVR server and runs ffmpeg locally. XBVR may auto-launch this binary as a
+// detached local child when Options → Transcoding → AutoLaunch is on and no
+// worker is connected; it can also be started manually (including remotely).
 //
 // Configuration is environment variables plus repeatable directory mappings:
 //
@@ -32,6 +34,7 @@ import (
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/transcode"
 	"github.com/xbapps/xbvr/pkg/transcoder"
+	"github.com/xbapps/xbvr/pkg/version"
 )
 
 func main() {
@@ -71,10 +74,12 @@ func main() {
 		slog.ErrorContext(ctx, "ffmpeg is required", "error", err)
 		FatalExit(ctx, 1)
 	}
-	version := ffmpegVersion(ctx, ffmpegPath)
-	client := &apiClient{base: base, token: token, clientID: clientID, ffmpegPath: ffmpegPath, ffmpegVersion: version}
+	ffmpegVer := ffmpegVersion(ctx, ffmpegPath)
+	client := &apiClient{base: base, token: token, clientID: clientID, ffmpegPath: ffmpegPath, ffmpegVersion: ffmpegVer}
 
-	slog.InfoContext(ctx, "Transcoder starting", "xbvr", base, "client", clientID, "concurrency", n, "scaler", scaler, "ffmpeg", ffmpegPath, "version", version, "directories", dirs.String())
+	slog.InfoContext(ctx, "Transcoder starting",
+		"version", version.Version, "commit", version.Commit, "branch", version.Branch, "build_date", version.Date,
+		"xbvr", base, "client", clientID, "concurrency", n, "scaler", scaler, "ffmpeg", ffmpegPath, "ffmpeg_version", ffmpegVer, "directories", dirs.String())
 
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

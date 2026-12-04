@@ -172,6 +172,7 @@ type RequestSaveOptionsTranscoding struct {
 	TargetDevice     string `json:"targetDevice"`
 	TranscodeOnMatch bool   `json:"transcodeOnMatch"`
 	IgnoreAlpha      bool   `json:"ignoreAlpha"`
+	AutoLaunch       bool   `json:"autoLaunch"`
 	// Pointers so omitting them (the web UI no longer edits scaler or
 	// concurrency; those live on the external transcoder) does not zero the
 	// stored values.
@@ -280,6 +281,7 @@ func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.GET("/version-check", i.versionCheck)
 	r.GET("/mcp-token", i.getMCPToken)
 	r.GET("/transcoder-token", i.getTranscoderToken)
+	r.POST("/transcoder-token/regenerate", i.regenerateTranscoderToken)
 	r.GET("/state", i.getState)
 	r.GET("/state/activity", i.getActivity)
 	r.GET("/state/search", i.getSearchState)
@@ -382,17 +384,33 @@ func (i ConfigResource) getMCPToken(c *gin.Context) {
 	c.JSON(http.StatusOK, map[string]string{"token": common.MCPToken(ctx)})
 }
 
-// getTranscoderToken returns the bearer token for /api/transcoder. 404 when
-// UI auth is off, matching getMCPToken: there is no token to show.
+// getTranscoderToken returns the dedicated bearer token for /api/transcoder.
+// Always available (independent of UI auth); generated on first empty load.
 func (i ConfigResource) getTranscoderToken(c *gin.Context) {
 	ctx := c.Request.Context()
 	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.getTranscoderToken")
 	defer span.End()
-	if !common.IsUIAuthEnabled(ctx) {
-		APIError(c, http.StatusNotFound, fmt.Errorf("transcoder endpoint is disabled (UI authentication is not enabled)"))
+	tok, err := config.EnsureTranscoderToken(ctx)
+	if err != nil {
+		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
-	c.JSON(http.StatusOK, map[string]string{"token": common.TranscoderToken(ctx)})
+	c.JSON(http.StatusOK, map[string]string{"token": tok})
+}
+
+// regenerateTranscoderToken replaces the transcoder bearer with a new random
+// value and kills any integrated local child so AutoLaunch can respawn it.
+func (i ConfigResource) regenerateTranscoderToken(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.regenerateTranscoderToken")
+	defer span.End()
+	tok, err := config.RegenerateTranscoderToken(ctx)
+	if err != nil {
+		APIError(c, http.StatusInternalServerError, err)
+		return
+	}
+	tasks.KillLocalTranscoder(ctx)
+	c.JSON(http.StatusOK, map[string]string{"token": tok})
 }
 
 func (i ConfigResource) listSites(c *gin.Context) {
@@ -1168,6 +1186,7 @@ func (i ConfigResource) saveOptionsTranscoding(c *gin.Context) {
 	config.Config.Library.Transcoding.TargetDevice = r.TargetDevice
 	config.Config.Library.Transcoding.TranscodeOnMatch = r.TranscodeOnMatch
 	config.Config.Library.Transcoding.IgnoreAlpha = r.IgnoreAlpha
+	config.Config.Library.Transcoding.AutoLaunch = r.AutoLaunch
 	if r.Concurrency != nil {
 		if *r.Concurrency < 1 {
 			*r.Concurrency = 1

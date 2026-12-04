@@ -44,11 +44,23 @@ export function TranscodingSection() {
     staleTime: 60 * 1000
   })
 
-  const [form, setForm] = useState({ targetDevice: 'metaquest3', transcodeOnMatch: true, ignoreAlpha: false })
+  const [form, setForm] = useState({
+    targetDevice: 'metaquest3',
+    transcodeOnMatch: true,
+    ignoreAlpha: false,
+    autoLaunch: true
+  })
 
   useEffect(() => {
     const t = state?.config?.library?.transcoding
-    if (t) setForm({ targetDevice: t.targetDevice, transcodeOnMatch: t.transcodeOnMatch, ignoreAlpha: t.ignoreAlpha })
+    if (t) {
+      setForm({
+        targetDevice: t.targetDevice,
+        transcodeOnMatch: t.transcodeOnMatch,
+        ignoreAlpha: t.ignoreAlpha,
+        autoLaunch: t.autoLaunch ?? true
+      })
+    }
   }, [state?.config?.library?.transcoding])
 
   const { data: workers } = useQuery({
@@ -96,6 +108,11 @@ export function TranscodingSection() {
             onChange={(v) => setForm({ ...form, ignoreAlpha: v })}
             label="Ignore alpha on transcodes — drop alpha planes (ffprobe yuva* streams; treat them as opaque on the fast nv12/p010le path). Packed-alpha sources (SLR passthrough/mkx) keep their alpha in-frame either way; with this off, yuva streams need an alpha-capable HEVC encoder (no mainstream build has one) or they are skipped."
           />
+          <Toggle
+            checked={form.autoLaunch}
+            onChange={(v) => setForm({ ...form, autoLaunch: v })}
+            label="Launch local transcoder when none is connected — start xbvr-transcoder next to this binary with localhost URL and the transcoder token"
+          />
           <p className="text-xs text-muted">
             Files are classified (red / orange / green) against this device. Encoding runs on a connected transcoder,
             which chooses the scaler and how many jobs to run at once. Manual transcodes pick their own device at the
@@ -110,9 +127,19 @@ export function TranscodingSection() {
       <SectionCard title="Transcoders">
         {(workers ?? []).length === 0 ? (
           <p className="text-xs text-muted">
-            No transcoder connected. Start <code className="font-mono">xbvr-transcoder</code> with{' '}
-            <code className="font-mono">XBVR_URL</code> and <code className="font-mono">XBVR_TRANSCODER_TOKEN</code>{' '}
-            (shown under Authentication). When a library folder is mounted at a different path, pass{' '}
+            {form.autoLaunch ? (
+              <>
+                No transcoder connected yet. With auto-launch enabled, XBVR starts{' '}
+                <code className="font-mono">xbvr-transcoder</code> locally when none is attached.
+              </>
+            ) : (
+              <>
+                No transcoder connected. Start <code className="font-mono">xbvr-transcoder</code> with{' '}
+                <code className="font-mono">XBVR_URL</code> and{' '}
+                <code className="font-mono">XBVR_TRANSCODER_TOKEN</code> (shown under Authentication).
+              </>
+            )}{' '}
+            For a remote worker whose library folder is mounted elsewhere, pass{' '}
             <code className="font-mono">-directory &lt;dir on xbvr&gt;=&lt;dir on transcoder&gt;</code> once per mount.
             Windows paths work on either side.
           </p>

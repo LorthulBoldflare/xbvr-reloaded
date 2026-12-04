@@ -83,6 +83,7 @@ var expectedRoutes = []struct{ method, path string }{
 	// ConfigResource
 	{"GET", "/api/options/version-check"}, {"GET", "/api/options/mcp-token"},
 	{"GET", "/api/options/transcoder-token"},
+	{"POST", "/api/options/transcoder-token/regenerate"},
 	{"GET", "/api/options/state"}, {"GET", "/api/options/state/activity"},
 	{"GET", "/api/options/state/search"},
 	{"GET", "/api/options/sites"}, {"PUT", "/api/options/sites/:site"},

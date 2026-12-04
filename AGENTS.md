@@ -21,7 +21,7 @@ Instructions:
 ## Build & test
 
 - Tasks live as file tasks in `.mise-tasks/`. `mise run web` — install + build the new UI (`cd web && yarn install && yarn build`); `mise run dev` — dev watchers (air + both UIs).
-- `mise run ui` builds the optional classic Vue UI. `mise run build` depends on the React `web` task, embeds `web/dist`, injects `main.version/commit/branch/date` from git via ldflags (version = current short commit, not the `CURRENT` default), and writes `bin/xbvr`. Classic assets are included only when `ui/dist` exists and Go is compiled with `-tags=legacy_ui`. Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds that worktree.
+- `mise run ui` builds the optional classic Vue UI. `mise run build` depends on the React `web` task, embeds `web/dist`, injects `pkg/version.Version/Commit/Branch/Date` from git via one shared ldflags string (version = current short commit, not the `CURRENT` default) into both `bin/xbvr` and `bin/xbvr-transcoder`. Classic assets are included only when `ui/dist` exists and Go is compiled with `-tags=legacy_ui`. Tasks `cd` to the invocation directory (`MISE_ORIGINAL_CWD`), so running from a worktree builds that worktree.
 - `cd web && yarn build` runs `tsc --noEmit` + `vite build` — must stay clean.
 - `go build ./...`, `go vet ./...`, `go test ./pkg/...` — must stay clean (no `json1` tag needed; the bundled sqlite ≥3.38 has JSON built into core). Add Go tests for new server behavior (see `pkg/models/model_scene_filesort_test.go` for the in-memory sqlite pattern).
 

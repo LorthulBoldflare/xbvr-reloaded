@@ -48,6 +48,10 @@ type ObjectConfig struct {
 	Security struct {
 		Username string `default:"" json:"username"`
 		Password string `default:"" json:"password"`
+		// TranscoderToken is the bearer accepted by /api/transcoder. Random,
+		// independent of UI/MCP credentials; generated on first empty load
+		// and only rotated via Options → Generate new.
+		TranscoderToken string `default:"" json:"transcoderToken"`
 	} `json:"security"`
 	Web struct {
 		TagSort              string `default:"by-tag-count" json:"tagSort"`
@@ -169,6 +173,8 @@ type ObjectConfig struct {
 			// VideoToolbox services multiple sessions concurrently); 3 is a
 			// good default, beyond which throughput plateaus.
 			Concurrency int `default:"3" json:"concurrency"`
+			// AutoLaunch starts a local xbvr-transcoder when none is connected.
+			AutoLaunch bool `default:"true" json:"autoLaunch"`
 		} `json:"transcoding"`
 	} `json:"library"`
 	Cron struct {
@@ -264,8 +270,15 @@ func LoadConfig(ctx context.Context) {
 	var obj models.KV
 	obj, err := gorm.G[models.KV](db).Where("`key` = ?", "config").First(ctx)
 	if err == nil {
-		if err := json.Unmarshal([]byte(obj.Value), &Config); err != nil {
+		raw := obj.Value
+		if err := json.Unmarshal([]byte(raw), &Config); err != nil {
 			slog.ErrorContext(ctx, "Failed to load config from database", "error", err)
+		}
+		// Bool defaults from struct tags only apply via defaults.Set (init).
+		// An older config row without autoLaunch unmarshals as false; treat a
+		// missing key as the intended default (on).
+		if !strings.Contains(raw, `"autoLaunch"`) {
+			Config.Library.Transcoding.AutoLaunch = true
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort
@@ -332,6 +345,9 @@ func RedactSecrets(ctx context.Context, c *ObjectConfig) {
 	}
 	if c.Security.Password != "" {
 		c.Security.Password = RedactedSecret
+	}
+	if c.Security.TranscoderToken != "" {
+		c.Security.TranscoderToken = RedactedSecret
 	}
 }
 

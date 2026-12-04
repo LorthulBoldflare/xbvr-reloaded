@@ -66,6 +66,11 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	migrations.Migrate(ctx, "")
 	config.CompleteMigration(ctx)
 
+	if _, err := config.EnsureTranscoderToken(ctx); err != nil {
+		slog.ErrorContext(ctx, "Could not ensure transcoder token; refusing to start", "error", err)
+		FatalExit(ctx, 1)
+	}
+
 	go func() {
 		ctx, span := DetachedSpan(ctx, "server.checkDependencies")
 		defer span.End()
@@ -111,6 +116,7 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	config.SaveState(ctx)
 
 	go tasks.RunWorkSweeper(ctx)
+	go tasks.EnsureLocalTranscoder(ctx)
 
 	slog.InfoContext(ctx, "Web UI available", "addresses", strings.Join(ips, ", "))
 	if common.IsUIAuthEnabled(ctx) {
@@ -257,14 +263,15 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 	return r
 }
 
-// transcoderAuthMiddleware checks the transcoder bearer token. An empty
-// token (UI auth disabled) is a 401, same as a wrong token.
+// transcoderAuthMiddleware checks the dedicated transcoder bearer token.
+// The token is always required (independent of UI auth); an empty expected
+// value is treated as a failed check.
 func transcoderAuthMiddleware(c *gin.Context) {
 	ctx := c.Request.Context()
 	_, span := XBVRTrace.Start(ctx, "server.transcoderAuthMiddleware")
 	defer span.End()
 	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
-	expected := common.TranscoderToken(ctx)
+	expected := config.TranscoderToken(ctx)
 	if expected == "" || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
 		c.String(http.StatusUnauthorized, "401: Unauthorized")
 		c.Abort()

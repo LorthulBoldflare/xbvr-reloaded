@@ -7,7 +7,7 @@ builds:
 - id: xbvr-mac-intel
   binary: xbvr
   ldflags:
-    - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+    - -s -w -X github.com/xbapps/xbvr/pkg/version.Version={{.Version}} -X github.com/xbapps/xbvr/pkg/version.Commit={{.ShortCommit}} -X github.com/xbapps/xbvr/pkg/version.Date={{.Date}}
   env:
     - CGO_ENABLED=1
     - CC=o64-clang
@@ -22,7 +22,7 @@ builds:
 - id: xbvr-mac-m1
   binary: xbvr
   ldflags:
-    - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+    - -s -w -X github.com/xbapps/xbvr/pkg/version.Version={{.Version}} -X github.com/xbapps/xbvr/pkg/version.Commit={{.ShortCommit}} -X github.com/xbapps/xbvr/pkg/version.Date={{.Date}}
   env:
     - CGO_ENABLED=1
     - CC=oa64-clang
@@ -38,7 +38,7 @@ builds:
   binary: xbvr
   main: main.go
   ldflags:
-    - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}} -H windowsgui
+    - -s -w -X github.com/xbapps/xbvr/pkg/version.Version={{.Version}} -X github.com/xbapps/xbvr/pkg/version.Commit={{.ShortCommit}} -X github.com/xbapps/xbvr/pkg/version.Date={{.Date}} -H windowsgui
   env:
     - CGO_ENABLED=1
     - CC=x86_64-w64-mingw32-gcc

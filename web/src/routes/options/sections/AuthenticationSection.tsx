@@ -3,17 +3,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../../api/client'
 import { useOptionsState } from '../../../api/hooks'
 import { useToastStore } from '../../../store/toasts'
+import { useUIStore } from '../../../store/ui'
 import { Toggle } from '../../../components/Toggle'
 import { SectionCard, Field, SaveButton, inputCls } from '../common'
 import { buildDeovrPayload } from './deovrPayload'
 
-// Authentication: player credentials (DeoVR/HereSphere) + MCP access token.
-// Player credentials are saved through the existing deovr interface payload;
-// the password round-trips as the redacted sentinel unless replaced.
+// Authentication: player credentials (DeoVR/HereSphere) + MCP access token
+// + dedicated transcoder bearer (independent of UI auth).
 export function AuthenticationSection() {
   const { data: state } = useOptionsState()
   const queryClient = useQueryClient()
   const toast = useToastStore.getState()
+  const askConfirm = useUIStore((s) => s.askConfirm)
 
   const [authEnabled, setAuthEnabled] = useState(false)
   const [username, setUsername] = useState('')
@@ -38,12 +39,18 @@ export function AuthenticationSection() {
   })
   const mcpUnavailable = error instanceof ApiError && error.status === 404
 
-  const { data: transcoderToken, error: transcoderError } = useQuery({
+  const { data: transcoderToken } = useQuery({
     queryKey: ['transcoderToken'],
-    queryFn: () => api.get<{ token: string }>('/options/transcoder-token', { toastOnError: false }),
-    retry: false
+    queryFn: () => api.get<{ token: string }>('/options/transcoder-token')
   })
-  const transcoderUnavailable = transcoderError instanceof ApiError && transcoderError.status === 404
+
+  const regenerate = useMutation({
+    mutationFn: () => api.post<{ token: string }>('/options/transcoder-token/regenerate', {}),
+    onSuccess: () => {
+      toast.success('Transcoder token regenerated — update remote workers')
+      queryClient.invalidateQueries({ queryKey: ['transcoderToken'] })
+    }
+  })
 
   const save = useMutation({
     mutationFn: () =>
@@ -120,45 +127,55 @@ export function AuthenticationSection() {
       </SectionCard>
 
       <SectionCard title="Transcoder access">
-        {transcoderUnavailable ? (
-          <p className="text-sm text-muted">
-            The transcoder token is unavailable until UI authentication is enabled. Set{' '}
-            <code className="font-mono">UI_USERNAME</code> and <code className="font-mono">UI_PASSWORD</code>.
-          </p>
-        ) : (
-          <>
-            <p className="mb-3 text-sm text-muted">
-              Bearer token for <code className="font-mono">xbvr-transcoder</code>. Set{' '}
-              <code className="font-mono">XBVR_TRANSCODER_TOKEN</code> to this value and{' '}
-              <code className="font-mono">XBVR_URL</code> to this server. If the transcoder mounts a library
-              folder somewhere else, add{' '}
-              <code className="font-mono">-directory &lt;dir on xbvr&gt;=&lt;dir on transcoder&gt;</code> for each one.
-            </p>
-            <div className="flex max-w-xl items-center gap-2">
-              <input
-                readOnly
-                type={showTranscoderToken ? 'text' : 'password'}
-                value={transcoderToken?.token ?? ''}
-                className={`${inputCls} font-mono text-xs`}
-              />
-              <button
-                onClick={() => setShowTranscoderToken((s) => !s)}
-                className="rounded-lg border border-line px-3 py-1.5 text-sm"
-              >
-                {showTranscoderToken ? 'Hide' : 'Reveal'}
-              </button>
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(transcoderToken?.token ?? '')
-                  toast.success('Token copied')
-                }}
-                className="rounded-lg border border-line px-3 py-1.5 text-sm"
-              >
-                Copy
-              </button>
-            </div>
-          </>
-        )}
+        <p className="mb-3 text-sm text-muted">
+          Dedicated bearer token for <code className="font-mono">xbvr-transcoder</code> (independent of UI auth).
+          Set <code className="font-mono">XBVR_TRANSCODER_TOKEN</code> to this value and{' '}
+          <code className="font-mono">XBVR_URL</code> to this server. If the transcoder mounts a library folder
+          somewhere else, add{' '}
+          <code className="font-mono">-directory &lt;dir on xbvr&gt;=&lt;dir on transcoder&gt;</code> for each one.
+          Generating a new token invalidates existing workers until they are updated.
+        </p>
+        <div className="flex max-w-xl flex-wrap items-center gap-2">
+          <input
+            readOnly
+            type={showTranscoderToken ? 'text' : 'password'}
+            value={transcoderToken?.token ?? ''}
+            className={`${inputCls} min-w-0 flex-1 font-mono text-xs`}
+          />
+          <button
+            onClick={() => setShowTranscoderToken((s) => !s)}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm"
+          >
+            {showTranscoderToken ? 'Hide' : 'Reveal'}
+          </button>
+          <button
+            onClick={() => {
+              navigator.clipboard.writeText(transcoderToken?.token ?? '')
+              toast.success('Token copied')
+            }}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm"
+          >
+            Copy
+          </button>
+          <button
+            disabled={regenerate.isPending}
+            onClick={async () => {
+              if (
+                await askConfirm({
+                  title: 'Generate a new transcoder token?',
+                  message:
+                    'Existing remote workers will stop authenticating until they use the new token. The local auto-launched transcoder is restarted automatically.',
+                  danger: true
+                })
+              ) {
+                regenerate.mutate()
+              }
+            }}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm"
+          >
+            Generate new
+          </button>
+        </div>
       </SectionCard>
     </div>
   )

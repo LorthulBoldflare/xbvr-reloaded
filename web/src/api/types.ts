@@ -497,6 +497,7 @@ export interface ObjectConfig {
       ignoreAlpha: boolean
       concurrency: number
       scaler: string
+      autoLaunch: boolean
     }
   }
   cron: Record<string, CronSchedule>
