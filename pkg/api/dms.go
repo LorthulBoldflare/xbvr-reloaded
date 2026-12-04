@@ -26,6 +26,9 @@ func (i DMSResource) RegisterRoutes(g *gin.RouterGroup) {
 	g.GET("/file/:file-id/*filename", i.getFile)
 	r.GET("/heatmap/:file-id", i.getHeatmap)
 	r.GET("/preview/:scene-id", i.getPreview)
+	// The browser readiness probe polls with HEAD, so register it explicitly
+	// (http.ServeFile already serves HEAD correctly — headers, no body).
+	r.HEAD("/preview/:scene-id", i.getPreview)
 }
 
 func (i DMSResource) getPreview(c *gin.Context) {

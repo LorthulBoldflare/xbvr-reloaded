@@ -14,7 +14,7 @@ export function PreviewsSection() {
 
   // The test-preview filename is returned by the POST (no longer pushed over
   // the websocket). The render may still be in flight, so the preview file is
-  // polled with HEAD until it exists before it is shown.
+  // polled until it exists before it is shown.
   const [previewFn, setPreviewFn] = useState<string | null>(null)
 
   const { data: status } = useQuery({
@@ -31,12 +31,17 @@ export function PreviewsSection() {
   const { data: previewReady } = useQuery({
     queryKey: ['previewReady', previewFn],
     queryFn: async ({ signal }) => {
+      // Poll with HEAD until the transcoder finishes rendering and saves the
+      // file. The server registers HEAD explicitly for this route.
       const res = await fetch(`/api/dms/preview/${previewFn}`, { method: 'HEAD', signal })
-      return res.status === 200
+      return res.ok
     },
     enabled: !!previewFn,
-    retry: true,
-    retryDelay: 1500
+    // Keep polling until the transcoder finishes rendering and saves the file.
+    // A plain `retry` would not work here: the queryFn resolves `false` (a
+    // success in React Query's eyes) instead of throwing, so it would only
+    // ever fire once and the video would never appear.
+    refetchInterval: (query) => (previewFn && query.state.data !== true ? 2000 : false)
   })
 
   const [form, setForm] = useState({ startTime: 10, snippetLength: 0.4, snippetAmount: 20, resolution: 400, extraSnippet: false })
@@ -97,6 +102,9 @@ export function PreviewsSection() {
             Regenerate test video
           </button>
         </div>
+        {previewFn && !previewReady && (
+          <p className="mt-3 text-xs text-muted">Rendering via transcoder…</p>
+        )}
         {previewReady && previewFn && (
           <div className="mt-3">
             <video key={previewFn} src={previewURL} controls autoPlay muted loop className="max-w-md rounded-xl bg-black" />

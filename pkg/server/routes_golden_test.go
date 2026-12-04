@@ -175,6 +175,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"GET", "/api/dms/file/:file-id/*filename"},
 	{"GET", "/api/dms/heatmap/:file-id"},
 	{"GET", "/api/dms/preview/:scene-id"},
+	{"HEAD", "/api/dms/preview/:scene-id"},
 }
 
 // anyMethods is gin's RouterGroup.Any expansion (CONNECT/TRACE included).
