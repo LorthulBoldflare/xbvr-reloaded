@@ -91,7 +91,7 @@ func TestEnsureLocalTranscoderTickSkipsWhenWorkersPresent(t *testing.T) {
 	t.Cleanup(func() { config.Config.Library.Transcoding.AutoLaunch = orig })
 	config.Config.Library.Transcoding.AutoLaunch = true
 
-	noteWorker("remote-1", "ffmpeg", "/bin/ffmpeg", 0)
+	noteWorker("remote-1", "abc1234", "ffmpeg", "/bin/ffmpeg", 0)
 	t.Cleanup(func() {
 		transcoderClients.Lock()
 		delete(transcoderClients.byID, "remote-1")

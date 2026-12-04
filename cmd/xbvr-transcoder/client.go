@@ -27,6 +27,7 @@ type apiClient struct {
 	base          string
 	token         string
 	clientID      string
+	version       string
 	ffmpegPath    string
 	ffmpegVersion string
 	http          http.Client
@@ -72,6 +73,7 @@ func (c *apiClient) claim(ctx context.Context) (transcode.Job, bool, error) {
 	defer span.End()
 	body, _ := json.Marshal(transcode.Claim{
 		ClientID:      c.clientID,
+		Version:       c.version,
 		FFmpegVersion: c.ffmpegVersion,
 		FFmpegPath:    c.ffmpegPath,
 	})

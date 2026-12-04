@@ -68,6 +68,7 @@ type (
 type ConnectedWorker struct {
 	ClientID      string    `json:"clientId"`
 	LastSeen      time.Time `json:"lastSeen"`
+	Version       string    `json:"version"`
 	FFmpegVersion string    `json:"ffmpegVersion"`
 	FFmpegPath    string    `json:"ffmpegPath"`
 	ActiveJobs    int       `json:"activeJobs"`
@@ -89,7 +90,7 @@ func newJobID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-func noteWorker(id, version, path string, active int) {
+func noteWorker(id, buildVersion, ffmpegVersion, path string, active int) {
 	if id == "" {
 		return
 	}
@@ -101,8 +102,11 @@ func noteWorker(id, version, path string, active int) {
 		transcoderClients.byID[id] = w
 	}
 	w.LastSeen = nowFunc()
-	if version != "" {
-		w.FFmpegVersion = version
+	if buildVersion != "" {
+		w.Version = buildVersion
+	}
+	if ffmpegVersion != "" {
+		w.FFmpegVersion = ffmpegVersion
 	}
 	if path != "" {
 		w.FFmpegPath = path
@@ -157,14 +161,14 @@ func ClaimWork(ctx context.Context, client WorkClient) (WorkJob, bool) {
 	expireTranscodesLocked()
 
 	if job, ok := takeTranscodeLocked(ctx, client.ClientID); ok {
-		noteWorker(client.ClientID, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
+		noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
 		return job, true
 	}
 	if job, ok := takePreviewLocked(client.ClientID); ok {
-		noteWorker(client.ClientID, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
+		noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
 		return job, true
 	}
-	noteWorker(client.ClientID, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
+	noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
 	return WorkJob{}, false
 }
 
@@ -186,7 +190,7 @@ func ReportProgress(ctx context.Context, id string, p WorkProgress) (bool, error
 		}
 		transcodeQueue.Unlock()
 		if err == nil && !cancel {
-			noteWorker(p.ClientID, "", "", n)
+			noteWorker(p.ClientID, "", "", "", n)
 		}
 		return cancel, err
 	}
@@ -206,7 +210,7 @@ func ReportProgress(ctx context.Context, id string, p WorkProgress) (bool, error
 		n := countClientJobsLocked(p.ClientID)
 		previewQueue.Unlock()
 		transcodeQueue.Unlock()
-		noteWorker(p.ClientID, "", "", n)
+		noteWorker(p.ClientID, "", "", "", n)
 	}
 	return cancel, err
 }

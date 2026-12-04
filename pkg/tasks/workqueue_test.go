@@ -87,6 +87,21 @@ func TestClaimTwoClientsOrder(t *testing.T) {
 	}
 }
 
+func TestClaimRecordsBuildVersion(t *testing.T) {
+	resetWorkForTest()
+	ClaimWork(t.Context(), WorkClient{ClientID: "local", Version: "abc1234", FFmpegVersion: "ffmpeg 7", FFmpegPath: "/usr/bin/ffmpeg"})
+	workers := ListConnectedWorkers(t.Context())
+	if len(workers) != 1 {
+		t.Fatalf("workers: got %d, want 1", len(workers))
+	}
+	if workers[0].Version != "abc1234" {
+		t.Fatalf("version = %q, want abc1234", workers[0].Version)
+	}
+	if workers[0].FFmpegVersion != "ffmpeg 7" {
+		t.Fatalf("ffmpeg = %q", workers[0].FFmpegVersion)
+	}
+}
+
 func TestProgressExtendsLeaseAndSilenceRequeues(t *testing.T) {
 	resetWorkForTest()
 	start := time.Now()

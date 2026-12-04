@@ -613,6 +613,7 @@ export interface TranscodeTargetInfo {
 export interface ConnectedWorker {
   clientId: string
   lastSeen: string
+  version: string
   ffmpegVersion: string
   ffmpegPath: string
   activeJobs: number

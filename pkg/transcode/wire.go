@@ -30,6 +30,7 @@ type Preview struct {
 // Claim is the body of POST /api/transcoder/claim.
 type Claim struct {
 	ClientID      string `json:"client_id"`
+	Version       string `json:"version"`
 	FFmpegVersion string `json:"ffmpeg_version"`
 	FFmpegPath    string `json:"ffmpeg_path"`
 }

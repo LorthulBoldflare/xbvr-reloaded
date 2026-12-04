@@ -147,7 +147,10 @@ export function TranscodingSection() {
           <div className="space-y-2">
             {(workers ?? []).map((w) => (
               <div key={w.clientId} className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
-                <div className="font-medium text-fg">{w.clientId}</div>
+                <div className="font-medium text-fg">
+                  {w.clientId}
+                  {w.version ? <span className="ml-2 font-mono font-normal text-muted">{w.version}</span> : null}
+                </div>
                 <div className="text-muted">
                   {w.activeJobs} active · seen {new Date(w.lastSeen).toLocaleTimeString()}
                 </div>

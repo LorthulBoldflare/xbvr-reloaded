@@ -75,7 +75,7 @@ func main() {
 		FatalExit(ctx, 1)
 	}
 	ffmpegVer := ffmpegVersion(ctx, ffmpegPath)
-	client := &apiClient{base: base, token: token, clientID: clientID, ffmpegPath: ffmpegPath, ffmpegVersion: ffmpegVer}
+	client := &apiClient{base: base, token: token, clientID: clientID, version: version.Version, ffmpegPath: ffmpegPath, ffmpegVersion: ffmpegVer}
 
 	slog.InfoContext(ctx, "Transcoder starting",
 		"version", version.Version, "commit", version.Commit, "branch", version.Branch, "build_date", version.Date,
