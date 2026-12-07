@@ -7,7 +7,7 @@
 //
 //	XBVR_URL                    base URL of the XBVR server (required)
 //	XBVR_TRANSCODER_TOKEN       bearer token from Options → Authentication
-//	XBVR_TRANSCODER_CONCURRENCY parallel ffmpeg processes (default 3)
+//	XBVR_TRANSCODER_CONCURRENCY parallel ffmpeg processes (default 1)
 //	XBVR_TRANSCODER_SCALER      swscale flags name: bilinear, bicubic, lanczos (default lanczos)
 //	XBVR_TRANSCODER_CLIENT_ID   name reported to XBVR (default hostname)
 //	-directory <dir on xbvr>=<dir on transcoder>
@@ -62,7 +62,15 @@ func main() {
 	if clientID == "" {
 		clientID = "xbvr-transcoder"
 	}
-	n := 3
+	// Default 1: one ffmpeg process. A hardware HEVC encoder is typically a
+	// single fixed-function engine (one AMD VCN block, one NVENC chip), so
+	// extra parallel jobs just split its throughput — measured on a Radeon
+	// 890M, two concurrent 8K transcodes each ran at ~0.52x for the same
+	// ~1.03x aggregate as one at a time, while making the first result take
+	// twice as long. Raise it via XBVR_TRANSCODER_CONCURRENCY on hosts whose
+	// encoder services multiple sessions concurrently (Apple VideoToolbox) or
+	// when the encode falls back to software libx265 and can use spare cores.
+	n := 1
 	if v := os.Getenv("XBVR_TRANSCODER_CONCURRENCY"); v != "" {
 		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
 			n = parsed

@@ -138,7 +138,10 @@ func spawnLocalTranscoderLocked(ctx context.Context) error {
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", config.Config.Server.Port)
 	concurrency := config.Config.Library.Transcoding.Concurrency
 	if concurrency < 1 {
-		concurrency = 3
+		// Mirrors the transcoder's own default (see cmd/xbvr-transcoder) so a
+		// zero-valued or unset config behaves identically to launching the
+		// binary by hand.
+		concurrency = 1
 	}
 	scaler := transcoder.NormalizeScaler(config.Config.Library.Transcoding.Scaler)
 

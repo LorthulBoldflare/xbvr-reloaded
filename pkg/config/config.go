@@ -169,10 +169,15 @@ type ObjectConfig struct {
 			// "lanczos" / "bilinear"). Defaults to "lanczos".
 			Scaler string `default:"lanczos" json:"scaler"`
 			// Concurrency is the number of ffmpeg transcodes to run in
-			// parallel. The HEVC hardware encoder parallelizes well (Apple
-			// VideoToolbox services multiple sessions concurrently); 3 is a
-			// good default, beyond which throughput plateaus.
-			Concurrency int `default:"3" json:"concurrency"`
+			// parallel. A hardware HEVC encoder is usually a single
+			// fixed-function engine, so parallel jobs divide its throughput
+			// rather than adding to it (measured on an AMD VCN: two
+			// concurrent 8K transcodes at ~0.52x each, same aggregate as one
+			// at ~1.03x, but the first file takes twice as long). 1 is
+			// therefore the default; raise it where the encoder services
+			// several sessions at once (Apple VideoToolbox) or when encoding
+			// falls back to software libx265, which can use spare CPU cores.
+			Concurrency int `default:"1" json:"concurrency"`
 			// AutoLaunch starts a local xbvr-transcoder when none is connected.
 			AutoLaunch bool `default:"true" json:"autoLaunch"`
 		} `json:"transcoding"`

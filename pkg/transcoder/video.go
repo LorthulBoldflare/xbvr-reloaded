@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xbapps/xbvr/pkg/ffprobe"
@@ -89,7 +91,7 @@ func streamHasAlphaPlane(src transcode.Media) bool {
 
 // runTranscode executes one conversion with ffmpeg.
 //
-// Pipeline selection (verified against ffmpeg 9.0.2 on macOS):
+// Pipeline selection (verified against ffmpeg 9.0.2 on macOS and 8.0.1 on Linux):
 //   - When a VideoToolbox HEVC encoder is available (macOS), decode is also
 //     offloaded (-hwaccel videotoolbox) and the pixel format is the
 //     HW-native one (nv12 / p010le). HW-accelled HEVC decode is the
@@ -97,6 +99,14 @@ func streamHasAlphaPlane(src transcode.Media) bool {
 //     cheap (verified ~1.09× realtime). scale_vt / hwupload does NOT
 //     interoperate with hevc_videotoolbox in this build (encoder rejects
 //     its frames), so the scale filter stays software.
+//   - When a VAAPI (or Vulkan) HEVC encoder is available, the ENTIRE
+//     pipeline runs on the GPU: hardware decode keeps its frames on the
+//     device (-hwaccel_output_format), the downscale uses the device's
+//     scaler (scale_vaapi), and the encoder consumes those frames directly.
+//     Measured on a Radeon 890M: 6144x3072 HEVC at ~1.4× realtime versus
+//     ~0.16× for libx265 — a ~9× speedup at equal quality. The chain must
+//     contain no software filter (no `format=`), or frames round-trip
+//     through system memory and the encoder rejects them.
 //   - On other platforms the regular planar formats (yuv420p / yuv420p10le)
 //     are used with whatever hardware/software HEVC encoder is present.
 func runTranscode(ctx context.Context, src transcode.Media, sceneID string, plan transcode.Plan, outPath, scaler string, onProgress ProgressFunc) error {
@@ -123,21 +133,44 @@ func runTranscode(ctx context.Context, src transcode.Media, sceneID string, plan
 	// progress lines we parse for per-variant percent + speed.
 	args := []string{"-y", "-nostats", "-progress", "pipe:2"}
 	args = append(args, "-filter_threads", strconv.Itoa(transcodeFilterThreads()))
+	// A full-GPU pipeline needs its device created before the input so the
+	// decoder and the filter chain both attach to it.
+	if enc.hwDevice != "" {
+		args = append(args, "-init_hw_device", enc.hwDevice, "-filter_hw_device", "xbvrhw")
+	}
 	if enc.hwDecode != "" {
 		args = append(args, "-hwaccel", enc.hwDecode)
+		// Keep decoded frames on the device instead of copying them back to
+		// system memory, so the GPU scaler and encoder can consume them
+		// directly. Only set for a full-GPU pipeline.
+		if enc.hwOutputFormat != "" {
+			args = append(args, "-hwaccel_output_format", enc.hwOutputFormat)
+		}
 		// Extra HW frames keep the decode→scale→encode pipe from stalling on
 		// hardware-frame-buffer pressure. Only relevant when we HW-decode.
 		args = append(args, "-extra_hw_frames", strconv.Itoa(transcodeExtraHWFrames()))
 	}
 	args = append(args, "-i", src.FilePath())
 
-	// Video filter chain (software scaler) + the encoder's target pixel format.
-	args = append(args, "-vf", scalerFilterArgs(plan, enc.pixFmt, scaler))
+	// Video filter chain. A full-GPU pipeline scales on the device and must
+	// not contain a software `format=` filter; everything else downscales in
+	// software and converts to the encoder's pixel format.
+	if enc.hwPipeline() {
+		args = append(args, "-vf", hwScalerFilterArgs(plan, enc))
+	} else {
+		args = append(args, "-vf", scalerFilterArgs(plan, enc.pixFmt, scaler))
+	}
 
 	// Encoder: codec, quality/rate args, profile, pixel format, level.
 	args = append(args, "-c:v", enc.codec)
 	args = append(args, enc.args...)
-	args = append(args, "-profile:v", enc.profile, "-pix_fmt", enc.pixFmt)
+	args = append(args, "-profile:v", enc.profile)
+	// -pix_fmt names a SOFTWARE format; on a full-GPU pipeline the frames are
+	// hardware frames and their format is already fixed by the scale filter,
+	// so passing it would trigger a format conversion and fail.
+	if !enc.hwPipeline() {
+		args = append(args, "-pix_fmt", enc.pixFmt)
+	}
 	level := float64(plan.LevelIDC) / 30.0
 	args = append(args, enc.levelArgs(level)...)
 
@@ -160,6 +193,7 @@ func runTranscode(ctx context.Context, src transcode.Media, sceneID string, plan
 	slog.InfoContext(ctx, "Starting transcode",
 		"source", src.Filename, "output", outPath,
 		"encoder", enc.codec, "hwDecode", enc.hwDecode, "pix_fmt", enc.pixFmt, "profile", enc.profile,
+		"hwPipeline", enc.hwPipeline(), "hwScaleFilter", enc.hwScaleFilter,
 		"scaler", scaler,
 		"width", plan.Width, "height", plan.Height,
 		"fps", plan.FPS, "device", plan.Device, "alpha", needAlpha)
@@ -175,15 +209,32 @@ type encoderSel struct {
 	profile  string   // HEVC profile tag (main / main10)
 	pixFmt   string   // pixel format the encoder consumes AND the scaler must emit
 	hwDecode string   // `-hwaccel` value (e.g. videotoolbox) or "" for software decode
+	// hwDevice is the `-init_hw_device` spec (empty for software-frame
+	// encoders). When set, the filter chain runs on that device.
+	hwDevice string
+	// hwOutputFormat is the `-hwaccel_output_format` value. Non-empty only
+	// for a full-GPU pipeline, where decoded frames must STAY on the GPU
+	// instead of being copied back to system memory.
+	hwOutputFormat string
+	// hwScaleFilter is the GPU scale filter (scale_vaapi / scale_vulkan).
+	// Non-empty only for a full-GPU pipeline.
+	hwScaleFilter string
 	// levelArgs returns the level-control args for a given HEVC level idc
 	// (x265 uses -x265-params; every other encoder uses -level).
 	levelArgs func(level float64) []string
 }
 
+// hwPipeline reports whether this selection keeps frames on the GPU from
+// decode through encode.
+func (e encoderSel) hwPipeline() bool {
+	return e.hwScaleFilter != ""
+}
+
 // scalerFilterArgs builds the `-vf` chain: an optional software downscale
 // (using the configured scaler), the plan's fps adjustment, and finally the
-// pixel format the encoder expects. It is shared by every encoder/decoder combo,
-// since the target encoder always consumes software frames here.
+// pixel format the encoder expects. It is used for encoders that consume
+// SOFTWARE frames (VideoToolbox, libx265, NVENC/QSV/AMF); full-GPU pipelines
+// use hwScalerFilterArgs instead.
 func scalerFilterArgs(plan transcode.Plan, pixFmt, scaler string) string {
 	if !validScaler(scaler) {
 		scaler = "lanczos"
@@ -196,6 +247,37 @@ func scalerFilterArgs(plan transcode.Plan, pixFmt, scaler string) string {
 		vf = append(vf, plan.FPSFilter)
 	}
 	vf = append(vf, "format="+pixFmt)
+	return strings.Join(vf, ",")
+}
+
+// hwScalerFilterArgs builds the `-vf` chain for a full-GPU pipeline: the
+// downscale runs on the GPU's scaler and frames never touch system memory.
+//
+// It deliberately emits NO `format=` filter: that is a software filter and
+// would force a GPU→CPU→GPU round trip, which both costs the speedup and
+// breaks the encoder ("Impossible to convert between the formats"). The
+// output pixel format is instead an argument of the hardware scale filter.
+//
+// The configured software scaler (bilinear/bicubic/lanczos) does not apply —
+// the GPU scaler has its own fixed kernel. Measured on a Radeon 890M, the
+// GPU downscale is also the faster path (1.91x vs 1.43x realtime at
+// 6144x3072→4096x2048), so there is no reason to keep it in software.
+func hwScalerFilterArgs(plan transcode.Plan, enc encoderSel) string {
+	var vf []string
+	if plan.Downscale {
+		vf = append(vf, fmt.Sprintf("%s=w=%d:h=%d:format=%s",
+			enc.hwScaleFilter, plan.Width, plan.Height, enc.pixFmt))
+	}
+	if plan.FPSFilter != "" {
+		vf = append(vf, plan.FPSFilter)
+	}
+	if len(vf) == 0 {
+		// Every frame already arrives on the GPU in the right format and at
+		// the right size, so the chain would be empty. ffmpeg rejects an
+		// empty -vf, and `null` is a passthrough that keeps hardware frames
+		// hardware (unlike `format=`, which would download them).
+		return "null"
+	}
 	return strings.Join(vf, ",")
 }
 
@@ -267,6 +349,12 @@ func selectEncoder(ctx context.Context, ffmpegPath string, needAlpha bool, src t
 		// slots — skip with a clear reason instead.
 		if hasHW {
 			e := rc(hw.args)
+			// Software frames on purpose: yuva420p10le is not a hardware
+			// frame format, so an alpha encode stays off the full-GPU path
+			// even if the chosen encoder would otherwise use it. No
+			// candidate sets supportsAlpha today, so this is unreachable;
+			// it is written so that enabling one cannot silently produce a
+			// hardware-frame chain that the alpha format cannot satisfy.
 			e.profile, e.pixFmt = "main10", "yuva420p10le"
 			return e, nil
 		}
@@ -275,7 +363,23 @@ func selectEncoder(ctx context.Context, ffmpegPath string, needAlpha bool, src t
 
 	if hasHW {
 		e := rc(hw.args)
-		if isVT {
+		switch {
+		case hw.hwFrames:
+			// Full-GPU pipeline (VAAPI/Vulkan): decode, scale and encode all
+			// run on the device, so frames never cross the PCIe/memory
+			// boundary. The hardware-native formats are nv12 (8-bit) and
+			// p010 (10-bit/HDR) — note p010, not p010le: that is the name
+			// the VAAPI scaler and encoder expect.
+			e.hwDevice = hw.hwDevice
+			e.hwDecode = hw.hwaccel
+			e.hwOutputFormat = hw.hwaccel
+			e.hwScaleFilter = hw.scaleFilter
+			if tenBit {
+				e.profile, e.pixFmt = "main10", "p010"
+			} else {
+				e.profile, e.pixFmt = "main", "nv12"
+			}
+		case isVT:
 			// VideoToolbox: HW-native pixel formats + HW-accelerated decode.
 			// nv12 for 8-bit SDR, p010le for 10-bit / HDR.
 			if tenBit {
@@ -283,8 +387,8 @@ func selectEncoder(ctx context.Context, ffmpegPath string, needAlpha bool, src t
 			} else {
 				e.profile, e.pixFmt = "main", "nv12"
 			}
-		} else {
-			// Other HW encoders (NVENC/QSV/AMF/...): regular planar formats.
+		default:
+			// Other HW encoders (NVENC/QSV/AMF): regular planar formats.
 			if tenBit {
 				e.profile, e.pixFmt = "main10", "yuv420p10le"
 			} else {
@@ -369,45 +473,181 @@ type hwEncoder struct {
 	encoder       string
 	args          []string // encoder-specific quality options (no profile/pix_fmt/level — applied uniformly)
 	supportsAlpha bool     // can encode yuva420p10le (HEVC with alpha plane)
+	// hwDevice, when set, is the `-init_hw_device` spec this encoder needs so
+	// its frames live on the GPU (e.g. vaapi=va:/dev/dri/renderD128). Empty
+	// for encoders that consume software frames directly (VideoToolbox).
+	hwDevice string
+	// hwFrames marks an encoder that consumes HARDWARE frames: the filter
+	// chain must keep frames on the GPU (hw scale filter, no `format=`) and
+	// decode is offloaded to the same device.
+	hwFrames bool
+	// hwaccel is the `-hwaccel` value used to offload decode onto the same
+	// device as the encoder. Empty leaves decode in software.
+	hwaccel string
+	// scaleFilter is the GPU scale filter matching this encoder's device
+	// (e.g. scale_vaapi). Only consulted when hwFrames is set.
+	scaleFilter string
 }
 
-// hwHevcEncoder returns the first available hardware HEVC encoder. When
+// hwHevcEncoder returns the first USABLE hardware HEVC encoder. When
 // needAlpha is true it is restricted to encoders that support alpha; when
-// false it returns the first available in preference order.
+// false it returns the first usable one in preference order.
 //
 // Preference order: VideoToolbox (macOS), NVENC, QSV, AMF, VAAPI, Vulkan.
 // No current mainstream HW HEVC encoder encodes the alpha plane, so every
 // candidate has supportsAlpha=false; a stream-alpha source then finds no
 // encoder and selectEncoder skips it. Set supportsAlpha=true for an encoder
 // once one is added.
-func hwHevcEncoder(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEncoder, bool) {
+//
+// Being LISTED by `ffmpeg -encoders` only proves the binary was BUILT with
+// that encoder, not that this machine can run it. Distro ffmpeg builds ship
+// NVENC and QSV unconditionally, so an AMD box lists hevc_nvenc (fails with
+// "Cannot load libcuda.so.1") and hevc_qsv (fails with "Error creating a MFX
+// session") while its actual VAAPI encoder sits further down the list. The
+// transcode path commits to ONE encoder with no fallback, so picking a
+// merely-listed encoder fails every job. Each candidate is therefore also
+// probed for usability (encoderUsable) before it is selected.
+//
+// It is a variable so tests can inject a specific encoder without needing
+// that hardware present.
+var hwHevcEncoder = func(ctx context.Context, ffmpegPath string, needAlpha bool) (hwEncoder, bool) {
 	ctx, span := XBVRTrace.Start(ctx, "transcoder.hwHevcEncoder")
 	defer span.End()
 	caps, err := detectFFmpegCapabilities(ctx, ffmpegPath)
 	if err != nil {
 		return hwEncoder{}, false
 	}
-	candidates := []hwEncoder{
+	for _, c := range hwHevcCandidates() {
+		if needAlpha && !c.supportsAlpha {
+			continue
+		}
+		if !caps.hasEncoder(ctx, c.encoder) {
+			continue
+		}
+		if c.hwFrames && !caps.hasFilter(ctx, c.scaleFilter) {
+			continue
+		}
+		if !encoderUsable(ctx, ffmpegPath, c) {
+			continue
+		}
+		return c, true
+	}
+	return hwEncoder{}, false
+}
+
+// hwHevcCandidates is the HEVC encoder preference order.
+//
+// VAAPI/Vulkan carry a hwDevice + hwFrames so the whole decode→scale→encode
+// pipeline stays on the GPU; measured on a Radeon 890M (VCN), a 6144x3072
+// HEVC transcode runs ~1.4x realtime that way versus ~0.16x for libx265 —
+// a ~9x speedup at equal quality (PSNR 36.62 vs 36.72 dB).
+func hwHevcCandidates() []hwEncoder {
+	return []hwEncoder{
 		// VideoToolbox has no CRF: its size is controlled via rate control, so
 		// it takes no fixed -q:v here — runTranscode supplies -b:v/-maxrate/
 		// -bufsize computed from the source (see hevcRateControlArgs).
+		// It consumes SOFTWARE frames (scale_vt does not interoperate with
+		// hevc_videotoolbox), so it sets no hwDevice/hwFrames; its decode
+		// offload is wired separately in selectEncoder.
 		{encoder: "hevc_videotoolbox", args: nil},
 		{encoder: "hevc_nvenc", args: []string{"-rc", "vbr", "-cq", "21", "-preset", "p6", "-tune", "hq"}},
 		{encoder: "hevc_qsv", args: []string{"-global_quality", "21", "-preset", "slow"}},
 		{encoder: "hevc_amf", args: []string{"-quality", "balanced"}},
-		{encoder: "hevc_vaapi", args: []string{}},
-		{encoder: "hevc_vulkan", args: []string{}},
+		{
+			encoder: "hevc_vaapi",
+			// No -rc_mode: with -b:v/-maxrate/-bufsize present, VAAPI's "auto"
+			// already resolves to VBR and hits the target (measured 14.5 Mbps
+			// for a 15 Mbps request). async_depth raises in-flight parallelism;
+			// it is free when VCN is the bottleneck and helps when it is not.
+			// Deliberately NOT set: -low_power (unsupported on VCN, exits 218)
+			// and -b_depth (no measurable gain).
+			args:        []string{"-async_depth", "4"},
+			hwDevice:    "vaapi=xbvrhw:" + vaapiRenderNode(),
+			hwFrames:    true,
+			hwaccel:     "vaapi",
+			scaleFilter: "scale_vaapi",
+		},
+		{
+			encoder:     "hevc_vulkan",
+			args:        []string{},
+			hwDevice:    "vulkan=xbvrhw",
+			hwFrames:    true,
+			hwaccel:     "vulkan",
+			scaleFilter: "scale_vulkan",
+		},
 	}
-	for _, c := range candidates {
-		if needAlpha && !c.supportsAlpha {
-			continue
-		}
-		if caps.hasEncoder(ctx, c.encoder) {
-			return c, true
-		}
-	}
-	return hwEncoder{}, false
 }
+
+// vaapiRenderNode is the DRM render node VAAPI initializes against. It can be
+// overridden for hosts with several GPUs, where the first node is not the one
+// with a video engine.
+func vaapiRenderNode() string {
+	if node := os.Getenv("XBVR_VAAPI_DEVICE"); node != "" {
+		return node
+	}
+	return "/dev/dri/renderD128"
+}
+
+// encoderUsable reports whether this machine can actually OPEN the encoder,
+// by running a tiny real encode. This is the check that distinguishes "ffmpeg
+// was built with it" from "the hardware and drivers are present": NVENC
+// without libcuda and QSV without an Intel GPU are both listed by
+// `ffmpeg -encoders` yet fail at encoder open.
+//
+// The probe mirrors the real pipeline's frame handling (hardware frames go
+// through hwupload) so an encoder that cannot take our frame type is rejected
+// here rather than failing a multi-hour job. Results are cached per
+// ffmpeg-path + encoder, so the cost is one sub-second ffmpeg run per
+// encoder per process.
+func encoderUsable(ctx context.Context, ffmpegPath string, enc hwEncoder) bool {
+	ctx, span := XBVRTrace.Start(ctx, "transcoder.encoderUsable")
+	defer span.End()
+
+	key := ffmpegPath + "\x00" + enc.encoder
+	encoderProbeMu.Lock()
+	cached, ok := encoderProbeCache[key]
+	encoderProbeMu.Unlock()
+	if ok {
+		return cached
+	}
+
+	// 16x16 for two frames: large enough that every encoder accepts the
+	// dimensions, small enough to finish near-instantly.
+	args := []string{"-hide_banner", "-nostats"}
+	if enc.hwDevice != "" {
+		args = append(args, "-init_hw_device", enc.hwDevice, "-filter_hw_device", "xbvrhw")
+	}
+	args = append(args, "-f", "lavfi", "-i", "testsrc=size=160x128:rate=25:duration=0.1")
+	if enc.hwFrames {
+		args = append(args, "-vf", "format=nv12,hwupload")
+	} else {
+		args = append(args, "-vf", "format=nv12")
+	}
+	args = append(args, "-c:v", enc.encoder, "-f", "null", "-")
+
+	probeCtx, cancel := context.WithTimeout(ctx, encoderProbeTimeout)
+	defer cancel()
+	err := runFFmpeg(probeCtx, ffmpegPath, args...)
+	usable := err == nil
+	if !usable {
+		slog.InfoContext(ctx, "Hardware encoder listed but not usable on this host",
+			"encoder", enc.encoder, "error", err)
+	}
+
+	encoderProbeMu.Lock()
+	encoderProbeCache[key] = usable
+	encoderProbeMu.Unlock()
+	return usable
+}
+
+// encoderProbeTimeout bounds one encoder usability probe. A probe encodes a
+// fraction of a second of 160x128 video, so this only guards a wedged driver.
+const encoderProbeTimeout = 30 * time.Second
+
+var (
+	encoderProbeMu    sync.Mutex
+	encoderProbeCache = map[string]bool{}
+)
 
 // sourceAudioCodec ffprobes the source and returns the first audio stream's
 // codec name ("" on any failure — the caller then transcodes to AAC).
