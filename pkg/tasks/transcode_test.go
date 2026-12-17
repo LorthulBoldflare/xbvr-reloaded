@@ -8,9 +8,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Never spawn real workers during queue tests.
+	// Never spawn real workers during queue tests, and keep existing queue
+	// tests off the kvs table (they run without a migrated database).
+	// Persistence tests enable it explicitly with withQueuePersistence.
 	transcodeQueue.Lock()
 	transcodeQueue.noDispatch = true
+	transcodeQueue.noPersist = true
 	transcodeQueue.Unlock()
 	m.Run()
 }
@@ -33,6 +36,7 @@ func resetTranscodeQueueForTest() {
 	transcodeActiveMu.Lock()
 	activeTranscodes = 1_000_000 // keep the slot counter positive as simulated completions decrement it
 	transcodeActiveMu.Unlock()
+	resetQueuePersistForTest()
 }
 
 func testVariantItem(t *testing.T, fileID, scenePK uint, sceneID, device string, manual bool) transcodeItem {

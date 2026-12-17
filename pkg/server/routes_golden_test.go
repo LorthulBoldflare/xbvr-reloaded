@@ -167,6 +167,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"POST", "/api/transcoder/jobs/:id/complete"},
 	{"POST", "/api/transcoder/jobs/:id/fail"},
 	{"POST", "/api/transcoder/jobs/:id/preview"},
+	{"GET", "/api/transcoder/scene/:scene-id/file"},
 
 	// DMSResource — /file/:file-id intentionally has NO trailing-slash twin:
 	// the catch-all serves that form (gin forbids a "/" child next to a

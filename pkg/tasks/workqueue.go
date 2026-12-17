@@ -155,21 +155,33 @@ func ClaimWork(ctx context.Context, client WorkClient) (WorkJob, bool) {
 	defer span.End()
 	transcodeQueue.Lock()
 	previewQueue.Lock()
-	defer previewQueue.Unlock()
-	defer transcodeQueue.Unlock()
 
-	expireTranscodesLocked()
+	changed := expireTranscodesLocked() > 0
+
+	finish := func(job WorkJob, ok bool, changed bool) (WorkJob, bool) {
+		var snap *persistedQueue
+		if changed {
+			snap = snapshotQueueLocked()
+		}
+		previewQueue.Unlock()
+		transcodeQueue.Unlock()
+		if snap != nil {
+			persistTranscodeQueue(ctx, snap)
+		}
+		return job, ok
+	}
 
 	if job, ok := takeTranscodeLocked(ctx, client.ClientID); ok {
+		changed = true
 		noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
-		return job, true
+		return finish(job, true, changed)
 	}
 	if job, ok := takePreviewLocked(client.ClientID); ok {
 		noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
-		return job, true
+		return finish(job, true, changed)
 	}
 	noteWorker(client.ClientID, client.Version, client.FFmpegVersion, client.FFmpegPath, countClientJobsLocked(client.ClientID))
-	return WorkJob{}, false
+	return finish(WorkJob{}, false, changed)
 }
 
 // ReportProgress refreshes the lease and stores the latest percent. cancel
@@ -234,7 +246,9 @@ func CompleteTranscode(ctx context.Context, id, clientID, outputPath string) (bo
 	if lease.Cancel {
 		delete(transcodeQueue.leases, id)
 		abortTranscodeLocked(lease.Transcode)
+		snap := snapshotQueueLocked()
 		transcodeQueue.Unlock()
+		persistTranscodeQueue(ctx, snap)
 		return true, nil
 	}
 	if lease.Completing {
@@ -260,7 +274,7 @@ func CompleteTranscode(ctx context.Context, id, clientID, outputPath string) (bo
 	if err := registerTranscodeOutput(ctx, item, outputPath); err != nil {
 		if errors.Is(err, transcode.ErrOutputMismatch) {
 			transcodeQueue.Lock()
-			defer transcodeQueue.Unlock()
+			changed := false
 			if _, ok := transcodeQueue.leases[id]; ok {
 				delete(transcodeQueue.leases, id)
 				// A newer attempt may already own this path if the lease expired
@@ -268,6 +282,15 @@ func CompleteTranscode(ctx context.Context, id, clientID, outputPath string) (bo
 				os.Remove(outputPath)
 				slog.ErrorContext(ctx, "Transcode output rejected", "file", item.plan.OutFilename, "error", err)
 				failTranscodeLocked(item)
+				changed = true
+			}
+			var snap *persistedQueue
+			if changed {
+				snap = snapshotQueueLocked()
+			}
+			transcodeQueue.Unlock()
+			if snap != nil {
+				persistTranscodeQueue(ctx, snap)
 			}
 			return false, err
 		}
@@ -276,10 +299,19 @@ func CompleteTranscode(ctx context.Context, id, clientID, outputPath string) (bo
 	transcodeGeneratedCounter.Add(ctx, 1)
 
 	transcodeQueue.Lock()
-	defer transcodeQueue.Unlock()
+	changed := false
 	if _, ok := transcodeQueue.leases[id]; ok {
 		delete(transcodeQueue.leases, id)
 		doneTranscodeLocked(item)
+		changed = true
+	}
+	var snap *persistedQueue
+	if changed {
+		snap = snapshotQueueLocked()
+	}
+	transcodeQueue.Unlock()
+	if snap != nil {
+		persistTranscodeQueue(ctx, snap)
 	}
 	return false, nil
 }
@@ -305,12 +337,20 @@ func FailWork(ctx context.Context, id, clientID, errMsg string) error {
 		case strings.HasPrefix(errMsg, "skipped:"):
 			slog.InfoContext(ctx, "Transcode skipped", "file", lease.Transcode.file.Filename, "reason", errMsg)
 			doneTranscodeLocked(lease.Transcode)
+		case strings.HasPrefix(errMsg, "locked:"):
+			// Output is locked by another worker (or a crashed owner's lock
+			// has not gone stale yet). Requeue without counting a hard
+			// failure — the variant is fine, it is just busy.
+			slog.InfoContext(ctx, "Transcode output locked, requeueing", "file", lease.Transcode.file.Filename, "reason", errMsg)
+			requeueTranscodeLocked(lease.Transcode)
 		default:
 			transcodeFailedCounter.Add(ctx, 1)
 			slog.ErrorContext(ctx, "Transcode failed", "file", lease.Transcode.file.Filename, "error", errMsg)
 			failTranscodeLocked(lease.Transcode)
 		}
+		snap := snapshotQueueLocked()
 		transcodeQueue.Unlock()
+		persistTranscodeQueue(ctx, snap)
 		return nil
 	}
 	transcodeQueue.Unlock()
@@ -474,8 +514,16 @@ func SweepExpiredWork(ctx context.Context) int {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.SweepExpiredWork")
 	defer span.End()
 	transcodeQueue.Lock()
-	defer transcodeQueue.Unlock()
-	return expireTranscodesLocked()
+	n := expireTranscodesLocked()
+	var snap *persistedQueue
+	if n > 0 {
+		snap = snapshotQueueLocked()
+	}
+	transcodeQueue.Unlock()
+	if snap != nil {
+		persistTranscodeQueue(ctx, snap)
+	}
+	return n
 }
 
 func expireTranscodesLocked() int {
@@ -777,8 +825,10 @@ func clearTranscodeParks(ctx context.Context) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.clearTranscodeParks")
 	defer span.End()
 	transcodeQueue.Lock()
-	defer transcodeQueue.Unlock()
 	transcodeQueue.parked = make(map[string]transcodeItem)
+	snap := snapshotQueueLocked()
+	transcodeQueue.Unlock()
+	persistTranscodeQueue(ctx, snap)
 }
 
 func transcodeOutputReady(it transcodeItem) bool {

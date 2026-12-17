@@ -115,6 +115,10 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	config.State.Server.BoundIP = ips
 	config.SaveState(ctx)
 
+	// Restore the persisted transcode queue before the sweeper or any worker
+	// can claim; reloaded in-flight leases get a fresh heartbeat so the
+	// original worker can re-adopt on its next progress post.
+	tasks.LoadTranscodeQueue(ctx)
 	go tasks.RunWorkSweeper(ctx)
 	go tasks.EnsureLocalTranscoder(ctx)
 

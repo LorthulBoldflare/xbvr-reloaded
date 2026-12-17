@@ -9,8 +9,10 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
+	"time"
 
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/transcode"
@@ -21,6 +23,7 @@ var (
 	errUnknownJob = errors.New("unknown job")
 	errNotOwner   = errors.New("job belongs to another client")
 	errServer     = errors.New("xbvr could not store the preview")
+	errTransient  = errors.New("xbvr API temporarily unavailable")
 )
 
 type apiClient struct {
@@ -31,6 +34,18 @@ type apiClient struct {
 	ffmpegPath    string
 	ffmpegVersion string
 	http          http.Client
+	// callTimeout bounds an ordinary API call (claim, progress, complete,
+	// fail) so a hung connection cannot stall the outage grace timer forever.
+	// Preview uploads are excluded because they carry a large multipart body.
+	callTimeout time.Duration
+}
+
+// withCallTimeout applies callTimeout to ctx unless it is zero.
+func (c *apiClient) withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.callTimeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.callTimeout)
 }
 
 // progressState is per job. Workers share one apiClient, so progress cannot
@@ -71,6 +86,8 @@ func (p *progressState) snapshot() (float64, float64, string) {
 func (c *apiClient) claim(ctx context.Context) (transcode.Job, bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.claim")
 	defer span.End()
+	ctx, cancelTimeout := c.withCallTimeout(ctx)
+	defer cancelTimeout()
 	body, _ := json.Marshal(transcode.Claim{
 		ClientID:      c.clientID,
 		Version:       c.version,
@@ -95,9 +112,34 @@ func (c *apiClient) claim(ctx context.Context) (transcode.Job, bool, error) {
 	return job, true, nil
 }
 
+// sceneFile asks XBVR for the source file path a transcode job for sceneID
+// would be given. Used by -test-scene to verify path mapping and file access.
+func (c *apiClient) sceneFile(ctx context.Context, sceneID string) (transcode.SceneFile, error) {
+	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.sceneFile")
+	defer span.End()
+	ctx, cancelTimeout := c.withCallTimeout(ctx)
+	defer cancelTimeout()
+	resp, err := c.do(ctx, http.MethodGet,
+		"/api/transcoder/scene/"+url.PathEscape(sceneID)+"/file", "", nil)
+	if err != nil {
+		return transcode.SceneFile{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return transcode.SceneFile{}, statusErr(resp)
+	}
+	var f transcode.SceneFile
+	if err := json.NewDecoder(resp.Body).Decode(&f); err != nil {
+		return transcode.SceneFile{}, err
+	}
+	return f, nil
+}
+
 func (c *apiClient) progress(ctx context.Context, id string, p *progressState) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.progress")
 	defer span.End()
+	ctx, cancelTimeout := c.withCallTimeout(ctx)
+	defer cancelTimeout()
 	out, dur, speed := p.snapshot()
 	body, _ := json.Marshal(transcode.Progress{
 		ClientID:   c.clientID,
@@ -115,6 +157,8 @@ func (c *apiClient) progress(ctx context.Context, id string, p *progressState) (
 func (c *apiClient) complete(ctx context.Context, id, outputPath string) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.complete")
 	defer span.End()
+	ctx, cancelTimeout := c.withCallTimeout(ctx)
+	defer cancelTimeout()
 	body, _ := json.Marshal(transcode.Complete{
 		ClientID:   c.clientID,
 		OutputPath: outputPath,
@@ -133,18 +177,26 @@ func (c *apiClient) complete(ctx context.Context, id, outputPath string) (bool, 
 	return false, nil
 }
 
-func (c *apiClient) fail(ctx context.Context, id, message string) {
+func (c *apiClient) fail(ctx context.Context, id, message string) error {
 	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.fail")
 	defer span.End()
+	ctx, cancelTimeout := c.withCallTimeout(ctx)
+	defer cancelTimeout()
 	body, _ := json.Marshal(transcode.Fail{
 		ClientID: c.clientID,
 		Error:    message,
 	})
 	resp, err := c.do(ctx, http.MethodPost, "/api/transcoder/jobs/"+id+"/fail", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return
+		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNotFound, http.StatusForbidden:
+		// 404/403 mean there is nothing left to report on this job.
+		return nil
+	}
+	return statusErr(resp)
 }
 
 func (c *apiClient) uploadPreview(ctx context.Context, id, path string) (bool, error) {
@@ -172,7 +224,7 @@ func (c *apiClient) uploadPreview(ctx context.Context, id, path string) (bool, e
 	}
 	resp, err := c.do(ctx, http.MethodPost, "/api/transcoder/jobs/"+id+"/preview", w.FormDataContentType(), &buf)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %v", errTransient, err)
 	}
 	if resp.StatusCode == http.StatusInternalServerError {
 		resp.Body.Close()
@@ -224,7 +276,7 @@ func readCancel(resp *http.Response) (bool, error) {
 		}
 		return r.Cancel, nil
 	default:
-		return false, statusErr(resp)
+		return false, fmt.Errorf("%w: %w", errTransient, statusErr(resp))
 	}
 }
 

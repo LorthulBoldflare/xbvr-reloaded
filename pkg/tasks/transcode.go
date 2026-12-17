@@ -172,10 +172,16 @@ var transcodeQueue = struct {
 	leases            map[string]*workLease        // job UUID → leased transcode
 	parked            map[string]transcodeItem     // variant key → failed out after 3 hard errors
 	status            TranscodeQueueStatus
+	// persistRev is the monotonic snapshot revision used by the KV write
+	// guard (see snapshotQueueLocked).
+	persistRev uint64
 	// noDispatch is a test-only switch: when set, dispatchTranscodes never
 	// spawns a worker, so tests can exercise queue bookkeeping/ordering
 	// without touching the DB or ffmpeg.
 	noDispatch bool
+	// noPersist is a test-only switch: when set, queue mutations do not write
+	// the kvs blob. Existing queue tests run without a migrated database.
+	noPersist bool
 }{
 	queued:            make(map[string]bool),
 	inFlightItems:     make(map[string]transcodeItem),
@@ -346,7 +352,9 @@ func StopTranscodeGeneration(ctx context.Context) {
 	defer span.End()
 	transcodeQueue.Lock()
 	stopTranscodesLocked()
+	snap := snapshotQueueLocked()
 	transcodeQueue.Unlock()
+	persistTranscodeQueue(ctx, snap)
 }
 
 func transcodeStopRequested() bool {
@@ -415,7 +423,9 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 		}
 	}
 	if len(add) == 0 {
+		snap := snapshotQueueLocked()
 		transcodeQueue.Unlock()
+		persistTranscodeQueue(ctx, snap)
 		return 0
 	}
 	transcodeQueue.items = append(transcodeQueue.items, add...)
@@ -449,7 +459,9 @@ func enqueueTranscodes(ctx context.Context, items []transcodeItem, front bool) i
 		transcodeQueue.status.Remaining += len(add)
 		transcodeQueue.status.Running = true
 	}
+	snap := snapshotQueueLocked()
 	transcodeQueue.Unlock()
+	persistTranscodeQueue(ctx, snap)
 
 	// Try to start work immediately; in-flight completions also re-dispatch.
 	dispatchTranscodes(ctx)
@@ -498,7 +510,9 @@ func transcodeOne(ctx context.Context, it transcodeItem) {
 				transcodeQueue.status.Remaining = 0
 			}
 		}
+		snap := snapshotQueueLocked()
 		transcodeQueue.Unlock()
+		persistTranscodeQueue(ctx, snap)
 
 		// Free the concurrency slot…
 		transcodeActiveMu.Lock()
@@ -642,6 +656,37 @@ func EnqueueTranscodeOnMatch(ctx context.Context, scene models.Scene, file model
 type transcodeCandidate struct {
 	scene models.Scene
 	file  models.File
+}
+
+// SceneTranscodeSource returns the file a transcode job for the scene would
+// be given: the largest non-transcode video file, falling back to the largest
+// video file when the scene only has transcoded variants. Used by the
+// transcoder's -test-scene diagnostic to verify path mapping and file access
+// without queueing work.
+func SceneTranscodeSource(ctx context.Context, scene models.Scene) (models.File, error) {
+	ctx, span := XBVRTrace.Start(ctx, "tasks.SceneTranscodeSource")
+	defer span.End()
+	db, _ := models.GetDB(ctx)
+	files, err := gorm.G[models.File](db).
+		Where("scene_id = ? AND type = ?", scene.ID, "video").
+		Order("size DESC").
+		Find(ctx)
+	if err != nil {
+		return models.File{}, err
+	}
+	var fallback *models.File
+	for i := range files {
+		if !strings.HasPrefix(files[i].Filename, TranscodeOutputPrefix) {
+			return files[i], nil
+		}
+		if fallback == nil {
+			fallback = &files[i]
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return models.File{}, fmt.Errorf("scene %s has no video files", scene.SceneID)
 }
 
 // transcodeCandidates collects the largest non-transcode red/orange video

@@ -2,9 +2,13 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/xbapps/xbvr/pkg/models"
 	. "github.com/xbapps/xbvr/pkg/otel"
 	"github.com/xbapps/xbvr/pkg/tasks"
 	"github.com/xbapps/xbvr/pkg/transcode"
@@ -22,6 +26,47 @@ func (i TranscoderResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.POST("/jobs/:id/complete", i.complete)
 	r.POST("/jobs/:id/fail", i.fail)
 	r.POST("/jobs/:id/preview", i.preview)
+	r.GET("/scene/:scene-id/file", i.sceneFile)
+}
+
+// sceneFile answers the source file path a transcode job for the scene would
+// use. The transcoder's -test-scene diagnostic calls it to check its directory
+// mapping and file access against the real filesystem.
+func (i TranscoderResource) sceneFile(c *gin.Context) {
+	ctx := c.Request.Context()
+	ctx, span := XBVRTrace.Start(ctx, "api.TranscoderResource.sceneFile")
+	defer span.End()
+	sceneID := c.Param("scene-id")
+	var scene models.Scene
+	var err error
+	if strings.Contains(sceneID, "-") {
+		err = scene.GetIfExist(ctx, sceneID)
+	} else {
+		n, perr := strconv.ParseUint(sceneID, 10, 64)
+		if perr != nil {
+			APIError(c, http.StatusBadRequest, fmt.Errorf("invalid scene id %q", sceneID))
+			return
+		}
+		err = scene.GetIfExistByPK(ctx, uint(n))
+	}
+	if err != nil || scene.ID == 0 {
+		APIError(c, http.StatusNotFound, fmt.Errorf("scene not found: %s", sceneID))
+		return
+	}
+	file, err := tasks.SceneTranscodeSource(ctx, scene)
+	if err != nil {
+		APIError(c, http.StatusNotFound, err)
+		return
+	}
+	c.JSON(http.StatusOK, transcode.SceneFile{
+		SceneID:  scene.SceneID,
+		FileID:   file.ID,
+		Filename: file.Filename,
+		Path:     file.GetPath(ctx),
+		Size:     file.Size,
+		Width:    file.VideoWidth,
+		Height:   file.VideoHeight,
+	})
 }
 
 func (i TranscoderResource) claim(c *gin.Context) {

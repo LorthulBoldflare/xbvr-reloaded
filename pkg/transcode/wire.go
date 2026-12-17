@@ -60,3 +60,17 @@ type Fail struct {
 type Cancel struct {
 	Cancel bool `json:"cancel"`
 }
+
+// SceneFile is the response of GET /api/transcoder/scene/:scene-id/file. It
+// carries the file path a transcode job for the scene would be given, so a
+// worker can verify its directory mapping and file access with -test-scene
+// without queueing any work.
+type SceneFile struct {
+	SceneID  string `json:"scene_id"`
+	FileID   uint   `json:"file_id"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+}
