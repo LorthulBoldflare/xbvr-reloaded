@@ -183,7 +183,7 @@ func TestHwHevcCandidatesPreferenceOrder(t *testing.T) {
 
 	// Full-GPU encoders must carry a device AND a matching scale filter;
 	// one without the other produces an invalid command line.
-	for _, name := range []string{"hevc_vaapi", "hevc_vulkan"} {
+	for _, name := range []string{"hevc_nvenc", "hevc_vaapi", "hevc_vulkan"} {
 		c := byName[name]
 		if !c.hwFrames {
 			t.Fatalf("%s should use hardware frames", name)
@@ -193,8 +193,20 @@ func TestHwHevcCandidatesPreferenceOrder(t *testing.T) {
 		}
 	}
 
+	// NVENC runs through CUDA: NVDEC + scale_cuda and p010le for 10-bit.
+	nv := byName["hevc_nvenc"]
+	if nv.hwaccel != "cuda" || nv.scaleFilter != "scale_cuda" || !strings.Contains(nv.hwDevice, "cuda") {
+		t.Fatalf("hevc_nvenc must use the CUDA full-GPU pipeline, got %+v", nv)
+	}
+	if nv.hwTenBitFormat != "p010le" {
+		t.Fatalf("hevc_nvenc 10-bit format = %q, want p010le", nv.hwTenBitFormat)
+	}
+	if va := byName["hevc_vaapi"]; va.hwTenBitFormat != "" {
+		t.Fatalf("hevc_vaapi should keep the default p010 10-bit format, got %q", va.hwTenBitFormat)
+	}
+
 	// Software-frame HW encoders must NOT request a GPU chain.
-	for _, name := range []string{"hevc_nvenc", "hevc_qsv", "hevc_amf"} {
+	for _, name := range []string{"hevc_qsv", "hevc_amf"} {
 		if c := byName[name]; c.hwFrames {
 			t.Fatalf("%s is wired as a software-frame encoder; hwFrames must be false", name)
 		}
@@ -227,8 +239,8 @@ func TestSelectEncoderHWPipelineFormats(t *testing.T) {
 		{"vaapi-10bit", hwEncoder{encoder: "hevc_vaapi", hwDevice: "vaapi=xbvrhw:/dev/dri/renderD128", hwFrames: true, hwaccel: "vaapi", scaleFilter: "scale_vaapi"}, true, "p010", "main10", true},
 		{"videotoolbox-8bit", hwEncoder{encoder: "hevc_videotoolbox"}, false, "nv12", "main", false},
 		{"videotoolbox-10bit", hwEncoder{encoder: "hevc_videotoolbox"}, true, "p010le", "main10", false},
-		{"nvenc-8bit", hwEncoder{encoder: "hevc_nvenc"}, false, "yuv420p", "main", false},
-		{"nvenc-10bit", hwEncoder{encoder: "hevc_nvenc"}, true, "yuv420p10le", "main10", false},
+		{"nvenc-8bit", hwEncoder{encoder: "hevc_nvenc", hwDevice: "cuda=xbvrhw", hwFrames: true, hwaccel: "cuda", scaleFilter: "scale_cuda", hwTenBitFormat: "p010le"}, false, "nv12", "main", true},
+		{"nvenc-10bit", hwEncoder{encoder: "hevc_nvenc", hwDevice: "cuda=xbvrhw", hwFrames: true, hwaccel: "cuda", scaleFilter: "scale_cuda", hwTenBitFormat: "p010le"}, true, "p010le", "main10", true},
 	}
 
 	for _, c := range cases {
