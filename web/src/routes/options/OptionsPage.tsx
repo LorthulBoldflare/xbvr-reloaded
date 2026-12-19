@@ -16,7 +16,6 @@ const FunscriptsSection = lazySection(() => import('./sections/FunscriptsSection
 const ImportExportSection = lazySection(() => import('./sections/ImportExportSection'), 'ImportExportSection')
 const AuthenticationSection = lazySection(() => import('./sections/AuthenticationSection'), 'AuthenticationSection')
 const PlayersSection = lazySection(() => import('./sections/PlayersSection'), 'PlayersSection')
-const DlnaSection = lazySection(() => import('./sections/DlnaSection'), 'DlnaSection')
 const WebUiSection = lazySection(() => import('./sections/WebUiSection'), 'WebUiSection')
 const AdvancedSection = lazySection(() => import('./sections/AdvancedSection'), 'AdvancedSection')
 
@@ -46,7 +45,6 @@ const GROUPS: { name: string; sections: { id: string; label: string; component: 
     sections: [
       { id: 'authentication', label: 'Authentication', component: () => <AuthenticationSection /> },
       { id: 'players', label: 'Players', component: () => <PlayersSection /> },
-      { id: 'dlna', label: 'DLNA', component: () => <DlnaSection /> },
       { id: 'web', label: 'Web UI', component: () => <WebUiSection /> },
       { id: 'advanced', label: 'Advanced', component: () => <AdvancedSection /> }
     ]

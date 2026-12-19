@@ -7,7 +7,6 @@
 - Automatically match title, tags, cast, cover image, and more to your videos
 - Native and aggregator-backed scrapers for major VR studios; see **Options → Scrapers** for the current installed list
 - Directly supports DeoVR and HereSphere VR players via API
-- Built-in DLNA streaming server compatible with popular VR players (Pigasus, Skybox, Mobile Station VR)
 - A modern React UI with embedded WebXR playback and light/dark themes; the classic Vue UI can be included in legacy builds
 - Browse your content by cast, site, tags, and release date
 - Available for Windows, macOS, Linux (including ARM builds for RaspberryPi)
@@ -20,7 +19,6 @@ XBVR Reloaded is a fork of [XBVR](https://github.com/xbapps/xbvr), currently und
 |---------|:----:|:-------------:|----------------------|
 | Scene scrapers for major VR sites | ✅ | ✅ | No difference |
 | DeoVR / HereSphere player API support | ✅ | ✅ | No difference |
-| Built-in DLNA streaming server | ✅ | ✅ | No difference |
 | Content bundle backup & restore | ✅ | ✅ | No difference |
 | **Correct file creation dates on macOS** | ❌ | ✅ | XBVR trusted the filesystem birth time blindly and could store epoch dates (1 Jan 1970) on macOS; Reloaded validates the birth time, falls back to the modification time, and repairs previously stored bad timestamps on rescan |
 | Video preview generation | 🟡 | ✅ | XBVR's pipeline is rudimentary; Reloaded adds a proper job queue with live progress and stop control, GPU hardware acceleration (NVENC, QSV, VAAPI, AMF, Vulkan; VideoToolbox opt-in), and deletion of individual scene previews |
@@ -30,7 +28,7 @@ XBVR Reloaded is a fork of [XBVR](https://github.com/xbapps/xbvr), currently und
 | Scene metadata sync & smarter matching | 🟡 | ✅ | Duration sorting support in metadata sync and apostrophe-tolerant title matching |
 | Scene sorting options | 🟡 | ✅ | Reloaded adds duration sorting, with unknown durations always last. "File added date" uses the oldest existing video/script file creation time, while `file_added_desc/asc` rank scenes by the newest video file creation time with fileless scenes last; `file_added_desc` is the modern UI default |
 | SSRF protection on outbound URLs | ❌ | ✅ | User-supplied URLs are validated at config and request time; scraped outbound URLs are sanitized and secrets masked in the UI |
-| Server & protocol hardening | ❌ | ✅ | HTTP server, session handling, DLNA/UPnP/SSDP services, and binary downloads hardened; session management was centralized with structured request-based auth/audit logging |
+| Server & protocol hardening | ❌ | ✅ | HTTP server, session handling, and binary downloads hardened; session management was centralized with structured request-based auth/audit logging |
 | Database & UI performance | ❌ | ✅ | Connection pooling, query batching, index/auth state caching, additional DB indexes, and route-level code splitting, plus actor-list rating aggregation limited to the current page and image-proxy disk-cache bypass for transient contexts |
 | Self-contained binary | ❌ | ✅ | Release migration data is bundled into the binary via `go:embed` |
 | **Modern React web UI** | ❌ | ✅ | A modern UI at `/web/` (React 18 + TypeScript + Tailwind) with a collapsible sidebar, full-page scene details and Edit mode, tile actions, unmatched files in the scene grid, and keyboard shortcuts for scene and actor workflows. The classic UI at `/ui/` is optional and requires a `legacy_ui` build |
@@ -56,7 +54,7 @@ Once launched, open the modern UI at `http://127.0.0.1:9999/web/`.
 
 Go to **Options → Scrapers**, enable the desired sites, and select **Run enabled scrapers** to populate the scene metadata library. Go to **Options → Storage**, add each folder containing media, and then select **Rescan all folders**.
 
-When scanning is complete, your media is available in the web UI and through the DLNA server. DeoVR and HereSphere can use `http://<server>:9999/deovr` and `http://<server>:9999/heresphere`; player credentials are configured under **Options → Authentication**.
+When scanning is complete, your media is available in the web UI. DeoVR and HereSphere can use `http://<server>:9999/deovr` and `http://<server>:9999/heresphere`; player credentials are configured under **Options → Authentication**.
 
 Enjoy!
 

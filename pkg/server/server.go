@@ -88,15 +88,6 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 
 	slog.InfoContext(ctx, "XBVR starting", "version", version, "build_date", date)
 
-	// DMS
-	if config.Config.Interfaces.DLNA.Enabled {
-		go func() {
-			ctx, span := DetachedSpan(ctx, "server.startDMS")
-			defer span.End()
-			tasks.StartDMS(ctx)
-		}()
-	}
-
 	// DeoVR remote
 	go session.DeoRemote(ctx)
 
@@ -114,7 +105,6 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 	}
 
 	// Prepare state
-	tasks.UpdateState(ctx)
 	config.State.Server.BoundIP = ips
 	config.SaveState(ctx)
 
@@ -185,8 +175,8 @@ func buildRouter(ctx context.Context, version string) *gin.Engine {
 
 	gzipMw := gzip.Gzip(gzip.DefaultCompression)
 
-	// API endpoints. apiAuthMiddleware self-exempts /api/dms/; the DMS group
-	// is registered separately so streaming responses skip gzip.
+	// API endpoints. apiAuthMiddleware self-exempts /api/dms/; the legacy-named
+	// media group is registered separately so streaming responses skip gzip.
 	telemetryG := r.Group("/api/telemetry", telemetryBodyLimitMiddleware, apiAuthMiddleware, gzipMw)
 	api.TelemetryResource{}.RegisterRoutes(telemetryG)
 

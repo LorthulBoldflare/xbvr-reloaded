@@ -116,12 +116,6 @@ func parseIgnoreReleasedBefore(ctx context.Context, s string) time.Time {
 type RequestSaveOptionsFunscripts struct {
 	ScrapeFunscripts bool `json:"scrapeFunscripts"`
 }
-type RequestSaveOptionsDLNA struct {
-	Enabled      bool     `json:"enabled"`
-	ServiceName  string   `json:"name"`
-	ServiceImage string   `json:"image"`
-	AllowedIP    []string `json:"allowedIp"`
-}
 
 type RequestSaveOptionsDeoVR struct {
 	Enabled                 bool   `json:"enabled"`
@@ -309,7 +303,6 @@ func (i ConfigResource) RegisterRoutes(g *gin.RouterGroup) {
 	r.DELETE("/storage/:storage-id", i.removeStorage)
 
 	// Interface options
-	r.PUT("/interface/dlna", i.saveOptionsDLNA)
 	r.PUT("/interface/deovr", i.saveOptionsDeoVR)
 	r.PUT("/interface/web", i.saveOptionsWeb)
 	r.PUT("/interface/advanced", i.saveOptionsAdvanced)
@@ -955,11 +948,6 @@ func (i ConfigResource) getState(c *gin.Context) {
 	defer span.End()
 	var out GetStateResponse
 
-	// Only update DLNA state if not migrating to avoid constant DB writes
-	if !config.State.Migration.IsRunning {
-		tasks.UpdateState(ctx)
-	}
-
 	out.Config = config.Config
 	config.RedactSecrets(ctx, &out.Config)
 	out.CurrentState = config.State
@@ -1131,35 +1119,6 @@ func (i ConfigResource) deleteTranscodeCache(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, out)
-}
-
-func (i ConfigResource) saveOptionsDLNA(c *gin.Context) {
-	ctx := c.Request.Context()
-	ctx, span := XBVRTrace.Start(ctx, "api.ConfigResource.saveOptionsDLNA")
-	defer span.End()
-	var r RequestSaveOptionsDLNA
-	err := c.ShouldBindJSON(&r)
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
-		return
-	}
-
-	config.Config.Interfaces.DLNA.Enabled = r.Enabled
-	config.Config.Interfaces.DLNA.ServiceName = r.ServiceName
-	config.Config.Interfaces.DLNA.ServiceImage = r.ServiceImage
-	config.Config.Interfaces.DLNA.AllowedIP = r.AllowedIP
-	config.SaveConfig(ctx)
-
-	if tasks.IsDMSStarted(ctx) {
-		tasks.StopDMS(ctx)
-		time.Sleep(1 * time.Second)
-	}
-
-	if r.Enabled {
-		tasks.StartDMS(ctx)
-	}
-
-	c.JSON(http.StatusOK, r)
 }
 
 func (i ConfigResource) saveOptionsPreviews(c *gin.Context) {

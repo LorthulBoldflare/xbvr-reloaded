@@ -97,7 +97,7 @@ var expectedRoutes = []struct{ method, path string }{
 	{"POST", "/api/options/site/save_match_params"},
 	{"GET", "/api/options/storage"}, {"POST", "/api/options/storage"},
 	{"PUT", "/api/options/storage"}, {"DELETE", "/api/options/storage/:storage-id"},
-	{"PUT", "/api/options/interface/dlna"}, {"PUT", "/api/options/interface/deovr"},
+	{"PUT", "/api/options/interface/deovr"},
 	{"PUT", "/api/options/interface/web"}, {"PUT", "/api/options/interface/advanced"},
 	{"PUT", "/api/options/funscripts"}, {"GET", "/api/options/funscripts/count"},
 	{"DELETE", "/api/options/cache/reset/:cache"},

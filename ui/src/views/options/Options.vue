@@ -24,7 +24,6 @@
           </b-menu-list>
           <b-menu-list :label="$t('Interfaces')">
             <b-menu-item :label="$t('Players')" :active="active==='interface_deovr'" @click="setActive('interface_deovr')"/>
-            <b-menu-item :label="$t('DLNA')" :active="active==='interface_dlna'" @click="setActive('interface_dlna')"/>
             <b-menu-item :label="$t('Web UI')" :active="active==='interface_web'" @click="setActive('interface_web')"/>
             <b-menu-item :label="$t('Advanced')" :active="active==='interface_advanced'" @click="setActive('interface_advanced')"/>
           </b-menu-list>
@@ -42,7 +41,6 @@
         <Funscripts v-show="active==='funscripts'"/>
         <SceneDataImportExport v-show="active==='data-import-export'"/>
         <InterfaceWeb v-show="active==='interface_web'"/>
-        <InterfaceDLNA v-show="active==='interface_dlna'"/>
         <InterfaceDeoVR v-show="active==='interface_deovr'"/>
         <InterfaceAdvanced v-show="active==='interface_advanced'"/>
         <SceneMatchParams v-if="showMatchParamsOverlay"/>
@@ -59,7 +57,6 @@ import SceneDataScrapers from './sections/OptionsSceneDataScrapers'
 import SceneCreate from './sections/OptionsSceneCreate'
 import Funscripts from './sections/Funscripts'
 import SceneDataImportExport from './sections/OptionsSceneDataImportExport'
-import InterfaceDLNA from './sections/InterfaceDLNA.vue'
 import Cache from './sections/Cache.vue'
 import Previews from './sections/Previews.vue'
 import Schedules from './sections/Schedules.vue'
@@ -68,7 +65,7 @@ import InterfaceAdvanced from './sections/InterfaceAdvanced.vue'
 import SceneMatchParams from './overlays/SceneMatchParams.vue'
 
 export default {
-  components: { Storage, SceneDataScrapers, SceneCreate, Funscripts, SceneDataImportExport, InterfaceWeb, InterfaceDLNA, InterfaceDeoVR, Cache, Previews, Schedules, InterfaceAdvanced,SceneMatchParams },
+  components: { Storage, SceneDataScrapers, SceneCreate, Funscripts, SceneDataImportExport, InterfaceWeb, InterfaceDeoVR, Cache, Previews, Schedules, InterfaceAdvanced,SceneMatchParams },
   data: function () {
     return {
       active: 'storage'

@@ -459,7 +459,6 @@ export interface ObjectConfig {
   funscripts: { scrapeFunscripts: boolean }
   vendor: { tpdb: { apiToken: string } }
   interfaces: {
-    dlna: { enabled: boolean; serviceName: string; serviceImage: string; allowedIp: string[] }
     deovr: {
       enabled: boolean
       auth_enabled: boolean
@@ -511,7 +510,6 @@ export interface ObjectState {
   server: { bound_ip: string[] }
   migration: { is_running: boolean; current: string; total: number; progress: number; message: string }
   web: WebOptions
-  dlna: { running: boolean; images: string[]; recentIp: string[] }
   cacheSize: { images: number; previews: number; searchIndex: number }
 }
 

@@ -1,6 +1,6 @@
 # XBVR — Agent Guide
 
-XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving the embedded React UI, an optional legacy Vue UI, and player/DLNA APIs.
+XBVR is a VR video library manager: Go backend (`main.go` → `pkg/`) serving the embedded React UI, an optional legacy Vue UI, and player/media APIs.
 
 ## External File Loading
 

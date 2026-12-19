@@ -103,12 +103,6 @@ type ObjectConfig struct {
 		} `json:"tpdb"`
 	} `json:"vendor"`
 	Interfaces struct {
-		DLNA struct {
-			Enabled      bool     `default:"true" json:"enabled"`
-			ServiceName  string   `default:"XBVR" json:"serviceName"`
-			ServiceImage string   `default:"default" json:"serviceImage"`
-			AllowedIP    []string `default:"[]" json:"allowedIp"`
-		} `json:"dlna"`
 		DeoVR struct {
 			Enabled        bool   `default:"true" json:"enabled"`
 			AuthEnabled    bool   `default:"false" json:"auth_enabled"`
@@ -267,7 +261,6 @@ type ObjectConfig struct {
 
 var (
 	Config                   ObjectConfig
-	RecentIPAddresses        []string
 	ForbiddenVideoExtensions = []string{".funscript", ".cmscript", ".hsp", ".srt", ".ssa", ".ass"}
 	DefaultVideoExtensions   = []string{".mp4", ".avi", ".wmv", ".mpeg4", ".mov", ".mkv"}
 )
@@ -361,5 +354,4 @@ func RedactSecrets(ctx context.Context, c *ObjectConfig) {
 
 func init() {
 	defaults.Set(&Config)
-	RecentIPAddresses = []string{}
 }

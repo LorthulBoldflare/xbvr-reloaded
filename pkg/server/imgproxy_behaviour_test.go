@@ -94,7 +94,7 @@ func TestImageProxyBehaviourLivePositive(t *testing.T) {
 		width       int
 		height      int
 	}{
-		{"scene cover 700x (SceneCard/ScenePage/HereSphere/DLNA/FuckPassVR)",
+		{"scene cover 700x (SceneCard/ScenePage/HereSphere/FuckPassVR)",
 			"/img/scene-beh-cover/700x/https:/placehold.co/1400x800.png?text=Scene+Cover", "image/", 700, 400},
 		{"scene card 120x (QuickFind/SceneMatch/MatchSceneModal)",
 			"/img/scene-beh-cover/120x/https:/placehold.co/600x400.png?text=Card", "image/", 120, 80},

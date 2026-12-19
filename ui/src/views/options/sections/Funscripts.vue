@@ -15,9 +15,6 @@
           {{$t('Here you can download a ZIP file containing a funscript for each scripted scene. The file names include scene title and scene id, as expected by DeoVR. If a scene has multiple scripts you can choose a preferred script in the scene details view. Otherwise, the most recently added script is chosen.')}}
         </p>
         <p class="card-text">
-          {{ $t("Note that the filenames are not compatible with DLNA.") }}
-        </p>
-        <p class="card-text">
           {{
             $t(
               "To use this export with DeoVR: Unzip and put the files in the Interactive folder on your device."

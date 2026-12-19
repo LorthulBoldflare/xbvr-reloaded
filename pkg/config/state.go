@@ -43,11 +43,6 @@ type ObjectState struct {
 		ActorCardAspectRatio string `json:"actorCardAspectRatio"`
 		ActorCardScaleToFit  bool   `json:"actorCardScaleToFit"`
 	} `json:"web"`
-	DLNA struct {
-		Running  bool     `json:"running"`
-		Images   []string `json:"images"`
-		RecentIP []string `json:"recentIp"`
-	} `json:"dlna"`
 	CacheSize struct {
 		Images      int64 `json:"images"`
 		Previews    int64 `json:"previews"`

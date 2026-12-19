@@ -9,7 +9,6 @@ import files from './files'
 import remote from './remote'
 import optionsStorage from './optionsStorage'
 import optionsWeb from './optionsWeb'
-import optionsDLNA from './optionsDLNA'
 import optionsDeoVR from './optionsDeoVR'
 import optionsSites from './optionsSites'
 import optionsPreviews from './optionsPreviews'
@@ -29,7 +28,6 @@ export default new Vuex.Store({
     files,
     remote,
     optionsStorage,
-    optionsDLNA,
     optionsDeoVR,
     optionsWeb,
     optionsSites,
