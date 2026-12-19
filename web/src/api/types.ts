@@ -454,6 +454,7 @@ export interface ObjectConfig {
     useAltSrcInScriptFilters: boolean
     autoLimitScraping: boolean
     ignoreReleasedBefore: string
+    backupRetentionDays: number
   }
   funscripts: { scrapeFunscripts: boolean }
   vendor: { tpdb: { apiToken: string } }

@@ -3,11 +3,14 @@ package backup
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -90,5 +93,72 @@ func TestBackupSQLiteCreateListDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(fileOf(info.Name)); !os.IsNotExist(err) {
 		t.Errorf("backup still present after delete: %v", err)
+	}
+}
+
+func TestCleanupRemovesExpiredBackupsOnly(t *testing.T) {
+	prevDir := common.BackupDir
+	common.BackupDir = t.TempDir()
+	t.Cleanup(func() { common.BackupDir = prevDir })
+
+	oldTime := time.Now().Add(-8 * 24 * time.Hour)
+	recentTime := time.Now().Add(-1 * time.Hour)
+	writeAged := func(name string, at time.Time) string {
+		t.Helper()
+		path := filepath.Join(common.BackupDir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	oldBackup := writeAged("xbvr-backup-20200101T000000Z.db", oldTime)
+	oldSQL := writeAged("xbvr-backup-20200102T000000Z.sql", oldTime)
+	recentBackup := writeAged("xbvr-backup-20261218T000000Z.db", recentTime)
+	// Files not matching the backup naming pattern must never be removed.
+	unrelated := writeAged("notes.txt", oldTime)
+
+	n, err := Cleanup(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("removed %d backups, want 2", n)
+	}
+	for _, gone := range []string{oldBackup, oldSQL} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expired backup still present: %s", gone)
+		}
+	}
+	for _, kept := range []string{recentBackup, unrelated} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("file should be kept: %s (%v)", kept, err)
+		}
+	}
+
+	// 0 (Never) disables cleanup.
+	stillOld := writeAged("xbvr-backup-20190101T000000Z.db", oldTime)
+	n, err = Cleanup(context.Background(), 0)
+	if err != nil || n != 0 {
+		t.Fatalf("Cleanup(0) = %d, %v; want 0, nil", n, err)
+	}
+	if _, err := os.Stat(stillOld); err != nil {
+		t.Errorf("Cleanup(0) removed a file: %v", err)
+	}
+}
+
+func TestIsValidRetentionDays(t *testing.T) {
+	for _, d := range RetentionPeriods {
+		if !IsValidRetentionDays(d) {
+			t.Errorf("%d should be valid", d)
+		}
+	}
+	for _, d := range []int{-1, 2, 5, 365} {
+		if IsValidRetentionDays(d) {
+			t.Errorf("%d should be invalid", d)
+		}
 	}
 }

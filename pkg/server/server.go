@@ -56,6 +56,9 @@ func StartServer(ctx context.Context, version, commit, branch, date string) {
 		FatalExit(ctx, 1)
 	}
 	slog.InfoContext(ctx, "Pre-migration database backup created")
+	if _, err := backup.Cleanup(ctx, config.Config.Advanced.BackupRetentionDays); err != nil {
+		slog.WarnContext(ctx, "Failed to clean up old database backups", "error", err)
+	}
 
 	// Apply every migration before serving anything. The API and webserver must
 	// never accept traffic until the schema is fully migrated, so this runs

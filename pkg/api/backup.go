@@ -2,11 +2,13 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xbapps/xbvr/pkg/backup"
+	"github.com/xbapps/xbvr/pkg/config"
 	. "github.com/xbapps/xbvr/pkg/otel"
 )
 
@@ -46,6 +48,9 @@ func (i BackupResource) createBackup(c *gin.Context) {
 	if err != nil {
 		APIError(c, http.StatusInternalServerError, err)
 		return
+	}
+	if _, err := backup.Cleanup(ctx, config.Config.Advanced.BackupRetentionDays); err != nil {
+		slog.WarnContext(ctx, "Failed to clean up old database backups", "error", err)
 	}
 	c.JSON(http.StatusOK, info)
 }

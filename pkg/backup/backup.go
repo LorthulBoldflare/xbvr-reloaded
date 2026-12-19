@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,6 +184,59 @@ func Delete(ctx context.Context, name string) (retErr error) {
 		return errors.New("invalid backup name")
 	}
 	return os.Remove(fileOf(name))
+}
+
+// RetentionPeriods lists the selectable automatic-backup cleanup periods in
+// days. 0 disables automatic cleanup ("Never").
+var RetentionPeriods = []int{0, 1, 3, 7, 14, 30, 90}
+
+// IsValidRetentionDays reports whether days is a selectable cleanup period.
+func IsValidRetentionDays(days int) bool {
+	for _, d := range RetentionPeriods {
+		if d == days {
+			return true
+		}
+	}
+	return false
+}
+
+// Cleanup removes app-created backup files older than retentionDays.
+// retentionDays <= 0 disables cleanup. Only files matching this package's
+// backup naming pattern are considered, so unrelated files in BackupDir are
+// never touched. Returns the number of files removed.
+func Cleanup(ctx context.Context, retentionDays int) (retCount int, retErr error) {
+	ctx, span := XBVRTrace.Start(ctx, "backup.Cleanup")
+	defer span.End()
+	defer func() {
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, "error")
+		}
+	}()
+	if retentionDays <= 0 {
+		return 0, nil
+	}
+	backups, err := List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	var errs []error
+	removed := 0
+	for _, b := range backups {
+		if !b.CreatedAt.Before(cutoff) {
+			continue
+		}
+		if err := Delete(ctx, b.Name); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", b.Name, err))
+			continue
+		}
+		removed++
+	}
+	if removed > 0 {
+		slog.InfoContext(ctx, "Removed expired database backups", "removed", removed, "retention_days", retentionDays)
+	}
+	return removed, errors.Join(errs...)
 }
 
 func infoOf(name, driver string) (BackupInfo, error) {

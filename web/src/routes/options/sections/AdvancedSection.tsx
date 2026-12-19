@@ -15,6 +15,16 @@ import { Toggle } from '../../../components/Toggle'
 import { ListEditor } from '../../../components/ListEditor'
 import { SectionCard, Field, SaveButton, btnCls, btnPrimaryCls, inputCls } from '../common'
 
+const BACKUP_RETENTION_OPTIONS = [
+  { value: 1, label: '1 day' },
+  { value: 3, label: '3 days' },
+  { value: 7, label: '7 days' },
+  { value: 14, label: '14 days' },
+  { value: 30, label: '30 days' },
+  { value: 90, label: '90 days' },
+  { value: 0, label: 'Never delete' }
+]
+
 // Advanced: scene-details switches, actor scraping settings, custom sites,
 // alternate-site linking, scraper proxy, per-domain cookies/headers.
 export function AdvancedSection() {
@@ -58,6 +68,15 @@ export function AdvancedSection() {
     onSuccess: () => {
       toast.success('Backup deleted')
       queryClient.invalidateQueries({ queryKey: ['backups'] })
+    }
+  })
+  const saveBackupRetention = useMutation({
+    mutationFn: (days: number) => api.put('/options/interface/advanced', { ...(form ?? {}), backupRetentionDays: days }),
+    onSuccess: (_data, days) => {
+      setForm((f) => (f ? { ...f, backupRetentionDays: days } : f))
+      toast.success('Backup cleanup updated')
+      queryClient.invalidateQueries({ queryKey: ['backups'] })
+      queryClient.invalidateQueries({ queryKey: ['optionsState'] })
     }
   })
 
@@ -374,8 +393,27 @@ export function AdvancedSection() {
           </button>
         }
       >
+        <div className="mb-3 max-w-md">
+          <Field
+            label="Delete backups older than"
+            hint="Applies automatically when backups are created, hourly, and immediately when changed here."
+          >
+            <select
+              value={form.backupRetentionDays ?? 7}
+              onChange={(e) => saveBackupRetention.mutate(Number(e.target.value))}
+              disabled={saveBackupRetention.isPending}
+              className={inputCls}
+            >
+              {BACKUP_RETENTION_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
         <p className="mb-3 text-xs text-muted">
-          Full database snapshots, created automatically before the startup migrations run. Delete old ones to free space.
+          Full database snapshots, created automatically before the startup migrations run. Older ones are removed automatically according to the selected period.
         </p>
         {!backups || backups.length === 0 ? (
           <div className="text-xs text-muted">No backups yet.</div>

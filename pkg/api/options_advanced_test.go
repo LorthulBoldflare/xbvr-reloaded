@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 )
@@ -119,5 +122,59 @@ func TestSaveOptionsAdvancedDateFormats(t *testing.T) {
 				t.Errorf("PublicURL = %q, want %q", config.Config.Server.PublicURL, wantPublic)
 			}
 		})
+	}
+}
+
+func TestSaveOptionsAdvancedBackupRetention(t *testing.T) {
+	setupAdvancedSaveDB(t)
+
+	origAdvanced := config.Config.Advanced
+	t.Cleanup(func() { config.Config.Advanced = origAdvanced })
+	prevDir := common.BackupDir
+	common.BackupDir = t.TempDir()
+	t.Cleanup(func() { common.BackupDir = prevDir })
+
+	// Absent field (old UI payload) must leave the stored value unchanged.
+	config.Config.Advanced.BackupRetentionDays = 14
+	rec := saveAdvanced(t, `{"stashApiKey":"","ignoreReleasedBefore":""}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("absent field: status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := config.Config.Advanced.BackupRetentionDays; got != 14 {
+		t.Fatalf("absent field changed retention to %d", got)
+	}
+
+	// Old backup that should be pruned when lowering the period to 1 day.
+	oldPath := filepath.Join(common.BackupDir, "xbvr-backup-20200101T000000Z.db")
+	if err := os.WriteFile(oldPath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid period is rejected before mutating config.
+	rec = saveAdvanced(t, `{"stashApiKey":"","ignoreReleasedBefore":"","backupRetentionDays":2}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid retention: status = %d, want 400", rec.Code)
+	}
+	if got := config.Config.Advanced.BackupRetentionDays; got != 14 {
+		t.Fatalf("invalid save changed retention to %d", got)
+	}
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("invalid save should not delete backups: %v", err)
+	}
+
+	// Changing to 1 day persists and prunes the old backup immediately.
+	rec = saveAdvanced(t, `{"stashApiKey":"","ignoreReleasedBefore":"","backupRetentionDays":1}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid retention: status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := config.Config.Advanced.BackupRetentionDays; got != 1 {
+		t.Fatalf("retention = %d, want 1", got)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("old backup should have been pruned: %v", err)
 	}
 }

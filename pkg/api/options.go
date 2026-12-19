@@ -25,6 +25,7 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
+	"github.com/xbapps/xbvr/pkg/backup"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -88,6 +89,9 @@ type RequestSaveOptionsAdvanced struct {
 	// PublicURL is a pointer so absent = unchanged: the old UI saves this
 	// section without the field and must not clear the configured value.
 	PublicURL *string `json:"publicUrl"`
+	// BackupRetentionDays is a pointer so absent = unchanged: the old UI's
+	// advanced save does not send it and must not zero the stored period.
+	BackupRetentionDays *int `json:"backupRetentionDays"`
 }
 
 // parseIgnoreReleasedBefore accepts RFC3339 (old UI) or date-only
@@ -656,6 +660,10 @@ func (i ConfigResource) saveOptionsAdvanced(c *gin.Context) {
 		slog.ErrorContext(ctx, "Failed to read request entity", "error", err)
 		return
 	}
+	if r.BackupRetentionDays != nil && !backup.IsValidRetentionDays(*r.BackupRetentionDays) {
+		APIError(c, http.StatusBadRequest, fmt.Errorf("unknown backup retention period %d days", *r.BackupRetentionDays))
+		return
+	}
 
 	config.Config.Advanced.ShowInternalSceneId = r.ShowInternalSceneId
 	config.Config.Advanced.ShowHSPApiLink = r.ShowHSPApiLink
@@ -671,10 +679,19 @@ func (i ConfigResource) saveOptionsAdvanced(c *gin.Context) {
 	config.Config.Advanced.UseAltSrcInScriptFilters = r.UseAltSrcInScriptFilters
 	config.Config.Advanced.AutoLimitScraping = r.AutoLimitScraping
 	config.Config.Advanced.IgnoreReleasedBefore = parseIgnoreReleasedBefore(ctx, r.IgnoreReleasedBefore)
+	prevRetention := config.Config.Advanced.BackupRetentionDays
+	if r.BackupRetentionDays != nil {
+		config.Config.Advanced.BackupRetentionDays = *r.BackupRetentionDays
+	}
 	if r.PublicURL != nil {
 		config.Config.Server.PublicURL = config.NormalizePublicURL(ctx, *r.PublicURL)
 	}
 	config.SaveConfig(ctx)
+	if r.BackupRetentionDays != nil && *r.BackupRetentionDays != prevRetention {
+		if _, err := backup.Cleanup(ctx, config.Config.Advanced.BackupRetentionDays); err != nil {
+			slog.WarnContext(ctx, "Failed to clean up old database backups", "error", err)
+		}
+	}
 
 	c.JSON(http.StatusOK, r)
 }

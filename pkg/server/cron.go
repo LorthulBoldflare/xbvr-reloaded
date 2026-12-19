@@ -8,6 +8,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 	"github.com/xbapps/xbvr/pkg/api"
+	"github.com/xbapps/xbvr/pkg/backup"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	. "github.com/xbapps/xbvr/pkg/otel"
@@ -50,6 +51,15 @@ func SetupCron(ctx context.Context) {
 		tasks.CalculateCacheSizes(ctx)
 	}); err != nil {
 		slog.WarnContext(ctx, "Failed to setup cache-size task", "error", err)
+	}
+	if _, err := cronInstance.AddFunc("@every 1h", func() {
+		ctx, span := newCronSpan(ctx, "server.backupCleanupCron")
+		defer span.End()
+		if _, err := backup.Cleanup(ctx, config.Config.Advanced.BackupRetentionDays); err != nil {
+			slog.WarnContext(ctx, "Failed to clean up old database backups", "error", err)
+		}
+	}); err != nil {
+		slog.WarnContext(ctx, "Failed to setup backup cleanup task", "error", err)
 	}
 	addCron := func(name string, schedule config.CronSchedule, fn func()) cron.EntryID {
 		spec := formatCronSchedule(ctx, schedule)

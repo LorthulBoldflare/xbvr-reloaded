@@ -90,6 +90,9 @@ type ObjectConfig struct {
 		UseAltSrcInScriptFilters     bool      `default:"true" json:"useAltSrcInScriptFilters"`
 		AutoLimitScraping            bool      `default:"true" json:"autoLimitScraping"`
 		IgnoreReleasedBefore         time.Time `json:"ignoreReleasedBefore"`
+		// BackupRetentionDays is how many days app-created database backups
+		// are kept before automatic cleanup removes them. 0 disables cleanup.
+		BackupRetentionDays int `default:"7" json:"backupRetentionDays"`
 	} `json:"advanced"`
 	Funscripts struct {
 		ScrapeFunscripts bool `default:"false" json:"scrapeFunscripts"`
