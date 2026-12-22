@@ -35,9 +35,12 @@ const (
 // ErrUnknownJob means this process has no lease for the id. The worker stops
 // and deletes its output. ErrNotJobOwner means the id is live for someone
 // else; the caller stops without touching that lease or its file.
+// ErrPreviewStored means the preview output already exists on disk; the worker
+// drops the preview job.
 var (
-	ErrUnknownJob  = errors.New("unknown job")
-	ErrNotJobOwner = errors.New("job belongs to another client")
+	ErrUnknownJob    = errors.New("unknown job")
+	ErrNotJobOwner   = errors.New("job belongs to another client")
+	ErrPreviewStored = errors.New("preview already stored")
 )
 
 // nowFunc is the clock the lease layer reads, so tests can expire a lease
@@ -186,8 +189,11 @@ func ClaimWork(ctx context.Context, client WorkClient) (WorkJob, bool) {
 
 // ReportProgress refreshes the lease and stores the latest percent. cancel
 // is true only when the user stopped this job. An id this process does not
-// know is ErrUnknownJob. A different client is ErrNotJobOwner and does not
-// change the lease.
+// know is ErrUnknownJob, except for a preview progress payload carrying the
+// preview identity: after a restart the memory-only preview queue is gone,
+// so an unknown preview heartbeat is accepted while the preview is not stored
+// and answered with ErrPreviewStored once the preview file exists. A different
+// client is ErrNotJobOwner and does not change the lease.
 func ReportProgress(ctx context.Context, id string, p WorkProgress) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.ReportProgress")
 	defer span.End()
@@ -212,6 +218,12 @@ func ReportProgress(ctx context.Context, id string, p WorkProgress) (bool, error
 	lease, ok := previewQueue.leases[id]
 	if !ok {
 		previewQueue.Unlock()
+		if _, isPreview := previewHintFilename(p.Kind, p.PreviewFilename); isPreview {
+			if previewStored(p.PreviewFilename) {
+				return false, ErrPreviewStored
+			}
+			return false, nil
+		}
 		return false, ErrUnknownJob
 	}
 	cancel, err := progressPreviewLocked(lease, p)
@@ -378,18 +390,31 @@ func FailWork(ctx context.Context, id, clientID, errMsg string) error {
 	return nil
 }
 
+// PreviewUpload carries the preview identity a transcoder sends with an
+// upload. It is only used when the server no longer has the in-memory lease
+// (e.g. the server restarted while the worker was rendering the preview).
+type PreviewUpload struct {
+	ClientID string
+	Kind     string
+	SceneID  string
+	Filename string
+}
+
 // SavePreview writes the uploaded preview into the preview directory and,
-// for a scene preview, sets has_video_preview.
-func SavePreview(ctx context.Context, id, clientID string, r io.Reader) (bool, error) {
+// for a scene preview, sets has_video_preview. If the preview is already
+// stored it returns ErrPreviewStored instead of overwriting it. A known lease
+// is authoritative; for an unknown job id, the upload hint lets an in-flight
+// preview finish after a server restart as long as its output is not stored.
+func SavePreview(ctx context.Context, id string, upload PreviewUpload, r io.Reader) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "tasks.SavePreview")
 	defer span.End()
 	previewQueue.Lock()
 	lease, ok := previewQueue.leases[id]
 	if !ok {
 		previewQueue.Unlock()
-		return false, ErrUnknownJob
+		return saveLeaseLessPreviewUpload(ctx, upload, r)
 	}
-	if lease.ClientID != clientID {
+	if lease.ClientID != upload.ClientID {
 		previewQueue.Unlock()
 		return false, ErrNotJobOwner
 	}
@@ -399,38 +424,21 @@ func SavePreview(ctx context.Context, id, clientID string, r io.Reader) (bool, e
 		previewQueue.Unlock()
 		return true, nil
 	}
+	job := lease.Preview
+	if previewStored(job.outputName) {
+		delete(previewQueue.leases, id)
+		donePreviewLocked(job)
+		previewQueue.Unlock()
+		return false, ErrPreviewStored
+	}
 	if lease.Completing {
 		previewQueue.Unlock()
 		return false, nil
 	}
 	lease.Completing = true
-	job := lease.Preview
 	previewQueue.Unlock()
 
-	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {
-		resumePreviewLease(id)
-		return false, err
-	}
-	dest := filepath.Join(common.VideoPreviewDir, filepath.Base(job.outputName))
-	tmp := dest + ".upload"
-	f, err := os.Create(tmp)
-	if err != nil {
-		resumePreviewLease(id)
-		return false, err
-	}
-	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		resumePreviewLease(id)
-		return false, err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		resumePreviewLease(id)
-		return false, err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		os.Remove(tmp)
+	if err := writePreviewFile(job.outputName, r); err != nil {
 		resumePreviewLease(id)
 		return false, err
 	}
@@ -449,6 +457,85 @@ func SavePreview(ctx context.Context, id, clientID string, r io.Reader) (bool, e
 		donePreviewLocked(job)
 	}
 	return false, nil
+}
+
+// saveLeaseLessPreviewUpload finishes a preview upload whose lease is no
+// longer in memory (server restarted). It relies on the worker-supplied
+// preview filename and scene id, accepts the upload only when no preview is
+// stored yet, and returns ErrPreviewStored when one already exists.
+func saveLeaseLessPreviewUpload(ctx context.Context, upload PreviewUpload, r io.Reader) (bool, error) {
+	_, isPreview := previewHintFilename(upload.Kind, upload.Filename)
+	if !isPreview {
+		return false, ErrUnknownJob
+	}
+	if previewStored(upload.Filename) {
+		return false, ErrPreviewStored
+	}
+	if err := writePreviewFile(upload.Filename, r); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(upload.SceneID) != "" {
+		db, _ := models.GetDB(ctx)
+		if _, err := gorm.G[models.Scene](db).Where("scene_id = ?", upload.SceneID).Update(ctx, "has_video_preview", true); err != nil {
+			slog.ErrorContext(ctx, "Failed to flag preview", "scene", upload.SceneID, "error", err)
+		}
+	}
+	previewGeneratedCounter.Add(ctx, 1)
+	return false, nil
+}
+
+func writePreviewFile(outputName string, r io.Reader) error {
+	name, ok := safePreviewName(outputName)
+	if !ok {
+		return fmt.Errorf("invalid preview filename %q", outputName)
+	}
+	if err := os.MkdirAll(common.VideoPreviewDir, os.ModePerm); err != nil {
+		return err
+	}
+	dest := filepath.Join(common.VideoPreviewDir, name)
+	tmp := dest + ".upload"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, r); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func previewHintFilename(kind, filename string) (string, bool) {
+	if kind != jobKindPreview {
+		return "", false
+	}
+	return safePreviewName(filename)
+}
+
+func safePreviewName(outputName string) (string, bool) {
+	name := filepath.Base(strings.TrimSpace(outputName))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		return "", false
+	}
+	return name, true
+}
+
+func previewStored(outputName string) bool {
+	name, ok := safePreviewName(outputName)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(common.VideoPreviewDir, name))
+	return err == nil
 }
 
 // resumePreviewLease clears the completing flag after a failed upload so the
@@ -652,6 +739,11 @@ func progressPreviewLocked(lease *workLease, p WorkProgress) (bool, error) {
 	}
 	if lease.Cancel {
 		return true, nil
+	}
+	if previewStored(lease.Preview.outputName) {
+		delete(previewQueue.leases, lease.ID)
+		donePreviewLocked(lease.Preview)
+		return false, ErrPreviewStored
 	}
 	lease.Last = nowFunc()
 	return false, nil

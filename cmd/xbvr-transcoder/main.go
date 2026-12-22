@@ -348,10 +348,16 @@ func runPreview(ctx context.Context, client *apiClient, dirs transcoder.Director
 		reportFail(ctx, client, job.ID, "preview recipe missing", grace, contact)
 		return
 	}
+	p := job.Preview
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	prog := &progressState{
+		kind:            "preview",
+		sceneID:         job.SceneID,
+		previewFilename: p.Filename,
+	}
 	var stopped atomic.Int32
-	stopWatch := watchCancel(jobCtx, client, job.ID, nil, cancel, &stopped, grace, contact)
+	stopWatch := watchCancel(jobCtx, client, job.ID, prog, cancel, &stopped, grace, contact)
 	defer stopWatch()
 
 	xbvrSource := job.SourcePath
@@ -367,7 +373,6 @@ func runPreview(ctx context.Context, client *apiClient, dirs transcoder.Director
 	tmp.Close()
 	defer os.Remove(dest)
 
-	p := job.Preview
 	err = transcoder.RenderPreview(jobCtx, job.SourcePath, dest, job.Projection, p.StartTime, p.SnippetLength, p.SnippetAmount, p.Resolution, p.ExtraSnippet, nil)
 	if jobCtx.Err() != nil {
 		finishStopped(ctx, client, job.ID, "", &stopped, grace, contact)
@@ -382,12 +387,12 @@ func runPreview(ctx context.Context, client *apiClient, dirs transcoder.Director
 			finishStopped(ctx, client, job.ID, "", &stopped, grace, contact)
 			return
 		}
-		_, err := client.uploadPreview(ctx, job.ID, dest)
+		_, err := client.uploadPreview(ctx, job.ID, job, dest)
 		if err == nil {
 			contact.mark()
 			return
 		}
-		if errors.Is(err, errCancel) || errors.Is(err, errUnknownJob) || errors.Is(err, errNotOwner) {
+		if errors.Is(err, errCancel) || errors.Is(err, errUnknownJob) || errors.Is(err, errNotOwner) || errors.Is(err, errPreviewStored) {
 			return
 		}
 		if !errors.Is(err, errServer) && !errors.Is(err, errTransient) {
@@ -415,6 +420,7 @@ const (
 	stopNotOwner    int32 = 3
 	stopUnreachable int32 = 4
 	stopLockLost    int32 = 5
+	stopStored      int32 = 6
 )
 
 // setStop records the first stop reason; a later watcher cannot overwrite it.
@@ -434,7 +440,7 @@ func finishStopped(ctx context.Context, client *apiClient, id, tmp string, stopp
 	switch stopped.Load() {
 	case stopNotOwner, stopLockLost:
 		return
-	case stopGone, stopUnreachable:
+	case stopGone, stopUnreachable, stopStored:
 		if tmp != "" {
 			os.Remove(tmp)
 		}
@@ -523,6 +529,10 @@ func watchCancel(ctx context.Context, client *apiClient, id string, prog *progre
 			switch {
 			case errors.Is(err, errUnknownJob):
 				setStop(stopped, stopGone)
+				cancel()
+				return
+			case errors.Is(err, errPreviewStored):
+				setStop(stopped, stopStored)
 				cancel()
 				return
 			case errors.Is(err, errNotOwner):

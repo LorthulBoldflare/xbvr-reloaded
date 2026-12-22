@@ -268,7 +268,7 @@ func TestPreviewUpload(t *testing.T) {
 	if job.Preview == nil || job.Preview.Filename != "testhash.mp4" {
 		t.Fatalf("preview recipe: %+v", job.Preview)
 	}
-	cancel, err := SavePreview(t.Context(), job.ID, "a", strings.NewReader("preview-bytes"))
+	cancel, err := SavePreview(t.Context(), job.ID, PreviewUpload{ClientID: "a"}, strings.NewReader("preview-bytes"))
 	if err != nil || cancel {
 		t.Fatalf("save preview: cancel=%v err=%v", cancel, err)
 	}
@@ -350,7 +350,7 @@ func TestSavePreviewFailureResumesLease(t *testing.T) {
 	if !ok {
 		t.Fatal("expected a preview job")
 	}
-	if _, err := SavePreview(t.Context(), job.ID, "a", strings.NewReader("preview-bytes")); err == nil {
+	if _, err := SavePreview(t.Context(), job.ID, PreviewUpload{ClientID: "a"}, strings.NewReader("preview-bytes")); err == nil {
 		t.Fatal("expected the upload to fail")
 	}
 	previewQueue.Lock()
@@ -376,5 +376,108 @@ func TestPreviewLeaseDoesNotExpire(t *testing.T) {
 	}
 	if cancel, err := ReportProgress(t.Context(), job.ID, WorkProgress{ClientID: "a"}); err != nil || cancel {
 		t.Fatalf("preview lease should still be in progress, cancel=%v err=%v", cancel, err)
+	}
+}
+
+func setPreviewDirForTest(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	prev := common.VideoPreviewDir
+	common.VideoPreviewDir = dir
+	t.Cleanup(func() { common.VideoPreviewDir = prev })
+	return dir
+}
+
+func TestPreviewProgressAfterRestartIsAcceptedUntilStored(t *testing.T) {
+	resetWorkForTest()
+	dir := setPreviewDirForTest(t)
+
+	progress := WorkProgress{ClientID: "a", Kind: jobKindPreview, SceneID: "slr-1", PreviewFilename: "slr-1.mp4"}
+	if cancel, err := ReportProgress(t.Context(), "old-preview-id", progress); err != nil || cancel {
+		t.Fatalf("progress for missing preview should be accepted, cancel=%v err=%v", cancel, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "slr-1.mp4"), []byte("preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReportProgress(t.Context(), "old-preview-id", progress); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("stored preview progress should be 409 conflict, err=%v", err)
+	}
+	if _, err := ReportProgress(t.Context(), "old-preview-id", WorkProgress{ClientID: "a"}); !errors.Is(err, ErrUnknownJob) {
+		t.Fatalf("unknown job without preview identity should stay unknown, err=%v", err)
+	}
+}
+
+func TestPreviewProgressLiveLeaseDetectsStoredPreview(t *testing.T) {
+	resetWorkForTest()
+	dir := setPreviewDirForTest(t)
+	EnqueueTestPreview(t.Context(), "/videos/a.mp4", "180_sbs", "already.mp4", 10, 0.4, 4, 400, false)
+	job, ok := ClaimWork(t.Context(), WorkClient{ClientID: "a"})
+	if !ok || job.Kind != jobKindPreview {
+		t.Fatalf("expected preview job, got %+v ok=%v", job, ok)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "already.mp4"), []byte("preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReportProgress(t.Context(), job.ID, WorkProgress{ClientID: "a"}); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("live preview progress should return conflict when stored, err=%v", err)
+	}
+	previewQueue.Lock()
+	lease := previewQueue.leases[job.ID]
+	previewQueue.Unlock()
+	if lease != nil {
+		t.Fatal("stored preview lease should be settled")
+	}
+	if status := GetPreviewQueueStatus(t.Context()); status.Running {
+		t.Fatalf("preview run should finish after stored conflict: %+v", status)
+	}
+}
+
+func TestSavePreviewLeaseLessRecovery(t *testing.T) {
+	resetWorkForTest()
+	dir := setPreviewDirForTest(t)
+	upload := PreviewUpload{ClientID: "a", Kind: jobKindPreview, Filename: "recovered.mp4"}
+	cancel, err := SavePreview(t.Context(), "old-preview-id", upload, strings.NewReader("new-preview"))
+	if err != nil || cancel {
+		t.Fatalf("first upload should be accepted, cancel=%v err=%v", cancel, err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "recovered.mp4"))
+	if err != nil || string(got) != "new-preview" {
+		t.Fatalf("stored preview = %q err=%v", got, err)
+	}
+	if _, err := SavePreview(t.Context(), "old-preview-id", upload, strings.NewReader("overwrite")); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("second upload should conflict, err=%v", err)
+	}
+	got, _ = os.ReadFile(filepath.Join(dir, "recovered.mp4"))
+	if string(got) != "new-preview" {
+		t.Fatalf("stored preview was overwritten: %q", got)
+	}
+	if _, err := SavePreview(t.Context(), "old-preview-id", PreviewUpload{ClientID: "a"}, strings.NewReader("x")); !errors.Is(err, ErrUnknownJob) {
+		t.Fatalf("upload without preview identity should stay unknown, err=%v", err)
+	}
+}
+
+func TestSavePreviewLiveLeaseDetectsStoredPreview(t *testing.T) {
+	resetWorkForTest()
+	dir := setPreviewDirForTest(t)
+	EnqueueTestPreview(t.Context(), "/videos/a.mp4", "180_sbs", "exists.mp4", 10, 0.4, 4, 400, false)
+	job, ok := ClaimWork(t.Context(), WorkClient{ClientID: "a"})
+	if !ok || job.Kind != jobKindPreview {
+		t.Fatalf("expected preview job, got %+v ok=%v", job, ok)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "exists.mp4"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SavePreview(t.Context(), job.ID, PreviewUpload{ClientID: "a"}, strings.NewReader("new")); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("upload onto stored preview should conflict, err=%v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "exists.mp4"))
+	if string(got) != "old" {
+		t.Fatalf("stored preview was overwritten: %q", got)
+	}
+	previewQueue.Lock()
+	lease := previewQueue.leases[job.ID]
+	previewQueue.Unlock()
+	if lease != nil {
+		t.Fatal("stored preview lease should be settled")
 	}
 }

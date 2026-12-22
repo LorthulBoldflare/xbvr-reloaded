@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -23,7 +25,7 @@ func setupQueuePersistDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&models.Scene{}, &models.File{}, &models.KV{}); err != nil {
+	if err := db.AutoMigrate(&models.Scene{}, &models.File{}, &models.Volume{}, &models.KV{}); err != nil {
 		t.Fatal(err)
 	}
 	restoreDB := models.SetCommonDBForTests(t.Context(), db)
@@ -181,6 +183,185 @@ func TestQueuePersistsAndReloadsAcrossRestart(t *testing.T) {
 	}
 	if jobB.ID == jobA.ID {
 		t.Fatal("reloaded job must not collide with the live lease UUID")
+	}
+}
+
+func TestPersistenceExcludesPreviewJobs(t *testing.T) {
+	db := setupQueuePersistDB(t)
+	it := seedTranscodeFile(t, db, 801, 81, "slr-81", "metaquest3")
+	it.manual = true
+	if n := enqueueTranscodes(t.Context(), []transcodeItem{it}, true); n != 1 {
+		t.Fatalf("enqueue transcode: %d", n)
+	}
+	EnqueueTestPreview(t.Context(), "/videos/preview-src.mp4", "180_sbs", "testhash.mp4", 10, 0.4, 4, 400, false)
+
+	tj, ok := ClaimWork(t.Context(), WorkClient{ClientID: "w"})
+	if !ok || tj.Kind != jobKindTranscode || tj.FileID != 801 {
+		t.Fatalf("expected transcode first, got %+v ok=%v", tj, ok)
+	}
+	pj, ok := ClaimWork(t.Context(), WorkClient{ClientID: "w"})
+	if !ok || pj.Kind != jobKindPreview {
+		t.Fatalf("expected preview second, got %+v ok=%v", pj, ok)
+	}
+
+	// Force a snapshot while the preview lease is live: only the transcode
+	// lease may be serialized.
+	transcodeQueue.Lock()
+	snap := snapshotQueueLocked()
+	transcodeQueue.Unlock()
+	persistTranscodeQueue(t.Context(), snap)
+
+	pq := readPersistedQueue(t)
+	if len(pq.Items) != 1 {
+		t.Fatalf("persisted items = %d, want only the transcode: %+v", len(pq.Items), pq.Items)
+	}
+	got := pq.Items[0]
+	if got.Kind != jobKindTranscode || got.Device != "metaquest3" || got.FileID != 801 || got.State != queueStateInFlight {
+		t.Fatalf("persisted entry should be the in-flight transcode: %+v", got)
+	}
+
+	// Simulate a restart: the in-memory preview queue is gone and only the
+	// transcode lease is restored.
+	resetWorkForTest()
+	LoadTranscodeQueue(t.Context())
+
+	items := GetTranscodeQueueItems(t.Context())
+	if len(items) != 1 || items[0].SceneID != "slr-81" || !items[0].InFlight {
+		t.Fatalf("restored transcode queue: %+v", items)
+	}
+	if _, err := ReportProgress(t.Context(), pj.ID, WorkProgress{ClientID: "w"}); !errors.Is(err, ErrUnknownJob) {
+		t.Fatalf("preview lease must not survive restart, err=%v", err)
+	}
+	if job, ok := ClaimWork(t.Context(), WorkClient{ClientID: "w"}); ok {
+		t.Fatalf("preview job must not be restored, got %+v", job)
+	}
+}
+
+func TestLoadDropsNonTranscodePersistedEntries(t *testing.T) {
+	db := setupQueuePersistDB(t)
+	it := seedTranscodeFile(t, db, 802, 82, "slr-82", "metaquest3")
+	if n := enqueueTranscodes(t.Context(), []transcodeItem{it}, false); n != 1 {
+		t.Fatalf("enqueue: %d", n)
+	}
+	pq := readPersistedQueue(t)
+	pq.Items[0].Kind = jobKindPreview
+	data, err := json.Marshal(pq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTranscodeQueueBlob(t.Context(), string(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	resetWorkForTest()
+	LoadTranscodeQueue(t.Context())
+	if items := GetTranscodeQueueItems(t.Context()); len(items) != 0 {
+		t.Fatalf("non-transcode persisted entry must be dropped: %+v", items)
+	}
+	if pq := readPersistedQueue(t); len(pq.Items) != 0 {
+		t.Fatalf("dropped entry should be rewritten out of the blob: %+v", pq.Items)
+	}
+}
+
+func TestPreviewsAreMemoryOnlyAndBackfillAfterRestart(t *testing.T) {
+	db := setupQueuePersistDB(t)
+	prevPreviewDir := common.VideoPreviewDir
+	common.VideoPreviewDir = t.TempDir()
+	t.Cleanup(func() { common.VideoPreviewDir = prevPreviewDir })
+
+	videoDir := t.TempDir()
+	vol := models.Volume{Type: "local", Path: videoDir}
+	if err := db.Create(&vol).Error; err != nil {
+		t.Fatal(err)
+	}
+	filename := "slr-90.mp4"
+	if err := os.WriteFile(filepath.Join(videoDir, filename), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scene := models.Scene{ID: 90, SceneID: "slr-90", IsAvailable: true, HasVideoPreview: false}
+	if err := db.Create(&scene).Error; err != nil {
+		t.Fatal(err)
+	}
+	file := models.File{
+		ID: 900, SceneID: 90, VolumeID: vol.ID, Type: "video",
+		Path: videoDir, Filename: filename, VideoProjection: "180_sbs",
+	}
+	if err := db.Create(&file).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	GeneratePreviews(t.Context())
+	job, ok := ClaimWork(t.Context(), WorkClient{ClientID: "w"})
+	if !ok || job.Kind != jobKindPreview || job.SceneID != "slr-90" {
+		t.Fatalf("expected preview job for slr-90, got %+v ok=%v", job, ok)
+	}
+	if _, ok, err := loadTranscodeQueueBlob(t.Context()); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		pq := readPersistedQueue(t)
+		if len(pq.Items) != 0 {
+			t.Fatalf("preview generation must not persist transcode entries: %+v", pq.Items)
+		}
+	}
+
+	// Simulate a restart. Preview queues are memory-only, so the job is gone
+	// and the scene is still flagged as missing a preview.
+	resetWorkForTest()
+	if status := GetPreviewQueueStatus(t.Context()); status.Running {
+		t.Fatalf("preview queue must not survive restart: %+v", status)
+	}
+	if job, ok := ClaimWork(t.Context(), WorkClient{ClientID: "w"}); ok {
+		t.Fatalf("preview job must not survive restart, got %+v", job)
+	}
+
+	// The next GeneratePreviews run backfills the missing preview.
+	GeneratePreviews(t.Context())
+	job, ok = ClaimWork(t.Context(), WorkClient{ClientID: "w"})
+	if !ok || job.Kind != jobKindPreview || job.SceneID != "slr-90" {
+		t.Fatalf("missing preview should be requeued after restart, got %+v ok=%v", job, ok)
+	}
+}
+
+func TestInFlightPreviewCanFinishAfterRestart(t *testing.T) {
+	db := setupQueuePersistDB(t)
+	prevPreviewDir := common.VideoPreviewDir
+	common.VideoPreviewDir = t.TempDir()
+	t.Cleanup(func() { common.VideoPreviewDir = prevPreviewDir })
+
+	scene := models.Scene{ID: 91, SceneID: "slr-91", IsAvailable: true, HasVideoPreview: false}
+	if err := db.Create(&scene).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a worker that claimed a preview before the restart: its lease
+	// is gone, but its progress/upload still carry the preview identity.
+	resetWorkForTest()
+	progress := WorkProgress{ClientID: "w", Kind: jobKindPreview, SceneID: "slr-91", PreviewFilename: "slr-91.mp4"}
+	if cancel, err := ReportProgress(t.Context(), "pre-restart-preview-id", progress); err != nil || cancel {
+		t.Fatalf("missing preview progress should be accepted, cancel=%v err=%v", cancel, err)
+	}
+
+	upload := PreviewUpload{ClientID: "w", Kind: jobKindPreview, SceneID: "slr-91", Filename: "slr-91.mp4"}
+	if cancel, err := SavePreview(t.Context(), "pre-restart-preview-id", upload, strings.NewReader("preview-bytes")); err != nil || cancel {
+		t.Fatalf("missing preview upload should be accepted, cancel=%v err=%v", cancel, err)
+	}
+	got, err := os.ReadFile(filepath.Join(common.VideoPreviewDir, "slr-91.mp4"))
+	if err != nil || string(got) != "preview-bytes" {
+		t.Fatalf("stored preview = %q err=%v", got, err)
+	}
+	var flagged models.Scene
+	if err := db.First(&flagged, 91).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !flagged.HasVideoPreview {
+		t.Fatal("recovered scene preview should set has_video_preview")
+	}
+
+	if _, err := ReportProgress(t.Context(), "pre-restart-preview-id", progress); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("stored preview progress should return conflict, err=%v", err)
+	}
+	if _, err := SavePreview(t.Context(), "pre-restart-preview-id", upload, strings.NewReader("overwrite")); !errors.Is(err, ErrPreviewStored) {
+		t.Fatalf("stored preview upload should return conflict, err=%v", err)
 	}
 }
 

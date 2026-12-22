@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	errCancel     = errors.New("job cancelled by xbvr")
-	errUnknownJob = errors.New("unknown job")
-	errNotOwner   = errors.New("job belongs to another client")
-	errServer     = errors.New("xbvr could not store the preview")
-	errTransient  = errors.New("xbvr API temporarily unavailable")
+	errCancel        = errors.New("job cancelled by xbvr")
+	errUnknownJob    = errors.New("unknown job")
+	errNotOwner      = errors.New("job belongs to another client")
+	errPreviewStored = errors.New("preview already stored")
+	errServer        = errors.New("xbvr could not store the preview")
+	errTransient     = errors.New("xbvr API temporarily unavailable")
 )
 
 type apiClient struct {
@@ -49,12 +50,16 @@ func (c *apiClient) withCallTimeout(ctx context.Context) (context.Context, conte
 }
 
 // progressState is per job. Workers share one apiClient, so progress cannot
-// live on it.
+// live on it. The identity fields are immutable per job and let a restarted
+// server recognize an in-flight preview from its progress heartbeat.
 type progressState struct {
-	mu         sync.Mutex
-	outSeconds float64
-	duration   float64
-	speed      string
+	mu              sync.Mutex
+	outSeconds      float64
+	duration        float64
+	speed           string
+	kind            string
+	sceneID         string
+	previewFilename string
 }
 
 func (p *progressState) note(outSec, duration float64, speed string) {
@@ -74,13 +79,13 @@ func (p *progressState) note(outSec, duration float64, speed string) {
 	}
 }
 
-func (p *progressState) snapshot() (float64, float64, string) {
+func (p *progressState) snapshot() (outSec, duration float64, speed, kind, sceneID, previewFilename string) {
 	if p == nil {
-		return 0, 0, ""
+		return 0, 0, "", "", "", ""
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.outSeconds, p.duration, p.speed
+	return p.outSeconds, p.duration, p.speed, p.kind, p.sceneID, p.previewFilename
 }
 
 func (c *apiClient) claim(ctx context.Context) (transcode.Job, bool, error) {
@@ -140,12 +145,15 @@ func (c *apiClient) progress(ctx context.Context, id string, p *progressState) (
 	defer span.End()
 	ctx, cancelTimeout := c.withCallTimeout(ctx)
 	defer cancelTimeout()
-	out, dur, speed := p.snapshot()
+	out, dur, speed, kind, sceneID, previewFilename := p.snapshot()
 	body, _ := json.Marshal(transcode.Progress{
-		ClientID:   c.clientID,
-		OutSeconds: out,
-		Duration:   dur,
-		Speed:      speed,
+		ClientID:        c.clientID,
+		OutSeconds:      out,
+		Duration:        dur,
+		Speed:           speed,
+		Kind:            kind,
+		SceneID:         sceneID,
+		PreviewFilename: previewFilename,
 	})
 	resp, err := c.do(ctx, http.MethodPost, "/api/transcoder/jobs/"+id+"/progress", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -199,7 +207,7 @@ func (c *apiClient) fail(ctx context.Context, id, message string) error {
 	return statusErr(resp)
 }
 
-func (c *apiClient) uploadPreview(ctx context.Context, id, path string) (bool, error) {
+func (c *apiClient) uploadPreview(ctx context.Context, id string, job transcode.Job, path string) (bool, error) {
 	ctx, span := XBVRTrace.Start(ctx, "main.apiClient.uploadPreview")
 	defer span.End()
 	f, err := os.Open(path)
@@ -211,6 +219,17 @@ func (c *apiClient) uploadPreview(ctx context.Context, id, path string) (bool, e
 	w := multipart.NewWriter(&buf)
 	if err := w.WriteField("client_id", c.clientID); err != nil {
 		return false, err
+	}
+	if err := w.WriteField("kind", job.Kind); err != nil {
+		return false, err
+	}
+	if err := w.WriteField("scene_id", job.SceneID); err != nil {
+		return false, err
+	}
+	if job.Preview != nil {
+		if err := w.WriteField("preview_filename", job.Preview.Filename); err != nil {
+			return false, err
+		}
 	}
 	part, err := w.CreateFormFile("file", "preview.mp4")
 	if err != nil {
@@ -269,6 +288,8 @@ func readCancel(resp *http.Response) (bool, error) {
 		return false, errUnknownJob
 	case http.StatusForbidden:
 		return false, errNotOwner
+	case http.StatusConflict:
+		return false, errPreviewStored
 	case http.StatusOK:
 		var r transcode.Cancel
 		if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {

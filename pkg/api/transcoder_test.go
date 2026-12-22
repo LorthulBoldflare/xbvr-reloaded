@@ -1,15 +1,21 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/transcode"
 )
@@ -54,6 +60,76 @@ func setupSceneFileEndpointDB(t *testing.T) {
 	}
 	restore := models.SetCommonDBForTests(t.Context(), db)
 	t.Cleanup(restore)
+}
+
+func TestTranscoderPreviewRecoveryStatusCodes(t *testing.T) {
+	setupSceneFileEndpointDB(t)
+	prevDir := common.VideoPreviewDir
+	common.VideoPreviewDir = t.TempDir()
+	t.Cleanup(func() { common.VideoPreviewDir = prevDir })
+
+	r := gin.New()
+	TranscoderResource{}.RegisterRoutes(r.Group("/api/transcoder"))
+	const jobID = "pre-restart-preview"
+	const filename = "slr-77.mp4"
+	progressBody := func() string {
+		b, _ := json.Marshal(transcode.Progress{
+			ClientID:        "worker",
+			Kind:            "preview",
+			SceneID:         "slr-77",
+			PreviewFilename: filename,
+		})
+		return string(b)
+	}
+	postProgress := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/transcoder/jobs/"+jobID+"/progress", strings.NewReader(progressBody()))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	postPreview := func(content string, includeHint bool) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		_ = w.WriteField("client_id", "worker")
+		if includeHint {
+			_ = w.WriteField("kind", "preview")
+			_ = w.WriteField("scene_id", "slr-77")
+			_ = w.WriteField("preview_filename", filename)
+		}
+		part, _ := w.CreateFormFile("file", "preview.mp4")
+		_, _ = part.Write([]byte(content))
+		_ = w.Close()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/transcoder/jobs/"+jobID+"/preview", &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := postProgress(); rec.Code != http.StatusOK {
+		t.Fatalf("missing preview progress status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if rec := postPreview("first-preview", true); rec.Code != http.StatusOK {
+		t.Fatalf("missing preview upload status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(common.VideoPreviewDir, filename))
+	if err != nil || string(got) != "first-preview" {
+		t.Fatalf("stored preview = %q err=%v", got, err)
+	}
+	if rec := postProgress(); rec.Code != http.StatusConflict {
+		t.Fatalf("stored preview progress status = %d (%s), want 409", rec.Code, rec.Body.String())
+	}
+	if rec := postPreview("second-preview", true); rec.Code != http.StatusConflict {
+		t.Fatalf("stored preview upload status = %d (%s), want 409", rec.Code, rec.Body.String())
+	}
+	got, _ = os.ReadFile(filepath.Join(common.VideoPreviewDir, filename))
+	if string(got) != "first-preview" {
+		t.Fatalf("stored preview was overwritten: %q", got)
+	}
+	if rec := postPreview("no-hint", false); rec.Code != http.StatusNotFound {
+		t.Fatalf("upload without preview identity status = %d (%s), want 404", rec.Code, rec.Body.String())
+	}
 }
 
 func TestTranscoderSceneFileEndpoint(t *testing.T) {

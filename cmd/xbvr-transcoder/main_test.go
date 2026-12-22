@@ -139,6 +139,97 @@ func TestWatchCancelStopsImmediatelyOnUnknownJob(t *testing.T) {
 	}
 }
 
+func TestWatchCancelStopsImmediatelyWhenPreviewStored(t *testing.T) {
+	withFastWorkerTimers(t, 10*time.Millisecond, 5*time.Millisecond, 5*time.Millisecond)
+	var posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		http.Error(w, "preview already stored", http.StatusConflict)
+	}))
+	defer srv.Close()
+	client := &apiClient{base: srv.URL, token: "t", clientID: "c", callTimeout: time.Second}
+	ctx, cancelJob := context.WithCancel(t.Context())
+	var stopped atomic.Int32
+	contact := newContactTracker()
+	stop := watchCancel(ctx, client, "job-1", &progressState{kind: "preview", sceneID: "slr-1", previewFilename: "slr-1.mp4"}, cancelJob, &stopped, 30*time.Minute, contact)
+	defer stop()
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("409 should cancel immediately regardless of grace")
+	}
+	if got := stopped.Load(); got != stopStored {
+		t.Fatalf("stopped = %d, want stopStored", got)
+	}
+	if posts.Load() != 1 {
+		t.Fatalf("expected a single progress attempt, got %d", posts.Load())
+	}
+}
+
+func TestProgressSendsPreviewIdentity(t *testing.T) {
+	received := make(chan transcode.Progress, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p transcode.Progress
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		received <- p
+		w.Write([]byte(`{"cancel":false}`))
+	}))
+	defer srv.Close()
+	client := &apiClient{base: srv.URL, token: "t", clientID: "worker", callTimeout: time.Second}
+	prog := &progressState{kind: "preview", sceneID: "slr-1", previewFilename: "slr-1.mp4"}
+	if cancel, err := client.progress(t.Context(), "job-1", prog); err != nil || cancel {
+		t.Fatalf("progress failed: cancel=%v err=%v", cancel, err)
+	}
+	got := <-received
+	if got.ClientID != "worker" || got.Kind != "preview" || got.SceneID != "slr-1" || got.PreviewFilename != "slr-1.mp4" {
+		t.Fatalf("progress payload = %+v", got)
+	}
+}
+
+func TestUploadPreviewSendsIdentityAndMapsConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preview.mp4")
+	if err := os.WriteFile(path, []byte("preview-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan map[string]string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/transcoder/jobs/job-1/preview" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		received <- map[string]string{
+			"client_id":        r.FormValue("client_id"),
+			"kind":             r.FormValue("kind"),
+			"scene_id":         r.FormValue("scene_id"),
+			"preview_filename": r.FormValue("preview_filename"),
+		}
+		http.Error(w, "preview already stored", http.StatusConflict)
+	}))
+	defer srv.Close()
+	client := &apiClient{base: srv.URL, token: "t", clientID: "worker", callTimeout: time.Second}
+	job := transcode.Job{
+		ID:      "job-1",
+		Kind:    "preview",
+		SceneID: "slr-1",
+		Preview: &transcode.Preview{Filename: "slr-1.mp4"},
+	}
+	if _, err := client.uploadPreview(t.Context(), job.ID, job, path); !errors.Is(err, errPreviewStored) {
+		t.Fatalf("upload conflict err = %v, want errPreviewStored", err)
+	}
+	got := <-received
+	if got["client_id"] != "worker" || got["kind"] != "preview" || got["scene_id"] != "slr-1" || got["preview_filename"] != "slr-1.mp4" {
+		t.Fatalf("upload fields = %+v", got)
+	}
+}
+
 func TestCompleteWithRetryTransientThenSuccess(t *testing.T) {
 	withFastWorkerTimers(t, 10*time.Millisecond, 5*time.Millisecond, 5*time.Millisecond)
 	var calls atomic.Int32

@@ -36,12 +36,18 @@ type Claim struct {
 }
 
 // Progress is a heartbeat. A post at least every 15 seconds keeps the lease.
+// Kind/SceneID/PreviewFilename are set for preview jobs so a restarted server
+// (whose preview queue is memory-only) can still recognize an in-flight
+// preview and decide whether its output is already stored.
 type Progress struct {
-	ClientID   string  `json:"client_id"`
-	Percent    float64 `json:"percent"`
-	OutSeconds float64 `json:"out_seconds"`
-	Duration   float64 `json:"duration"`
-	Speed      string  `json:"speed"`
+	ClientID        string  `json:"client_id"`
+	Percent         float64 `json:"percent"`
+	OutSeconds      float64 `json:"out_seconds"`
+	Duration        float64 `json:"duration"`
+	Speed           string  `json:"speed"`
+	Kind            string  `json:"kind,omitempty"`
+	SceneID         string  `json:"scene_id,omitempty"`
+	PreviewFilename string  `json:"preview_filename,omitempty"`
 }
 
 // Complete is the body of POST /api/transcoder/jobs/:id/complete.

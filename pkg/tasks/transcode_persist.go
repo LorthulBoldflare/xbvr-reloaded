@@ -22,6 +22,9 @@ import (
 // The queue is small (one entry per variant) and only changes on state
 // transitions — never on the 15s progress heartbeat — so a whole-blob JSON
 // rewrite is cheaper than a dedicated table and needs no migration.
+//
+// Only actual transcode jobs are persisted here. The preview queue is
+// memory-only and is never written to this blob or any other disk queue.
 const transcodeQueueKVKey = "transcode_queue"
 
 // persistedQueueVersion is the schema version of the JSON blob. Bump it
@@ -58,6 +61,10 @@ type persistedQueue struct {
 // plan and expected bitrate are re-derived from the current configuration so a
 // stale plan can never outlive a config change or a re-probe.
 type persistedItem struct {
+	// Kind is always "transcode". Older blobs omit it; LoadTranscodeQueue
+	// accepts an empty kind for backward compatibility and rejects anything
+	// else so a non-transcode entry can never be restored as a transcode.
+	Kind          string     `json:"kind,omitempty"`
 	FileID        uint       `json:"file_id"`
 	Device        string     `json:"device"`
 	State         string     `json:"state"` // queued | inflight | parked
@@ -88,6 +95,10 @@ func snapshotQueueLocked() *persistedQueue {
 	}
 	leaseByVariant := make(map[string]*workLease, len(transcodeQueue.leases))
 	for _, lease := range transcodeQueue.leases {
+		// Defensive: only transcode leases belong in the persisted queue.
+		if lease == nil || lease.Kind != jobKindTranscode {
+			continue
+		}
 		leaseByVariant[variantKey(lease.Transcode)] = lease
 	}
 	seen := make(map[string]bool)
@@ -98,6 +109,7 @@ func snapshotQueueLocked() *persistedQueue {
 		}
 		seen[key] = true
 		pi := persistedItem{
+			Kind:          jobKindTranscode,
 			FileID:        it.file.ID,
 			Device:        it.plan.Device,
 			State:         state,
@@ -258,6 +270,11 @@ func LoadTranscodeQueue(ctx context.Context) {
 
 	anyNonManual := false
 	for _, pi := range pq.Items {
+		if pi.Kind != "" && pi.Kind != jobKindTranscode {
+			slog.WarnContext(ctx, "Dropping persisted non-transcode queue entry", "kind", pi.Kind, "file_id", pi.FileID)
+			changed = true
+			continue
+		}
 		file, err := gorm.G[models.File](db).Where("id = ?", pi.FileID).First(ctx)
 		if err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {

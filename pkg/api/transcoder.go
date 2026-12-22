@@ -135,8 +135,16 @@ func (i TranscoderResource) preview(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-	cancel, err := tasks.SavePreview(ctx, c.Param("id"), c.PostForm("client_id"), file)
-	if err != nil && !errors.Is(err, tasks.ErrUnknownJob) && !errors.Is(err, tasks.ErrNotJobOwner) {
+	cancel, err := tasks.SavePreview(ctx, c.Param("id"), tasks.PreviewUpload{
+		ClientID: c.PostForm("client_id"),
+		Kind:     c.PostForm("kind"),
+		SceneID:  c.PostForm("scene_id"),
+		Filename: c.PostForm("preview_filename"),
+	}, file)
+	if err != nil &&
+		!errors.Is(err, tasks.ErrUnknownJob) &&
+		!errors.Is(err, tasks.ErrNotJobOwner) &&
+		!errors.Is(err, tasks.ErrPreviewStored) {
 		APIError(c, http.StatusInternalServerError, err)
 		return
 	}
@@ -145,7 +153,9 @@ func (i TranscoderResource) preview(c *gin.Context) {
 
 // writeJobResult answers 200 with cancel only when the user stopped the job.
 // An id this process does not know is 404. A different client is 403 and the
-// real lease is left alone.
+// real lease is left alone. A preview that is already stored (or a preview
+// progress report once the preview exists) is 409 and tells the worker to
+// drop the preview job.
 func writeJobResult(c *gin.Context, cancel bool, err error) {
 	switch {
 	case err == nil:
@@ -154,6 +164,8 @@ func writeJobResult(c *gin.Context, cancel bool, err error) {
 		APIError(c, http.StatusNotFound, err)
 	case errors.Is(err, tasks.ErrNotJobOwner):
 		APIError(c, http.StatusForbidden, err)
+	case errors.Is(err, tasks.ErrPreviewStored):
+		APIError(c, http.StatusConflict, err)
 	default:
 		APIError(c, http.StatusBadRequest, err)
 	}

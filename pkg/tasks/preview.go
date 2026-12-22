@@ -49,6 +49,11 @@ type previewJob struct {
 	key           string
 }
 
+// previewQueue is deliberately in-memory only and is never serialized to disk.
+// Previews are reconstructible from the scenes table (is_available=true,
+// has_video_preview=false): a restart drops queued/in-flight previews, workers
+// get ErrUnknownJob for old preview job IDs, and the next GeneratePreviews run
+// backfills the missing scenes. Only the transcode queue is persisted.
 var previewQueue = struct {
 	sync.Mutex
 	items  []previewJob
